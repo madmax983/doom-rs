@@ -16,28 +16,28 @@
 // channels 6-8's carriers (offsets 19-21) entirely — only channels 0-2 ever
 // sounded as intended, which is also all the old tests exercised.
 const SLOT_MAP: [Option<(usize, usize)>; 22] = [
-    Some((0, 0)),  // 0:  ch0 mod
-    Some((1, 0)),  // 1:  ch1 mod
-    Some((2, 0)),  // 2:  ch2 mod
-    Some((0, 1)),  // 3:  ch0 car
-    Some((1, 1)),  // 4:  ch1 car
-    Some((2, 1)),  // 5:  ch2 car
-    None,          // 6:  unused
-    None,          // 7:  unused
-    Some((3, 0)),  // 8:  ch3 mod
-    Some((4, 0)),  // 9:  ch4 mod
-    Some((5, 0)),  // 10: ch5 mod
-    Some((3, 1)),  // 11: ch3 car
-    Some((4, 1)),  // 12: ch4 car
-    Some((5, 1)),  // 13: ch5 car
-    None,          // 14: unused
-    None,          // 15: unused
-    Some((6, 0)),  // 16: ch6 mod
-    Some((7, 0)),  // 17: ch7 mod
-    Some((8, 0)),  // 18: ch8 mod
-    Some((6, 1)),  // 19: ch6 car
-    Some((7, 1)),  // 20: ch7 car
-    Some((8, 1)),  // 21: ch8 car
+    Some((0, 0)), // 0:  ch0 mod
+    Some((1, 0)), // 1:  ch1 mod
+    Some((2, 0)), // 2:  ch2 mod
+    Some((0, 1)), // 3:  ch0 car
+    Some((1, 1)), // 4:  ch1 car
+    Some((2, 1)), // 5:  ch2 car
+    None,         // 6:  unused
+    None,         // 7:  unused
+    Some((3, 0)), // 8:  ch3 mod
+    Some((4, 0)), // 9:  ch4 mod
+    Some((5, 0)), // 10: ch5 mod
+    Some((3, 1)), // 11: ch3 car
+    Some((4, 1)), // 12: ch4 car
+    Some((5, 1)), // 13: ch5 car
+    None,         // 14: unused
+    None,         // 15: unused
+    Some((6, 0)), // 16: ch6 mod
+    Some((7, 0)), // 17: ch7 mod
+    Some((8, 0)), // 18: ch8 mod
+    Some((6, 1)), // 19: ch6 car
+    Some((7, 1)), // 20: ch7 car
+    Some((8, 1)), // 21: ch8 car
 ];
 
 /// Decode the (channel, operator) for a register offset, if the offset is a

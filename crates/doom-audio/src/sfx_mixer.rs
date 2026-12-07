@@ -593,7 +593,15 @@ mod tests {
             )
             .expect("should allocate a channel");
 
-        let replaced = mixer.play_on_channel(ch, 2, vec![220u8; 1000].into(), 11_025, 0.4, -0.5, SfxPriority::High, );
+        let replaced = mixer.play_on_channel(
+            ch,
+            2,
+            vec![220u8; 1000].into(),
+            11_025,
+            0.4,
+            -0.5,
+            SfxPriority::High,
+        );
 
         assert_eq!(replaced, ch);
         assert_eq!(mixer.active_count(), 1);
@@ -642,7 +650,14 @@ mod tests {
         // Fill all channels with Medium priority.
         for i in 0..MAX_CHANNELS {
             let data: std::sync::Arc<[u8]> = vec![128u8; 1000].into();
-            mixer.play(i as u16, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+            mixer.play(
+                i as u16,
+                data.clone(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Medium,
+            );
         }
         // Another Medium priority should be able to steal.
         let data: std::sync::Arc<[u8]> = vec![128u8; 100].into();
@@ -678,11 +693,25 @@ mod tests {
     fn weapon_sound_survives_monster_attack_flood() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::Medium, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Medium,
+            );
         }
         assert_eq!(mixer.active_count(), MAX_CHANNELS);
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::Weapon,
+        );
         assert!(
             ch.is_some(),
             "weapon sound must steal a channel from Medium-priority monster sounds"
@@ -695,11 +724,25 @@ mod tests {
     fn weapon_sound_survives_monster_wake_flood() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::High, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::High,
+            );
         }
         assert_eq!(mixer.active_count(), MAX_CHANNELS);
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::Weapon,
+        );
         assert!(
             ch.is_some(),
             "weapon sound must steal a channel from High-priority monster sounds"
@@ -712,11 +755,25 @@ mod tests {
     fn monster_attack_cannot_steal_weapon_channel() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Weapon,
+            );
         }
         assert_eq!(mixer.active_count(), MAX_CHANNELS);
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::Medium,
+        );
         assert!(
             ch.is_none(),
             "monster attack sound must not steal a Weapon-priority channel"
@@ -728,10 +785,24 @@ mod tests {
     fn monster_wake_cannot_steal_weapon_channel() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Weapon,
+            );
         }
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::High);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::High,
+        );
         assert!(
             ch.is_none(),
             "monster wake/die sound must not steal a Weapon-priority channel"
@@ -744,7 +815,14 @@ mod tests {
         // Play multiple loud sounds on different channels to try to exceed [-1, 1].
         for i in 0..MAX_CHANNELS {
             let data: std::sync::Arc<[u8]> = vec![255u8; 100].into(); // max positive signal
-            mixer.play(i as u16, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+            mixer.play(
+                i as u16,
+                data.clone(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Medium,
+            );
         }
         let mut output = vec![0.0f32; 200];
         mixer.mix(&mut output, 11025);

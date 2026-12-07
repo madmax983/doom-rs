@@ -219,24 +219,16 @@ fn build_stream_for_format(
         cpal::SampleFormat::F32 => {
             build_stream::<f32>(device, config, channels, sample_rate, mixer, midi, |s| s)
         }
-        cpal::SampleFormat::I16 => build_stream::<i16>(
-            device,
-            config,
-            channels,
-            sample_rate,
-            mixer,
-            midi,
-            |s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16,
-        ),
-        cpal::SampleFormat::U16 => build_stream::<u16>(
-            device,
-            config,
-            channels,
-            sample_rate,
-            mixer,
-            midi,
-            |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_535.0) as u16,
-        ),
+        cpal::SampleFormat::I16 => {
+            build_stream::<i16>(device, config, channels, sample_rate, mixer, midi, |s| {
+                (s.clamp(-1.0, 1.0) * 32_767.0) as i16
+            })
+        }
+        cpal::SampleFormat::U16 => {
+            build_stream::<u16>(device, config, channels, sample_rate, mixer, midi, |s| {
+                ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_535.0) as u16
+            })
+        }
         _ => Err(AudioError::Stream(format!(
             "unsupported sample format: {format:?}"
         ))),

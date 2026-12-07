@@ -677,13 +677,7 @@ impl MidiPlayer {
     /// The old mapping overwrote TL outright (63 − eff/2), discarding the
     /// GENMIDI patch's own level — every instrument played at the same
     /// velocity-dictated loudness regardless of its authored balance.
-    fn carrier_level_byte(
-        &self,
-        opl_ch: u8,
-        base_tl: u8,
-        velocity: u8,
-        mus_channel: u8,
-    ) -> u8 {
+    fn carrier_level_byte(&self, opl_ch: u8, base_tl: u8, velocity: u8, mus_channel: u8) -> u8 {
         let chan_vol = self.channel_volume[mus_channel as usize & 0x0F];
         let eff = u16::from(velocity) * u16::from(chan_vol) / 127;
         let atten = (127 - eff) * 32 / 127;
@@ -695,13 +689,7 @@ impl MidiPlayer {
 
     /// Write the carrier level for `opl_ch` from the voice's base TL,
     /// velocity, and its channel's current volume.
-    fn apply_carrier_level(
-        &mut self,
-        opl_ch: u8,
-        base_tl: u8,
-        velocity: u8,
-        mus_channel: u8,
-    ) {
+    fn apply_carrier_level(&mut self, opl_ch: u8, base_tl: u8, velocity: u8, mus_channel: u8) {
         let byte = self.carrier_level_byte(opl_ch, base_tl, velocity, mus_channel);
         let car_reg = opl2_car_reg(opl_ch);
         self.opl.write(0x40 + car_reg, byte);
@@ -829,9 +817,11 @@ impl MidiPlayer {
                 let mus_ch = *channel & 0x0F;
                 // Release only the voice playing this exact channel+note;
                 // other notes on the same MUS channel keep sounding.
-                if let Some(idx) = self.voices.iter().position(|v| {
-                    v.active && v.mus_channel == mus_ch && v.note == *note
-                }) {
+                if let Some(idx) = self
+                    .voices
+                    .iter()
+                    .position(|v| v.active && v.mus_channel == mus_ch && v.note == *note)
+                {
                     self.voices[idx].active = false;
                     self.key_off(idx as u8);
                 }
@@ -885,7 +875,6 @@ impl MidiPlayer {
         }
         score.events.len()
     }
-
 }
 
 // ---------------------------------------------------------------------------
