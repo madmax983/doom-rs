@@ -13,18 +13,22 @@ const SLOPERANGE: u32 = 2048;
 
 /// Binary-angle constants (`tables.h`).
 pub const ANG90: u32 = 0x4000_0000;
+/// 180 degrees in BAM units.
 pub const ANG180: u32 = 0x8000_0000;
+/// 270 degrees in BAM units.
 pub const ANG270: u32 = 0xC000_0000;
 
 /// Fixed-point multiply matching vanilla `FixedMul`.
 #[inline]
-pub fn fixed_mul(a: i32, b: i32) -> i32 {
+#[must_use]
+pub const fn fixed_mul(a: i32, b: i32) -> i32 {
     (((a as i64) * (b as i64)) >> 16) as i32
 }
 
 /// Fixed-point divide matching vanilla `FixedDiv`.
 #[inline]
-pub fn fixed_div(a: i32, b: i32) -> i32 {
+#[must_use]
+pub const fn fixed_div(a: i32, b: i32) -> i32 {
     doom_types::Fixed16_16::from_raw(a)
         .fixed_div(doom_types::Fixed16_16::from_raw(b))
         .raw()
@@ -32,7 +36,8 @@ pub fn fixed_div(a: i32, b: i32) -> i32 {
 
 /// Vanilla `P_AproxDistance` — cheap Manhattan-ish distance approximation.
 #[inline]
-pub fn p_aprox_distance(dx: i32, dy: i32) -> i32 {
+#[must_use]
+pub const fn p_aprox_distance(dx: i32, dy: i32) -> i32 {
     let dx = dx.wrapping_abs();
     let dy = dy.wrapping_abs();
     if dx < dy {
@@ -54,6 +59,7 @@ fn slope_div(num: u32, den: u32) -> u32 {
 
 /// Vanilla `R_PointToAngle2` (`r_main.c`) — the exact `tantoangle`/`SlopeDiv`
 /// octant lookup used for `finesine`/`finecosine`-indexed slide clipping.
+#[must_use]
 pub fn r_point_to_angle2(x1: i32, y1: i32, x2: i32, y2: i32) -> u32 {
     let x = x2.wrapping_sub(x1);
     let y = y2.wrapping_sub(y1);
@@ -106,12 +112,14 @@ pub fn r_point_to_angle2(x1: i32, y1: i32, x2: i32, y2: i32) -> u32 {
 
 /// `finecosine[angle >> ANGLETOFINESHIFT]` as raw 16.16.
 #[inline]
+#[must_use]
 pub fn fine_cosine(angle: u32) -> i32 {
     Bam(angle).cos().raw()
 }
 
 /// `finesine[angle >> ANGLETOFINESHIFT]` as raw 16.16.
 #[inline]
+#[must_use]
 pub fn fine_sine(angle: u32) -> i32 {
     Bam(angle).sin().raw()
 }
@@ -119,26 +127,31 @@ pub fn fine_sine(angle: u32) -> i32 {
 /// A directed line (`divline_t`) in raw fixed-point.
 #[derive(Clone, Copy, Debug)]
 pub struct DivLine {
+    /// Origin x (16.16 fixed).
     pub x: i32,
+    /// Origin y (16.16 fixed).
     pub y: i32,
+    /// Direction x component (16.16 fixed).
     pub dx: i32,
+    /// Direction y component (16.16 fixed).
     pub dy: i32,
 }
 
 /// Vanilla `P_PointOnLineSide` (`p_maputl.c`) for a line given by its raw
 /// fixed-point endpoints. Returns 0 (front) or 1 (back).
+#[must_use]
 pub fn p_point_on_line_side(x: i32, y: i32, v1x: i32, v1y: i32, ldx: i32, ldy: i32) -> i32 {
     if ldx == 0 {
         if x <= v1x {
-            return (ldy > 0) as i32;
+            return i32::from(ldy > 0);
         }
-        return (ldy < 0) as i32;
+        return i32::from(ldy < 0);
     }
     if ldy == 0 {
         if y <= v1y {
-            return (ldx < 0) as i32;
+            return i32::from(ldx < 0);
         }
-        return (ldx > 0) as i32;
+        return i32::from(ldx > 0);
     }
 
     let dx = x.wrapping_sub(v1x);
@@ -147,22 +160,23 @@ pub fn p_point_on_line_side(x: i32, y: i32, v1x: i32, v1y: i32, ldx: i32, ldy: i
     let left = fixed_mul(ldy >> 16, dx);
     let right = fixed_mul(dy, ldx >> 16);
 
-    if right < left { 0 } else { 1 }
+    i32::from(right >= left)
 }
 
 /// Vanilla `P_PointOnDivlineSide` (`p_maputl.c`). Returns 0 or 1.
+#[must_use]
 pub fn p_point_on_divline_side(x: i32, y: i32, line: &DivLine) -> i32 {
     if line.dx == 0 {
         if x <= line.x {
-            return (line.dy > 0) as i32;
+            return i32::from(line.dy > 0);
         }
-        return (line.dy < 0) as i32;
+        return i32::from(line.dy < 0);
     }
     if line.dy == 0 {
         if y <= line.y {
-            return (line.dx < 0) as i32;
+            return i32::from(line.dx < 0);
         }
-        return (line.dx > 0) as i32;
+        return i32::from(line.dx > 0);
     }
 
     let dx = x.wrapping_sub(line.x);
@@ -179,12 +193,13 @@ pub fn p_point_on_divline_side(x: i32, y: i32, line: &DivLine) -> i32 {
     let left = fixed_mul(line.dy >> 8, dx >> 8);
     let right = fixed_mul(dy >> 8, line.dx >> 8);
 
-    if right < left { 0 } else { 1 }
+    i32::from(right >= left)
 }
 
 /// Vanilla `P_InterceptVector` (`p_maputl.c`): the fractional distance along
 /// `v2` at which it crosses `v1` (16.16), or 0 if parallel.
-pub fn p_intercept_vector(v2: &DivLine, v1: &DivLine) -> i32 {
+#[must_use]
+pub const fn p_intercept_vector(v2: &DivLine, v1: &DivLine) -> i32 {
     let den = fixed_mul(v1.dy >> 8, v2.dx) - fixed_mul(v1.dx >> 8, v2.dy);
     if den == 0 {
         return 0;

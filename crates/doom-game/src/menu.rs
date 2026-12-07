@@ -336,6 +336,7 @@ pub struct GameMenu {
 
 impl GameMenu {
     /// Create a new menu.  Starts inactive (not visible).
+    #[must_use]
     pub fn new(game_version: GameVersion) -> Self {
         Self {
             active: false,
@@ -350,12 +351,14 @@ impl GameMenu {
     }
 
     /// Current SFX volume (0–15).
-    pub fn sfx_volume(&self) -> u8 {
+    #[must_use]
+    pub const fn sfx_volume(&self) -> u8 {
         self.sfx_volume
     }
 
     /// Current music volume (0–15).
-    pub fn music_volume(&self) -> u8 {
+    #[must_use]
+    pub const fn music_volume(&self) -> u8 {
         self.music_volume
     }
 
@@ -399,44 +402,50 @@ impl GameMenu {
     }
 
     /// Activate the menu and navigate to the Main page.
-    pub fn open(&mut self) {
+    pub const fn open(&mut self) {
         self.active = true;
         self.page = MenuPage::Main;
         self.cursor = 0;
     }
 
     /// Deactivate the menu.
-    pub fn close(&mut self) {
+    pub const fn close(&mut self) {
         self.active = false;
     }
 
     /// Whether the menu is currently active/visible.
-    pub fn is_active(&self) -> bool {
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
         self.active
     }
 
     /// The current menu page.
-    pub fn page(&self) -> MenuPage {
+    #[must_use]
+    pub const fn page(&self) -> MenuPage {
         self.page
     }
 
     /// The current cursor position (index into `items()`).
-    pub fn cursor(&self) -> usize {
+    #[must_use]
+    pub const fn cursor(&self) -> usize {
         self.cursor
     }
 
     /// The currently-selected episode (set when the player picks one on the
     /// Episode page, or always 1 for Doom 2).
-    pub fn selected_episode(&self) -> u8 {
+    #[must_use]
+    pub const fn selected_episode(&self) -> u8 {
         self.selected_episode
     }
 
     /// Skull cursor animation frame: 0 or 1, toggling every `SKULL_TOGGLE_TICS`.
-    pub fn skull_frame(&self) -> u8 {
+    #[must_use]
+    pub const fn skull_frame(&self) -> u8 {
         ((self.skull_tic / SKULL_TOGGLE_TICS) % 2) as u8
     }
 
     /// Return the items for the current page.
+    #[must_use]
     pub fn items(&self) -> &[MenuItem] {
         match self.page {
             MenuPage::Main => {
@@ -516,7 +525,7 @@ impl GameMenu {
     }
 
     /// Navigate back to the previous page, or close the menu from Main.
-    pub fn back(&mut self) {
+    pub const fn back(&mut self) {
         match self.page {
             MenuPage::Main => {
                 self.close();
@@ -542,7 +551,7 @@ impl GameMenu {
     }
 
     /// Advance the skull cursor animation by one tic.
-    pub fn tick(&mut self) {
+    pub const fn tick(&mut self) {
         self.skull_tic = self.skull_tic.wrapping_add(1);
     }
 }
@@ -582,7 +591,8 @@ pub struct TitleScreen {
 
 impl TitleScreen {
     /// Create a new title screen starting at the Title phase.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             tic: 0,
             phase: TitlePhase::Title,
@@ -590,7 +600,8 @@ impl TitleScreen {
     }
 
     /// Create a title screen starting in a specific phase.
-    pub fn from_phase(phase: TitlePhase) -> Self {
+    #[must_use]
+    pub const fn from_phase(phase: TitlePhase) -> Self {
         Self { tic: 0, phase }
     }
 
@@ -601,7 +612,7 @@ impl TitleScreen {
     /// - Demo(n) is expected to be driven externally (demo playback); when
     ///   the demo ends, the caller should call `advance_from_demo()`.
     /// - Credits (200 tics) -> Title
-    pub fn tick(&mut self) {
+    pub const fn tick(&mut self) {
         self.tic += 1;
 
         match self.phase {
@@ -624,7 +635,7 @@ impl TitleScreen {
     }
 
     /// Transition from credits to the next phase.
-    fn advance_after_credits(&mut self) {
+    const fn advance_after_credits(&mut self) {
         self.phase = TitlePhase::Title;
         self.tic = 0;
     }
@@ -632,37 +643,36 @@ impl TitleScreen {
     /// Called when a demo finishes playback (either naturally or via timeout).
     ///
     /// Transitions: Demo(0) -> Credits, Demo(1) -> Title, Demo(2) -> Credits.
-    pub fn advance_from_demo(&mut self) {
-        match self.phase {
-            TitlePhase::Demo(n) => {
-                if n % 2 == 0 {
-                    // Even demos (0, 2) -> Credits
-                    self.phase = TitlePhase::Credits;
-                } else {
-                    // Odd demos (1) -> Title
-                    self.phase = TitlePhase::Title;
-                }
-                self.tic = 0;
+    pub const fn advance_from_demo(&mut self) {
+        if let TitlePhase::Demo(n) = self.phase {
+            if n % 2 == 0 {
+                // Even demos (0, 2) -> Credits
+                self.phase = TitlePhase::Credits;
+            } else {
+                // Odd demos (1) -> Title
+                self.phase = TitlePhase::Title;
             }
-            _ => {
-                // Not in a demo phase; ignore.
-            }
+            self.tic = 0;
+        } else {
+            // Not in a demo phase; ignore.
         }
     }
 
     /// The current phase.
-    pub fn phase(&self) -> TitlePhase {
+    #[must_use]
+    pub const fn phase(&self) -> TitlePhase {
         self.phase
     }
 
     /// Reset to the Title phase (e.g. when returning from gameplay).
-    pub fn reset(&mut self) {
+    pub const fn reset(&mut self) {
         self.phase = TitlePhase::Title;
         self.tic = 0;
     }
 
     /// The current tic within the current phase.
-    pub fn tic(&self) -> u32 {
+    #[must_use]
+    pub const fn tic(&self) -> u32 {
         self.tic
     }
 }

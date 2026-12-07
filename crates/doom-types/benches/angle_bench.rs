@@ -12,7 +12,7 @@ fn bench_bam_sin(c: &mut Criterion) {
     Bam::init_trig_tables();
     let angle = Bam(0x4000_0000); // 90 degrees
     c.bench_function("Bam::sin", |bencher| {
-        bencher.iter(|| black_box(angle).sin())
+        bencher.iter(|| black_box(angle).sin());
     });
 }
 
@@ -21,7 +21,7 @@ fn bench_bam_cos(c: &mut Criterion) {
     Bam::init_trig_tables();
     let angle = Bam(0x4000_0000); // 90 degrees
     c.bench_function("Bam::cos", |bencher| {
-        bencher.iter(|| black_box(angle).cos())
+        bencher.iter(|| black_box(angle).cos());
     });
 }
 
@@ -29,7 +29,7 @@ fn bench_bam_add(c: &mut Criterion) {
     let a = Bam(0x1234_5678);
     let b = Bam(0x8765_4321);
     c.bench_function("Bam wrapping_add", |bencher| {
-        bencher.iter(|| black_box(a).wrapping_add(black_box(b)))
+        bencher.iter(|| black_box(a).wrapping_add(black_box(b)));
     });
 }
 
@@ -37,7 +37,7 @@ fn bench_bam_fine_angle(c: &mut Criterion) {
     // Benchmark the `bam >> 19` index computation used inside sin/cos.
     let angle = Bam(0xDEAD_BEEF);
     c.bench_function("Bam::fine_angle", |bencher| {
-        bencher.iter(|| black_box(angle).fine_angle())
+        bencher.iter(|| black_box(angle).fine_angle());
     });
 }
 
@@ -54,7 +54,7 @@ fn bench_bam_sin_loop(c: &mut Criterion) {
                 angle = angle.wrapping_add(step);
             }
             black_box(acc)
-        })
+        });
     });
 }
 

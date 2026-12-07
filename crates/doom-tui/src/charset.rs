@@ -25,6 +25,7 @@ pub enum CharSet {
 
 impl CharSet {
     /// The character ramp for this set, ordered by increasing opacity.
+    #[must_use]
     pub const fn chars(self) -> &'static [char] {
         match self {
             Self::Ascii => &[' ', '.', ':', '+', '=', '!', '*', '?', '#', '%', '&', '@'],
@@ -36,6 +37,7 @@ impl CharSet {
 
     /// Map a luminance value (0–255) to the appropriate character.
     #[inline]
+    #[must_use]
     pub fn map_luma(self, luma: u8) -> char {
         let chars = self.chars();
         let idx = (luma as usize * (chars.len() - 1)) / 255;
@@ -43,7 +45,7 @@ impl CharSet {
     }
 
     /// All variants in cycle order (for F2 toggling).
-    pub const ALL: &'static [CharSet] = &[Self::Ascii, Self::Braille, Self::Shading, Self::Blocks];
+    pub const ALL: &'static [Self] = &[Self::Ascii, Self::Braille, Self::Shading, Self::Blocks];
 }
 
 /// The top-level renderer mode, unifying graphics protocols and character strategies.
@@ -69,7 +71,7 @@ impl RendererMode {
     /// All variants in cycle order for F2 toggling.
     /// Graphics protocols that require terminal support are included;
     /// the event loop silently falls back to halfblocks if unsupported.
-    pub const ALL: &'static [RendererMode] = &[
+    pub const ALL: &'static [Self] = &[
         Self::Halfblocks,
         Self::Sixel,
         Self::Kitty,
@@ -82,6 +84,7 @@ impl RendererMode {
     ];
 
     /// Short display name for the status bar.
+    #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Halfblocks => "halfblocks",
@@ -97,6 +100,7 @@ impl RendererMode {
     }
 
     /// Parse from a CLI string.  Returns `None` for unknown values.
+    #[must_use]
     pub fn from_str_loose(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "halfblocks" | "half" => Some(Self::Halfblocks),
@@ -113,6 +117,7 @@ impl RendererMode {
     }
 
     /// Advance to the next mode in the cycle.
+    #[must_use]
     pub fn next(self) -> Self {
         let all = Self::ALL;
         let idx = all.iter().position(|&m| m == self).unwrap_or(0);
@@ -149,7 +154,7 @@ mod tests {
     fn renderer_mode_roundtrip_names() {
         for &mode in RendererMode::ALL {
             let parsed = RendererMode::from_str_loose(mode.name());
-            assert_eq!(parsed, Some(mode), "roundtrip failed for {:?}", mode);
+            assert_eq!(parsed, Some(mode), "roundtrip failed for {mode:?}");
         }
     }
 

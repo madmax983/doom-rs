@@ -81,7 +81,8 @@ pub struct ActorRenderInfo {
 /// # Returns
 /// `Some(ResolvedSprite)` with the sprite name, frame, fullbright flag, and
 /// rotation; or `None` if the sprite index is `SPR_NONE` or out of bounds.
-pub fn resolve_sprite(
+#[must_use]
+pub const fn resolve_sprite(
     state: &MobjStateEntry,
     thing_angle: u32,
     viewer_angle: u32,
@@ -128,7 +129,8 @@ pub fn resolve_sprite(
 /// - 5 = back-left
 /// - 6 = left
 /// - 7 = front-left
-pub fn compute_rotation(thing_angle: u32, viewer_angle: u32) -> u8 {
+#[must_use]
+pub const fn compute_rotation(thing_angle: u32, viewer_angle: u32) -> u8 {
     // ANG45 in BAM (Binary Angle Measurement).
     const ANG45: u32 = 0x2000_0000;
 
@@ -154,9 +156,10 @@ pub fn compute_rotation(thing_angle: u32, viewer_angle: u32) -> u8 {
 /// assert_eq!(sprite_lump_name_str("POSS", 0, 0), "POSSA0");
 /// assert_eq!(sprite_lump_name_str("TROO", 1, 3), "TROOB3");
 /// ```
+#[must_use]
 pub fn sprite_lump_name_str(sprite_name: &str, frame: u8, rotation: u8) -> String {
     let frame_char = b'A'.saturating_add(frame) as char;
-    format!("{}{}{}", sprite_name, frame_char, rotation)
+    format!("{sprite_name}{frame_char}{rotation}")
 }
 
 #[cfg(test)]
@@ -177,6 +180,7 @@ mod havoc_tests {
 /// `SpriteCache` fallback logic.
 ///
 /// Returns `(lump_name, mirrored)`.
+#[must_use]
 pub fn sprite_lump_name_with_mirror(sprite_name: &str, frame: u8, rotation: u8) -> (String, bool) {
     let direct = sprite_lump_name_str(sprite_name, frame, rotation);
 
@@ -194,7 +198,8 @@ pub fn sprite_lump_name_with_mirror(sprite_name: &str, frame: u8, rotation: u8) 
 ///
 /// Fullbright is determined by the state's frame field (bit 0x80).
 /// Fuzz is determined by the mobj's `MF_SHADOW` flag.
-pub fn render_flag_from_state(frame: u8, mobj_flags: u32) -> RenderFlag {
+#[must_use]
+pub const fn render_flag_from_state(frame: u8, mobj_flags: u32) -> RenderFlag {
     use doom_game::mobj::flags::MF_SHADOW;
 
     if mobj_flags & MF_SHADOW != 0 {
@@ -216,6 +221,7 @@ impl crate::sprite::SpriteCache {
     /// The name should be uppercase (e.g., `"TROOA1"`). This is the
     /// string-based counterpart to [`crate::sprite::SpriteCache::get`] which takes
     /// `&[u8; 8]`.
+    #[must_use]
     pub fn get_by_name(&self, name: &str) -> Option<&crate::sprite::SpriteFrame> {
         // Convert to 8-byte array for the existing lookup.
         let mut buf = [0u8; 8];
@@ -230,6 +236,7 @@ impl crate::sprite::SpriteCache {
     /// Returns `Some((frame, mirrored))` if found. Tries the exact
     /// rotation first, then the mirrored rotation, then rotation 0
     /// as a final fallback.
+    #[must_use]
     pub fn get_frame(
         &self,
         sprite_name: &str,
@@ -266,7 +273,7 @@ impl crate::sprite::SpriteCache {
 ///
 /// Doom WADs often store only rotations 1-5 and mirror 2<->8, 3<->7, 4<->6.
 /// Rotations 0, 1, and 5 are symmetric and never mirrored.
-fn mirror_rotation_lookup(rotation: u8) -> Option<u8> {
+const fn mirror_rotation_lookup(rotation: u8) -> Option<u8> {
     match rotation {
         2 => Some(8),
         3 => Some(7),
@@ -452,8 +459,8 @@ mod tests {
         // Smoke test: rotation should always be in [0, 7].
         for thing_deg in (0u32..360).step_by(15) {
             for viewer_deg in (0u32..360).step_by(15) {
-                let thing_bam = (thing_deg as u64 * 0x1_0000_0000u64 / 360) as u32;
-                let viewer_bam = (viewer_deg as u64 * 0x1_0000_0000u64 / 360) as u32;
+                let thing_bam = (u64::from(thing_deg) * 0x1_0000_0000u64 / 360) as u32;
+                let viewer_bam = (u64::from(viewer_deg) * 0x1_0000_0000u64 / 360) as u32;
                 let rot = compute_rotation(thing_bam, viewer_bam);
                 assert!(
                     rot <= 7,

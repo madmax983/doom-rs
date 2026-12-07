@@ -1,4 +1,4 @@
-//! Keyboard input state tracker and TicCmd synthesizer.
+//! Keyboard input state tracker and `TicCmd` synthesizer.
 //!
 //! Maintains a set of currently-held keys and, at the end of each tic,
 //! produces a `TicInput` struct with movement deltas and button flags.
@@ -105,7 +105,7 @@ pub struct InputState {
 }
 
 impl InputState {
-    fn normalize_key(key: KeyCode) -> KeyCode {
+    const fn normalize_key(key: KeyCode) -> KeyCode {
         match key {
             KeyCode::Char(ch) => KeyCode::Char(ch.to_ascii_lowercase()),
             other => other,
@@ -113,6 +113,7 @@ impl InputState {
     }
 
     /// Create empty input state.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -153,12 +154,12 @@ impl InputState {
     }
 
     /// Signal shift state (crossterm delivers this separately).
-    pub fn set_shift(&mut self, down: bool) {
+    pub const fn set_shift(&mut self, down: bool) {
         self.shift_held = down;
     }
 
     /// Signal control state (crossterm also exposes this via modifiers).
-    pub fn set_control(&mut self, down: bool) {
+    pub const fn set_control(&mut self, down: bool) {
         self.control_held = down;
     }
 
@@ -166,7 +167,7 @@ impl InputState {
     ///
     /// `None` leaves the existing state unchanged so callers can refresh only
     /// the modifiers they can observe on the current platform.
-    pub fn sync_modifiers(&mut self, shift: Option<bool>, control: Option<bool>) {
+    pub const fn sync_modifiers(&mut self, shift: Option<bool>, control: Option<bool>) {
         if let Some(down) = shift {
             self.shift_held = down;
         }
@@ -176,6 +177,7 @@ impl InputState {
     }
 
     /// Returns `true` if the key is currently held.
+    #[must_use]
     pub fn is_held(&self, key: KeyCode) -> bool {
         self.held.contains(&key)
     }
@@ -185,59 +187,59 @@ impl InputState {
     /// Only the first character queued between two consecutive tics is
     /// delivered (first-wins). This keeps the console responsive without
     /// requiring a full event queue.
-    pub fn push_console_char(&mut self, ch: char) {
+    pub const fn push_console_char(&mut self, ch: char) {
         if self.pending_console_char.is_none() {
             self.pending_console_char = Some(ch);
         }
     }
 
     /// Signal that F5 (quick save) was pressed.
-    pub fn push_f5(&mut self) {
+    pub const fn push_f5(&mut self) {
         self.pending_f5 = true;
     }
 
     /// Signal that F9 (quick load) was pressed.
-    pub fn push_f9(&mut self) {
+    pub const fn push_f9(&mut self) {
         self.pending_f9 = true;
     }
 
     /// Signal that Tab (automap toggle) was pressed.
-    pub fn push_tab(&mut self) {
+    pub const fn push_tab(&mut self) {
         self.pending_tab = true;
     }
 
     /// Signal that Escape was pressed (menu toggle, console close, etc.).
-    pub fn push_escape(&mut self) {
+    pub const fn push_escape(&mut self) {
         self.pending_escape = true;
     }
 
     /// Signal that the Up arrow was pressed (edge-triggered menu navigation).
-    pub fn push_menu_up(&mut self) {
+    pub const fn push_menu_up(&mut self) {
         self.pending_menu_up = true;
     }
 
     /// Signal that the Down arrow was pressed (edge-triggered menu navigation).
-    pub fn push_menu_down(&mut self) {
+    pub const fn push_menu_down(&mut self) {
         self.pending_menu_down = true;
     }
 
     /// Signal that Enter was pressed (edge-triggered menu select).
-    pub fn push_menu_select(&mut self) {
+    pub const fn push_menu_select(&mut self) {
         self.pending_menu_select = true;
     }
 
     /// Signal that the Left arrow was pressed (edge-triggered menu slider).
-    pub fn push_menu_left(&mut self) {
+    pub const fn push_menu_left(&mut self) {
         self.pending_menu_left = true;
     }
 
     /// Signal that the Right arrow was pressed (edge-triggered menu slider).
-    pub fn push_menu_right(&mut self) {
+    pub const fn push_menu_right(&mut self) {
         self.pending_menu_right = true;
     }
 
     /// Signal that '.' (wait in place) was pressed.
-    pub fn push_wait(&mut self) {
+    pub const fn push_wait(&mut self) {
         self.pending_wait = true;
     }
 

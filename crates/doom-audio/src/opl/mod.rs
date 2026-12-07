@@ -175,7 +175,7 @@ fn tl_amp(tl: u8) -> f32 {
 /// The top 16 bits of `phase` give the position within the 0–65535 cycle.
 fn opl_waveform(waveform: u8, phase: u32) -> f32 {
     let t = (phase >> 16) as u16;
-    let angle = t as f32 / 65536.0 * std::f32::consts::TAU;
+    let angle = f32::from(t) / 65536.0 * std::f32::consts::TAU;
     match waveform {
         0 => angle.sin(),
         1 => {
@@ -199,6 +199,7 @@ fn opl_waveform(waveform: u8, phase: u32) -> f32 {
 
 impl OplChip {
     /// Create a new, silent OPL2 chip (all registers zeroed).
+    #[must_use]
     pub fn new() -> Self {
         Self {
             regs: [0u8; 256],
@@ -321,7 +322,7 @@ impl OplChip {
 
     /// Read the raw register byte at `reg` (shadow copy, not real hardware).
     #[must_use]
-    pub fn read(&self, reg: u8) -> u8 {
+    pub const fn read(&self, reg: u8) -> u8 {
         self.regs[reg as usize]
     }
 
@@ -330,7 +331,7 @@ impl OplChip {
     /// # Panics
     /// Panics if `ch >= 9`.
     #[must_use]
-    pub fn channel(&self, ch: usize) -> &OplChannel {
+    pub const fn channel(&self, ch: usize) -> &OplChannel {
         &self.channels[ch]
     }
 
@@ -368,11 +369,11 @@ impl OplChip {
                 st.was_keyon = key_on;
 
                 // -- Compute per-channel frequency ----------------------------
-                let fnum = ((ch.freq_high as u16 & 0x03) << 8) | ch.freq_low as u16;
+                let fnum = ((u16::from(ch.freq_high) & 0x03) << 8) | u16::from(ch.freq_low);
                 let block = (ch.freq_high >> 2) & 0x07;
                 // freq_hz = fnum * 49716 / 2^(20-block)
-                let shift = 20u32.saturating_sub(block as u32);
-                let freq_hz = fnum as f32 * 49716.0 / (1u32 << shift.min(30)) as f32;
+                let shift = 20u32.saturating_sub(u32::from(block));
+                let freq_hz = f32::from(fnum) * 49716.0 / (1u32 << shift.min(30)) as f32;
 
                 // -- Modulator feedback deviation ----------------------------
                 // The modulator's own phase is bent by the average of its
@@ -398,10 +399,10 @@ impl OplChip {
                     }
 
                     // ADSR envelope (linear approximation).
-                    let sustain_target = 1.0 - op_reg.sustain_level as f32 / 15.0;
+                    let sustain_target = 1.0 - f32::from(op_reg.sustain_level) / 15.0;
                     match op_st.env_phase {
                         EnvPhase::Attack => {
-                            let ar = op_reg.attack_rate as f32;
+                            let ar = f32::from(op_reg.attack_rate);
                             op_st.env_level += ar * 4.0 / sr;
                             if op_st.env_level >= 1.0 {
                                 op_st.env_level = 1.0;
@@ -409,7 +410,7 @@ impl OplChip {
                             }
                         }
                         EnvPhase::Decay => {
-                            let dr = op_reg.decay_rate as f32;
+                            let dr = f32::from(op_reg.decay_rate);
                             op_st.env_level -= dr * 2.0 / sr;
                             if op_st.env_level <= sustain_target {
                                 op_st.env_level = sustain_target;
@@ -424,7 +425,7 @@ impl OplChip {
                                 // Percussive type (EGT clear): the envelope
                                 // keeps decaying through the sustain phase
                                 // until it dies completely.
-                                let dr = op_reg.decay_rate as f32;
+                                let dr = f32::from(op_reg.decay_rate);
                                 op_st.env_level -= dr * 2.0 / sr;
                                 if op_st.env_level <= 0.0 {
                                     op_st.env_level = 0.0;
@@ -434,7 +435,7 @@ impl OplChip {
                             }
                         }
                         EnvPhase::Release => {
-                            let rr = op_reg.release_rate as f32;
+                            let rr = f32::from(op_reg.release_rate);
                             op_st.env_level -= rr * 2.0 / sr;
                             if op_st.env_level <= 0.0 {
                                 op_st.env_level = 0.0;

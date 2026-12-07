@@ -45,7 +45,7 @@ use crate::net_mode::ticinput_to_ticcmd;
 ///
 /// // my_demo.lmp is written to disk when `wrapper` goes out of scope.
 /// ```
-pub(crate) struct DemoRecordingWrapper {
+pub struct DemoRecordingWrapper {
     inner: DoomGame,
     recorder: DemoRecorder,
     save_path: std::path::PathBuf,
@@ -54,12 +54,12 @@ pub(crate) struct DemoRecordingWrapper {
 
 impl DemoRecordingWrapper {
     #[allow(dead_code)]
-    pub(crate) fn inner(&self) -> &DoomGame {
+    pub(crate) const fn inner(&self) -> &DoomGame {
         &self.inner
     }
     /// Create a new recording wrapper.
     #[allow(dead_code)]
-    pub(crate) fn new(
+    pub(crate) const fn new(
         inner: DoomGame,
         recorder: DemoRecorder,
         save_path: std::path::PathBuf,
@@ -68,7 +68,7 @@ impl DemoRecordingWrapper {
     }
 
     /// Create a new recording wrapper with an explicit compatibility profile.
-    pub(crate) fn new_with_compat(
+    pub(crate) const fn new_with_compat(
         inner: DoomGame,
         recorder: DemoRecorder,
         save_path: std::path::PathBuf,
@@ -151,7 +151,7 @@ impl Drop for DemoRecordingWrapper {
 /// // The game will ignore `TicInput` and use the recorded demo ticks instead.
 /// app.tick(TicInput::default());
 /// ```
-pub(crate) struct DemoPlaybackApp {
+pub struct DemoPlaybackApp {
     inner: DoomGame,
     player: DemoPlayer,
     compat: CompatibilityProfile,
@@ -159,17 +159,17 @@ pub(crate) struct DemoPlaybackApp {
 
 impl DemoPlaybackApp {
     #[allow(dead_code)]
-    pub(crate) fn inner(&self) -> &DoomGame {
+    pub(crate) const fn inner(&self) -> &DoomGame {
         &self.inner
     }
     /// Create a new playback app backed by `inner` and `player`.
     #[allow(dead_code)]
-    pub(crate) fn new(inner: DoomGame, player: DemoPlayer) -> Self {
+    pub(crate) const fn new(inner: DoomGame, player: DemoPlayer) -> Self {
         Self::new_with_compat(inner, player, CompatibilityProfile::Extended)
     }
 
     /// Create a new playback app with an explicit compatibility profile.
-    pub(crate) fn new_with_compat(
+    pub(crate) const fn new_with_compat(
         inner: DoomGame,
         player: DemoPlayer,
         compat: CompatibilityProfile,
@@ -200,7 +200,7 @@ impl DemoPlaybackApp {
     }
 
     /// Returns `true` if the demo has been completely replayed.
-    pub(crate) fn is_finished(&self) -> bool {
+    pub(crate) const fn is_finished(&self) -> bool {
         self.player.is_finished()
     }
 }

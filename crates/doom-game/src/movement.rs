@@ -1,4 +1,4 @@
-//! P_TryMove — blockmap-based collision detection for actor movement.
+//! `P_TryMove` — blockmap-based collision detection for actor movement.
 //!
 //! Port of Doom's `p_map.c: P_TryMove` with a basic `p_slide_move` helper.
 //!
@@ -51,6 +51,7 @@ const BLOCK_SIZE: i32 = 128;
 /// - `MF_NOCLIP` bypasses all geometry checks.
 /// - Actor-vs-actor clipping is not implemented yet (Batch 3).
 /// - `mo.z` is used as the actor's current floor height for step calculations.
+#[must_use]
 pub fn p_try_move(
     slab: &MobjSlab,
     handle: MobjHandle,
@@ -63,6 +64,7 @@ pub fn p_try_move(
 
 /// Attempt to move actor `handle` to `(new_x, new_y)` and report the exact
 /// blocking linedef index when movement fails on geometry.
+#[must_use]
 pub fn p_try_move_blocker(
     slab: &MobjSlab,
     handle: MobjHandle,
@@ -102,8 +104,8 @@ pub fn p_slide_move(
         if (cx == old_x && cy == old_y) || !p_try_move(slab, handle, cx, cy, level) {
             return;
         }
-        let dx = (cx - old_x).0 as i128;
-        let dy = (cy - old_y).0 as i128;
+        let dx = i128::from((cx - old_x).0);
+        let dy = i128::from((cy - old_y).0);
         let dist_sq = dx * dx + dy * dy;
         let replace = match best {
             None => true,
@@ -117,10 +119,10 @@ pub fn p_slide_move(
     // 1) Project onto blocking line tangent for a Doom-like slide.
     let (_, blocker) = try_move_with_blocker(slab, handle, new_x, new_y, level);
     if let Some(bl) = blocker {
-        let tx = (bl.x2 - bl.x1).0 as i128;
-        let ty = (bl.y2 - bl.y1).0 as i128;
-        let vx = (new_x - old_x).0 as i128;
-        let vy = (new_y - old_y).0 as i128;
+        let tx = i128::from((bl.x2 - bl.x1).0);
+        let ty = i128::from((bl.y2 - bl.y1).0);
+        let vx = i128::from((new_x - old_x).0);
+        let vy = i128::from((new_y - old_y).0);
         let mag2 = tx * tx + ty * ty;
         if mag2 > 0 {
             let dot = vx * tx + vy * ty;
@@ -136,7 +138,7 @@ pub fn p_slide_move(
     consider(new_x, old_y);
     consider(old_x, new_y);
 
-    best.map(|(x, y, _)| (x, y)).unwrap_or((old_x, old_y))
+    best.map_or((old_x, old_y), |(x, y, _)| (x, y))
 }
 
 // ---------------------------------------------------------------------------
@@ -215,10 +217,10 @@ struct LineGeom {
 fn line_geom(level: &Level, ld: &doom_map::Linedef) -> LineGeom {
     let v1 = &level.vertexes[ld.from_vertex as usize];
     let v2 = &level.vertexes[ld.to_vertex as usize];
-    let v1x = (v1.x as i32) << 16;
-    let v1y = (v1.y as i32) << 16;
-    let v2x = (v2.x as i32) << 16;
-    let v2y = (v2.y as i32) << 16;
+    let v1x = i32::from(v1.x) << 16;
+    let v1y = i32::from(v1.y) << 16;
+    let v2x = i32::from(v2.x) << 16;
+    let v2y = i32::from(v2.y) << 16;
     LineGeom {
         v1x,
         v1y,
@@ -253,10 +255,10 @@ fn collect_slide_intercepts(
         dx > FRACUNIT * 16 || dy > FRACUNIT * 16 || dx < -FRACUNIT * 16 || dy < -FRACUNIT * 16;
 
     let bm = &level.blockmap;
-    let x_origin = bm.x_origin as i32;
-    let y_origin = bm.y_origin as i32;
-    let x_count = bm.x_count as i32;
-    let y_count = bm.y_count as i32;
+    let x_origin = i32::from(bm.x_origin);
+    let y_origin = i32::from(bm.y_origin);
+    let x_count = i32::from(bm.x_count);
+    let y_count = i32::from(bm.y_count);
     let to_block = |world_fixed: i32, origin: i32, count: i32| -> i32 {
         let cell = ((world_fixed >> 16) - origin) / BLOCK_SIZE;
         cell.max(0).min(count - 1)
@@ -363,18 +365,10 @@ fn slide_traverse(
         };
 
         let blocking;
-        if !ld.is_two_sided() {
-            // One-sided: only blocks from the front side.
-            let g = line_geom(level, ld);
-            if p_point_on_line_side(mo_x, mo_y, g.v1x, g.v1y, g.dx, g.dy) == 1 {
-                continue; // don't hit the back side
-            }
-            blocking = true;
-        } else {
+        if ld.is_two_sided() {
             // Two-sided: P_LineOpening.
-            let (open_bottom, open_top) = match crate::trace::line_opening(level, ld) {
-                Some(o) => o,
-                None => continue,
+            let Some((open_bottom, open_top)) = crate::trace::line_opening(level, ld) else {
+                continue;
             };
             let opentop = open_top.raw();
             let openbottom = open_bottom.raw();
@@ -388,6 +382,13 @@ fn slide_traverse(
             } else {
                 continue; // this line doesn't block movement
             }
+        } else {
+            // One-sided: only blocks from the front side.
+            let g = line_geom(level, ld);
+            if p_point_on_line_side(mo_x, mo_y, g.v1x, g.v1y, g.dx, g.dy) == 1 {
+                continue; // don't hit the back side
+            }
+            blocking = true;
         }
 
         if blocking {
@@ -573,8 +574,7 @@ pub fn p_slide_move_vanilla(
         if let Some(bl) = state.best_line {
             let (sx, sy) = slab
                 .get(handle)
-                .map(|mo| (mo.x.raw(), mo.y.raw()))
-                .unwrap_or((mo_x, mo_y));
+                .map_or((mo_x, mo_y), |mo| (mo.x.raw(), mo.y.raw()));
             p_hit_slide_line(level, bl, sx, sy, &mut tmxmove, &mut tmymove);
         }
 
@@ -585,8 +585,7 @@ pub fn p_slide_move_vanilla(
 
         let (cx, cy) = slab
             .get(handle)
-            .map(|mo| (mo.x.raw(), mo.y.raw()))
-            .unwrap_or((mo_x, mo_y));
+            .map_or((mo_x, mo_y), |mo| (mo.x.raw(), mo.y.raw()));
         if p_try_move_commit_tracked(
             slab,
             handle,
@@ -633,10 +632,10 @@ pub(crate) fn support_state_at(
     let top = y + radius;
 
     let bm = &level.blockmap;
-    let x_origin = bm.x_origin as i32;
-    let y_origin = bm.y_origin as i32;
-    let x_count = bm.x_count as i32;
-    let y_count = bm.y_count as i32;
+    let x_origin = i32::from(bm.x_origin);
+    let y_origin = i32::from(bm.y_origin);
+    let x_count = i32::from(bm.x_count);
+    let y_count = i32::from(bm.y_count);
     let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
         let cell = (world.to_int() - origin) / BLOCK_SIZE;
         cell.max(0).min(count - 1) as usize
@@ -661,10 +660,10 @@ pub(crate) fn support_state_at(
 
                 let v1 = &level.vertexes[ld.from_vertex as usize];
                 let v2 = &level.vertexes[ld.to_vertex as usize];
-                let lx1 = Fixed16_16::from_int(v1.x as i32);
-                let ly1 = Fixed16_16::from_int(v1.y as i32);
-                let lx2 = Fixed16_16::from_int(v2.x as i32);
-                let ly2 = Fixed16_16::from_int(v2.y as i32);
+                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
+                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
+                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
+                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
 
                 let lx_min = lx1.min(lx2);
                 let lx_max = lx1.max(lx2);
@@ -720,20 +719,24 @@ pub(crate) fn bbox_open_heights(
     let top = y + radius;
 
     let center_sector = level.sector_index_at(x.to_int(), y.to_int());
-    let (mut floor_z, mut ceil_z) = match center_sector.and_then(|si| level.sectors.get(si)) {
-        Some(s) => (s.floor_height, s.ceil_height),
-        None => (
-            slab.get(handle).map(|mo| mo.z).unwrap_or(Fixed16_16::ZERO),
-            Fixed16_16::from_int(32767),
-        ),
-    };
+    let (mut floor_z, mut ceil_z) = center_sector
+        .and_then(|si| level.sectors.get(si))
+        .map_or_else(
+            || {
+                (
+                    slab.get(handle).map_or(Fixed16_16::ZERO, |mo| mo.z),
+                    Fixed16_16::from_int(32767),
+                )
+            },
+            |s| (s.floor_height, s.ceil_height),
+        );
     let mut touches = center_sector == Some(target_sector);
 
     let bm = &level.blockmap;
-    let x_origin = bm.x_origin as i32;
-    let y_origin = bm.y_origin as i32;
-    let x_count = bm.x_count as i32;
-    let y_count = bm.y_count as i32;
+    let x_origin = i32::from(bm.x_origin);
+    let y_origin = i32::from(bm.y_origin);
+    let x_count = i32::from(bm.x_count);
+    let y_count = i32::from(bm.y_count);
     let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
         let cell = (world.to_int() - origin) / BLOCK_SIZE;
         cell.max(0).min(count - 1) as usize
@@ -756,10 +759,10 @@ pub(crate) fn bbox_open_heights(
 
                 let v1 = &level.vertexes[ld.from_vertex as usize];
                 let v2 = &level.vertexes[ld.to_vertex as usize];
-                let lx1 = Fixed16_16::from_int(v1.x as i32);
-                let ly1 = Fixed16_16::from_int(v1.y as i32);
-                let lx2 = Fixed16_16::from_int(v2.x as i32);
-                let ly2 = Fixed16_16::from_int(v2.y as i32);
+                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
+                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
+                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
+                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
 
                 let lx_min = lx1.min(lx2);
                 let lx_max = lx1.max(lx2);
@@ -798,7 +801,7 @@ pub(crate) fn bbox_open_heights(
 }
 
 fn clamp_i128_to_i32(v: i128) -> i32 {
-    v.clamp(i32::MIN as i128, i32::MAX as i128) as i32
+    v.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
 }
 
 /// Vanilla `P_CheckPosition`'s thing pass (`P_BlockThingsIterator` /
@@ -889,10 +892,10 @@ fn try_move_with_blocker(
     let top = new_y + radius;
 
     let bm = &level.blockmap;
-    let x_origin = bm.x_origin as i32;
-    let y_origin = bm.y_origin as i32;
-    let x_count = bm.x_count as i32;
-    let y_count = bm.y_count as i32;
+    let x_origin = i32::from(bm.x_origin);
+    let y_origin = i32::from(bm.y_origin);
+    let x_count = i32::from(bm.x_count);
+    let y_count = i32::from(bm.y_count);
 
     // Convert a world coordinate to a blockmap column/row index.
     let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
@@ -916,10 +919,10 @@ fn try_move_with_blocker(
                 let v1 = &level.vertexes[ld.from_vertex as usize];
                 let v2 = &level.vertexes[ld.to_vertex as usize];
 
-                let lx1 = Fixed16_16::from_int(v1.x as i32);
-                let ly1 = Fixed16_16::from_int(v1.y as i32);
-                let lx2 = Fixed16_16::from_int(v2.x as i32);
-                let ly2 = Fixed16_16::from_int(v2.y as i32);
+                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
+                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
+                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
+                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
 
                 // --- AABB rejection ---
                 let lx_min = lx1.min(lx2);
@@ -974,8 +977,7 @@ fn try_move_with_blocker(
                     }
                     let is_monster = slab
                         .get(handle)
-                        .map(|mo| mo.flags & flags::MF_COUNTKILL != 0)
-                        .unwrap_or(false);
+                        .is_some_and(|mo| mo.flags & flags::MF_COUNTKILL != 0);
                     if ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0 && is_monster {
                         return (
                             false,
@@ -1161,10 +1163,10 @@ pub fn move_spechit(
     let top = new_y + radius;
 
     let bm = &level.blockmap;
-    let x_origin = bm.x_origin as i32;
-    let y_origin = bm.y_origin as i32;
-    let x_count = bm.x_count as i32;
-    let y_count = bm.y_count as i32;
+    let x_origin = i32::from(bm.x_origin);
+    let y_origin = i32::from(bm.y_origin);
+    let x_count = i32::from(bm.x_count);
+    let y_count = i32::from(bm.y_count);
 
     let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
         let cell = (world.to_int() - origin) / BLOCK_SIZE;
@@ -1195,10 +1197,10 @@ pub fn move_spechit(
 
                 let v1 = &level.vertexes[ld.from_vertex as usize];
                 let v2 = &level.vertexes[ld.to_vertex as usize];
-                let lx1 = Fixed16_16::from_int(v1.x as i32);
-                let ly1 = Fixed16_16::from_int(v1.y as i32);
-                let lx2 = Fixed16_16::from_int(v2.x as i32);
-                let ly2 = Fixed16_16::from_int(v2.y as i32);
+                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
+                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
+                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
+                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
 
                 // Line bbox rejection (vanilla PIT_CheckLine first test).
                 let lx_min = lx1.min(lx2);
@@ -1339,16 +1341,16 @@ pub(crate) fn p_box_on_line_side(
     let (mut p1, mut p2);
     if ldx == 0 {
         // ST_VERTICAL
-        p1 = (right < v1x) as i32;
-        p2 = (left < v1x) as i32;
+        p1 = i32::from(right < v1x);
+        p2 = i32::from(left < v1x);
         if ldy < 0 {
             p1 ^= 1;
             p2 ^= 1;
         }
     } else if ldy == 0 {
         // ST_HORIZONTAL
-        p1 = (top > v1y) as i32;
-        p2 = (bottom > v1y) as i32;
+        p1 = i32::from(top > v1y);
+        p2 = i32::from(bottom > v1y);
         if ldx < 0 {
             p1 ^= 1;
             p2 ^= 1;
@@ -1612,9 +1614,9 @@ mod tests {
     /// checks on `!(tmthing->flags & MF_MISSILE)`: a missile flies THROUGH an
     /// impassable two-sided line (it only explodes on geometry/openings), while
     /// a non-missile actor is stopped by it. Regression for DEMO3/E1M7 lt1411:
-    /// an ImpFireball wrongly exploded one tic early against impassable line
-    /// 338, reordering its P_ExplodeMissile RNG draw ahead of a trooper's
-    /// A_PosAttack and corrupting that shot's angle spread (player never took
+    /// an `ImpFireball` wrongly exploded one tic early against impassable line
+    /// 338, reordering its `P_ExplodeMissile` RNG draw ahead of a trooper's
+    /// `A_PosAttack` and corrupting that shot's angle spread (player never took
     /// the hit, position diverged at lt1414).
     #[test]
     fn missile_passes_through_impassable_two_sided_line() {
@@ -1974,8 +1976,8 @@ mod tests {
         // integer-truncating implementation wrongly reported no straddle and
         // let the player slip ~3.46 units into the wall.
         let radius = Fixed16_16::from_int(16);
-        let px = Fixed16_16::from_raw(-25353890);
-        let py = Fixed16_16::from_raw(-8245162);
+        let px = Fixed16_16::from_raw(-25_353_890);
+        let py = Fixed16_16::from_raw(-8_245_162);
         let straddles = bbox_straddles_line(
             px - radius,
             py - radius,

@@ -120,6 +120,10 @@ struct BlitFrame {
 /// values through a bounded channel; this function calls `terminal.draw()` for
 /// each one, stores the elapsed time in `blit_elapsed_us`, and handles terminal
 /// cleanup when the channel closes.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the blit thread owns these for its whole lifetime"
+)]
 fn run_blit_thread(
     rx: Receiver<BlitFrame>,
     mut terminal: Terminal<CrosstermBackend<Stdout>>,
@@ -330,7 +334,7 @@ pub struct DoomEventLoop {
     /// The current renderer mode (halfblocks, sixel, kitty, iterm2, or character-mapped).
     renderer_mode: RendererMode,
 
-    /// Character set for character-mapped modes (derived from renderer_mode).
+    /// Character set for character-mapped modes (derived from `renderer_mode`).
     char_set: Option<CharSet>,
 
     /// Whether keyboard enhancement flags were pushed at startup.
@@ -426,7 +430,7 @@ fn sampled_modifier_snapshot() -> ModifierSnapshot {
 // ─────────────────────────────────────────────────────────────────────────────
 
 impl DoomEventLoop {
-    fn tic_has_turn_action(input: &TicInput) -> bool {
+    const fn tic_has_turn_action(input: &TicInput) -> bool {
         input.wait_pressed
             || input.forward_move != 0
             || input.side_move != 0
@@ -434,7 +438,7 @@ impl DoomEventLoop {
             || (input.buttons != 0)
     }
 
-    fn turn_action_cost(input: &TicInput) -> u32 {
+    const fn turn_action_cost(input: &TicInput) -> u32 {
         if input.wait_pressed {
             6
         } else if (input.buttons & crate::input::buttons::BT_ATTACK) != 0 {
@@ -499,6 +503,10 @@ impl DoomEventLoop {
     ///
     /// The `Terminal` handle is stored internally until [`run`](DoomEventLoop::run) is called, at
     /// which point it is moved into the blit thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventLoopError::TerminalSetup`] if raw mode, the alternate screen, or the terminal backend cannot be set up.
     pub fn new() -> Result<Self, EventLoopError> {
         enable_raw_mode().map_err(|e| EventLoopError::TerminalSetup(e.to_string()))?;
 
@@ -558,12 +566,14 @@ impl DoomEventLoop {
     }
 
     /// Return which graphics protocol was detected at startup.
+    #[must_use]
     pub fn protocol_type(&self) -> ProtocolType {
         self.picker.protocol_type()
     }
 
     /// Return the current renderer mode.
-    pub fn renderer_mode(&self) -> RendererMode {
+    #[must_use]
+    pub const fn renderer_mode(&self) -> RendererMode {
         self.renderer_mode
     }
 
@@ -571,7 +581,7 @@ impl DoomEventLoop {
     ///
     /// Graphics protocols (Sixel/Kitty/iTerm2) silently fall back to
     /// halfblocks if the terminal doesn't support them.
-    pub fn set_renderer_mode(&mut self, mode: RendererMode) {
+    pub const fn set_renderer_mode(&mut self, mode: RendererMode) {
         self.renderer_mode = mode;
         self.char_set = match mode {
             RendererMode::CharMap(cs) => Some(cs),
@@ -596,7 +606,7 @@ impl DoomEventLoop {
                 ProtocolType::Sixel => RendererMode::Sixel,
                 ProtocolType::Kitty => RendererMode::Kitty,
                 ProtocolType::Iterm2 => RendererMode::Iterm2,
-                _ => RendererMode::Halfblocks,
+                ProtocolType::Halfblocks => RendererMode::Halfblocks,
             };
             self.set_renderer_mode(mode);
         } else {
@@ -622,12 +632,12 @@ impl DoomEventLoop {
     }
 
     /// Set the scaling algorithm used for halfblocks rendering.
-    pub fn set_scaling_mode(&mut self, mode: ScalingMode) {
+    pub const fn set_scaling_mode(&mut self, mode: ScalingMode) {
         self.scaling_mode = mode;
     }
 
     /// Enable/disable turn-based execution.
-    pub fn set_turn_based_mode(&mut self, enabled: bool) {
+    pub const fn set_turn_based_mode(&mut self, enabled: bool) {
         self.turn_based_mode = enabled;
         if !enabled {
             self.turn_recovery_tics = 0;
@@ -654,6 +664,10 @@ impl DoomEventLoop {
     ///
     /// On the first call, the `Terminal` handle is moved into the blit thread
     /// along with a clone of `lut`.  Subsequent calls reuse the same thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventLoopError`] if the terminal was already consumed or terminal I/O fails.
     pub fn run<A: DoomApp>(&mut self, app: &mut A, lut: &PaletteLut) -> Result<(), EventLoopError> {
         // ── Spawn blit thread on first call ─────────────────────────────────
         if self.blit_tx.is_none() {
@@ -792,7 +806,7 @@ impl DoomEventLoop {
                         KeyEventKind::Release => {
                             self.input.key_up(key.code);
                         }
-                        _ => {}
+                        KeyEventKind::Repeat => {}
                     }
                 }
                 Ok(event::Event::FocusLost) => {
@@ -874,7 +888,7 @@ impl DoomEventLoop {
                     self.sixel_prev_fb.extend_from_slice(fb_data);
                     self.sixel_prev_palette = active_palette;
                     self.sixel_prev_term_size = term_key;
-                    self.sixel_cache = encoded.clone();
+                    self.sixel_cache.clone_from(&encoded);
                     encoded
                 } else {
                     self.sixel_cache.clone()

@@ -99,7 +99,8 @@ pub struct CheatBuffer {
 
 impl CheatBuffer {
     /// Create a new, empty cheat buffer.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             buffer: [0u8; 32],
             len: 0,
@@ -125,6 +126,7 @@ impl CheatBuffer {
     ///
     /// Returns `true` if the last `code.len()` characters in the buffer
     /// match `code` exactly.
+    #[must_use]
     pub fn check(&self, code: &[u8]) -> bool {
         if code.is_empty() || self.len < code.len() {
             return false;
@@ -134,7 +136,7 @@ impl CheatBuffer {
     }
 
     /// Reset the buffer, discarding all stored characters.
-    pub fn clear(&mut self) {
+    pub const fn clear(&mut self) {
         self.buffer = [0u8; 32];
         self.len = 0;
     }
@@ -154,6 +156,7 @@ impl Default for CheatBuffer {
 ///
 /// Returns the first match found, checking longest sequences first to avoid
 /// prefix conflicts (e.g. `idspispopd` is checked before `idfa`).
+#[must_use]
 pub fn check_cheats(buffer: &CheatBuffer) -> Option<CheatCode> {
     // IDBEHOLD suffixes (9 chars each) -- check before shorter prefixes.
     if buffer.check(b"idbeholdv") {
@@ -302,7 +305,7 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
 /// Give the player all weapons and set all ammo to maximum.
 fn give_all_weapons_and_ammo(gs: &mut GameState) {
     // All weapons.
-    for slot in gs.player.weapons.iter_mut() {
+    for slot in &mut gs.player.weapons {
         *slot = true;
     }
     // Max ammo.
@@ -313,7 +316,7 @@ fn give_all_weapons_and_ammo(gs: &mut GameState) {
 }
 
 /// Toggle a power-up: if currently active set to 0, otherwise set to `duration`.
-fn toggle_power(power: &mut u32, duration: u32) {
+const fn toggle_power(power: &mut u32, duration: u32) {
     if *power != 0 {
         *power = 0;
     } else {
@@ -326,7 +329,8 @@ fn toggle_power(power: &mut u32, duration: u32) {
 // ---------------------------------------------------------------------------
 
 /// Return the classic Doom HUD message for a cheat code.
-pub fn cheat_message(code: CheatCode) -> &'static str {
+#[must_use]
+pub const fn cheat_message(code: CheatCode) -> &'static str {
     match code {
         CheatCode::GodMode => "Degreelessness Mode On",
         CheatCode::AllWeaponsAmmoKeys => "Very Happy Ammo Added",
@@ -543,8 +547,7 @@ mod tests {
         for i in 0..NUM_WEAPONS {
             assert!(
                 gs.player.weapons[i],
-                "weapon slot {} should be true after IDKFA",
-                i
+                "weapon slot {i} should be true after IDKFA"
             );
         }
     }
@@ -564,8 +567,7 @@ mod tests {
             assert_eq!(
                 gs.player.ammo(i),
                 max_ammo,
-                "ammo[{}] should be maxed after IDKFA",
-                i
+                "ammo[{i}] should be maxed after IDKFA"
             );
         }
     }
@@ -577,16 +579,14 @@ mod tests {
         for i in 0..NUM_WEAPONS {
             assert!(
                 gs.player.weapons[i],
-                "weapon slot {} should be true after IDFA",
-                i
+                "weapon slot {i} should be true after IDFA"
             );
         }
         for (i, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
             assert_eq!(
                 gs.player.ammo(i),
                 max_ammo,
-                "ammo[{}] should be maxed after IDFA",
-                i
+                "ammo[{i}] should be maxed after IDFA"
             );
         }
         // Keys must NOT be affected.
@@ -648,11 +648,7 @@ mod tests {
         ];
         for code in &codes {
             let msg = cheat_message(*code);
-            assert!(
-                !msg.is_empty(),
-                "cheat_message({:?}) must not be empty",
-                code
-            );
+            assert!(!msg.is_empty(), "cheat_message({code:?}) must not be empty");
         }
     }
 

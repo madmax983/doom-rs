@@ -9,11 +9,11 @@
 //! Three bottlenecks addressed vs. a naive implementation:
 //!
 //! 1. **`col_bits` zeroing** — use a dirty-color list; only zero the ~30-50 colors that
-//!    actually appeared last band, not all 256 × dst_w bytes.
-//! 2. **Accumulation** — iterate in *source* pixel coordinates (src_w = 320) and fill
-//!    contiguous runs of dst columns, instead of iterating every dst pixel (dst_w = 1760+)
+//!    actually appeared last band, not all 256 × `dst_w` bytes.
+//! 2. **Accumulation** — iterate in *source* pixel coordinates (`src_w` = 320) and fill
+//!    contiguous runs of dst columns, instead of iterating every dst pixel (`dst_w` = 1760+)
 //!    with a scatter-write per pixel.  Division is replaced by a precomputed table.
-//! 3. **Active-color scan** — skip the O(256 × dst_w) `any()` check; dirty tracking
+//! 3. **Active-color scan** — skip the O(256 × `dst_w`) `any()` check; dirty tracking
 //!    tells us exactly which colors need emission.
 //!
 //! ## Sixel format summary
@@ -65,6 +65,7 @@ impl<'a> DoomSixelWidget<'a> {
     ///
     /// let widget = DoomSixelWidget::new(&fb, &lut, active_palette, font_size);
     /// ```
+    #[must_use]
     pub fn new(
         fb: &'a Framebuffer,
         lut: &'a PaletteLut,
@@ -152,6 +153,7 @@ impl Widget for DoomSixelWidget<'_> {
 /// let data = vec![0; 320 * 200];
 /// let encoded_string = encode_doom_sixel(&data, &lut, 0, 320, 200, 640, 400, 80);
 /// ```
+#[must_use]
 pub fn encode_doom_sixel(
     data: &[u8],
     lut: &PaletteLut,
@@ -194,7 +196,7 @@ pub fn encode_doom_sixel(
     let mut out = String::with_capacity(8192 + dst_w * 16);
 
     // DCS header: aspect-ratio=7 (1:1), background=0 (no change).
-    write!(out, "\x1bP7;0;{}q", area_w).unwrap();
+    write!(out, "\x1bP7;0;{area_w}q").unwrap();
 
     // Color register definitions: #n;2;R;G;B (values 0-100).
     for (i, is_used) in used.iter().enumerate() {
@@ -202,10 +204,10 @@ pub fn encode_doom_sixel(
             continue;
         }
         let rgb = lut.get(pal, i as u8);
-        let r = (rgb.r as u32 * 100 + 127) / 255;
-        let g = (rgb.g as u32 * 100 + 127) / 255;
-        let b = (rgb.b as u32 * 100 + 127) / 255;
-        write!(out, "#{};2;{};{};{}", i, r, g, b).unwrap();
+        let r = (u32::from(rgb.r) * 100 + 127) / 255;
+        let g = (u32::from(rgb.g) * 100 + 127) / 255;
+        let b = (u32::from(rgb.b) * 100 + 127) / 255;
+        write!(out, "#{i};2;{r};{g};{b}").unwrap();
     }
 
     // ── Band loop ─────────────────────────────────────────────────────────
@@ -285,7 +287,7 @@ pub fn encode_doom_sixel(
             }
             first_in_band = false;
 
-            write!(out, "#{}", color).unwrap();
+            write!(out, "#{color}").unwrap();
 
             // RLE-encode sixel characters for this color's columns.
             let mut run_ch = slice[0] + 63;

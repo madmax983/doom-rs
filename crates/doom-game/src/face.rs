@@ -1,7 +1,7 @@
-//! Mugshot face animation FSM (ST_updateFaceWidget in vanilla Doom).
+//! Mugshot face animation FSM (`ST_updateFaceWidget` in vanilla Doom).
 //!
 //! Tracks which face expression to show in the status bar based on player
-//! state.  Expressions are prioritized: Dead > God > Ouch > Pain > EvilGrin >
+//! state.  Expressions are prioritized: Dead > God > Ouch > Pain > `EvilGrin` >
 //! Rampage > Normal.
 //!
 //! Call `tick_face` once per tic after resolving damage.  Call `face_patch_name`
@@ -67,7 +67,7 @@ pub enum FaceKind {
 // Priority
 // ---------------------------------------------------------------------------
 
-fn priority(kind: FaceKind) -> u8 {
+const fn priority(kind: FaceKind) -> u8 {
     match kind {
         FaceKind::XDead | FaceKind::Dead => 8,
         FaceKind::GodMode => 7,
@@ -100,7 +100,7 @@ pub struct FaceState {
     pub was_firing: bool,
     /// Flag set for one tic when a new weapon is picked up.
     pub new_weapon_flag: bool,
-    /// Damage received this tic (set by damage_mobj, cleared each tic).
+    /// Damage received this tic (set by `damage_mobj`, cleared each tic).
     pub damage_this_tic: i32,
     /// Whether the player was dead last tic (to avoid re-triggering).
     last_was_dead: bool,
@@ -108,7 +108,8 @@ pub struct FaceState {
 
 impl FaceState {
     /// Create initial face state (alive, tier 0, facing forward).
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             kind: FaceKind::Normal {
                 tier: 0,
@@ -243,30 +244,30 @@ impl FaceState {
         }
     }
 
-    fn set_face(&mut self, kind: FaceKind, hold_tics: u32) {
+    const fn set_face(&mut self, kind: FaceKind, hold_tics: u32) {
         self.kind = kind;
         self.display_tics = hold_tics;
     }
 
-    fn set_face_if_higher(&mut self, kind: FaceKind, hold_tics: u32) {
+    const fn set_face_if_higher(&mut self, kind: FaceKind, hold_tics: u32) {
         if self.display_tics == 0 || priority(kind) >= priority(self.kind) {
             self.set_face(kind, hold_tics);
         }
     }
 
     /// Signal that the player picked up a new weapon (sets the grin flag).
-    pub fn on_new_weapon(&mut self) {
+    pub const fn on_new_weapon(&mut self) {
         self.new_weapon_flag = true;
     }
 
     /// Signal that the player took `amount` damage from direction `angle`.
-    pub fn on_damage(&mut self, amount: i32, angle: Bam) {
+    pub const fn on_damage(&mut self, amount: i32, angle: Bam) {
         self.damage_this_tic += amount;
         self.last_attack_angle = angle;
     }
 
     /// Reset to fresh state (new level / respawn).
-    pub fn reset(&mut self) {
+    pub const fn reset(&mut self) {
         *self = Self::new();
     }
 }
@@ -278,7 +279,8 @@ impl Default for FaceState {
 }
 
 /// Map health to tier: 0 (80-100%) … 4 (0-19%).
-pub fn health_tier(health: i32) -> u8 {
+#[must_use]
+pub const fn health_tier(health: i32) -> u8 {
     if health > 80 {
         0
     } else if health > 60 {
@@ -311,6 +313,7 @@ const IDLE_GLANCE_INTERVAL: u32 = 105;
 /// Return the WAD lump name for the given face expression.
 ///
 /// Names match vanilla Doom's `ST_lib.c` face patch naming scheme.
+#[must_use]
 pub fn face_patch_name(kind: FaceKind) -> &'static str {
     match kind {
         FaceKind::Normal { tier, dir } => {

@@ -147,7 +147,7 @@ struct Args {
     #[arg(long)]
     timedemo: Option<std::path::PathBuf>,
 
-    /// Path to DeHackEd (.deh) patch file to apply.
+    /// Path to `DeHackEd` (.deh) patch file to apply.
     #[arg(long)]
     deh: Option<String>,
 
@@ -253,11 +253,11 @@ struct Args {
     #[arg(long)]
     export_obj: Option<std::path::PathBuf>,
 
-    /// Export the level layout to a GeoJSON file and exit.
+    /// Export the level layout to a `GeoJSON` file and exit.
     #[arg(long)]
     export_geojson: Option<std::path::PathBuf>,
 
-    /// Save telemetry data for the session as a GeoJSON file upon exit.
+    /// Save telemetry data for the session as a `GeoJSON` file upon exit.
     #[cfg(feature = "telemetry")]
     #[arg(long)]
     telemetry_out: Option<std::path::PathBuf>,
@@ -343,7 +343,7 @@ pub(crate) struct DoomGame {
     pub(crate) level: Level,
     cheat_detector: cheats::CheatDetector,
     /// Chatchar-based cheat buffer (doom-game's ring-buffer cheat detector).
-    /// Processes raw `chatchar` bytes from TicInput for classic Doom cheat entry.
+    /// Processes raw `chatchar` bytes from `TicInput` for classic Doom cheat entry.
     cheat_buffer: game_cheats::CheatBuffer,
     /// Timed HUD message queue: (pickup notifications, level names, etc.).
     /// Displayed at the top of the screen and ticks down each frame.
@@ -365,7 +365,7 @@ pub(crate) struct DoomGame {
     flat_cache: Option<FlatCache>,
     /// Wall texture cache (TEXTURE1/TEXTURE2 composed textures from the WAD).
     tex_cache: Option<TextureCache>,
-    /// Sprite frame cache (loaded from S_START..S_END).
+    /// Sprite frame cache (loaded from `S_START..S_END`).
     sprite_cache: Option<SpriteCache>,
     /// Colormap cache (COLORMAP lump, 34 × 256 bytes for light-level shading).
     colormap_cache: Option<ColormapCache>,
@@ -375,7 +375,7 @@ pub(crate) struct DoomGame {
     anim_state: AnimState,
     /// Palette flash controller (pain/pickup/rad-suit full-screen tints).
     palette_flash: PaletteFlash,
-    /// Switch texture pair lookup (SW1xxx <-> SW2xxx bidirectional).
+    /// Switch texture pair lookup (`SW1xxx` <-> `SW2xxx` bidirectional).
     #[cfg(test)]
     switch_list: SwitchList,
     /// Player health from the previous tic — used to detect damage for pain flash.
@@ -621,7 +621,7 @@ impl DoomGame {
     }
 
     fn map_id_from_level_name(level_name: &str) -> doom_game::MapId {
-        doom_game::MapId::from_name(level_name).unwrap_or(doom_game::MapId::new(1, 1))
+        doom_game::MapId::from_name(level_name).unwrap_or_else(|| doom_game::MapId::new(1, 1))
     }
 
     fn attach_wad_for_transitions(&mut self, skill: Skill, wad_stack: WadStack) {
@@ -644,7 +644,7 @@ impl DoomGame {
         self.start_title_music();
     }
 
-    /// Start the title-screen music (D_INTRO for Doom 1, D_INTROA for
+    /// Start the title-screen music (`D_INTRO` for Doom 1, `D_INTROA` for
     /// Doom 2), falling back to silence if neither lump is loaded.
     fn start_title_music(&self) {
         if self.start_music_lump("D_INTROA") {
@@ -734,7 +734,7 @@ impl DoomGame {
                     audio.set_music_volume(v);
                 }
             }
-            _ => {}
+            doom_game::menu::MenuResult::PageChange => {}
         }
     }
 
@@ -752,7 +752,7 @@ impl DoomGame {
     }
 
     /// Current (sfx, music) volumes on the 0–15 vanilla scale.
-    pub fn volumes(&self) -> (u8, u8) {
+    pub const fn volumes(&self) -> (u8, u8) {
         (self.menu.sfx_volume(), self.menu.music_volume())
     }
 
@@ -918,7 +918,7 @@ impl DoomGame {
         self.sync_weapon_anim_from_player_psprites(WeaponMotion::Preserve);
     }
 
-    fn transition_input_pressed(&mut self, input: &TicInput) -> bool {
+    const fn transition_input_pressed(&mut self, input: &TicInput) -> bool {
         let button_mask = input.buttons & (doom_types::bt::BT_ATTACK | doom_types::bt::BT_USE);
         let button_pressed = button_mask != 0 && self.transition_buttons_down == 0;
         self.transition_buttons_down = button_mask;
@@ -1054,8 +1054,7 @@ impl DoomGame {
             .gs
             .mobjslab
             .get(self.gs.player.handle)
-            .map(|mo| (mo.x.to_int(), mo.y.to_int(), mo.angle.0))
-            .unwrap_or((0, 0, 0));
+            .map_or((0, 0, 0), |mo| (mo.x.to_int(), mo.y.to_int(), mo.angle.0));
         let hp = self.gs.player.health();
         let arm = self.gs.player.armor();
         let kills = self.gs.player.kill_count;
@@ -1073,8 +1072,7 @@ impl DoomGame {
             cur_ammo.to_string()
         };
         let msg = format!(
-            "player pos=({},{}) angle={:#010x} health={} armor={} kills={} weapon={:?} ammo={}",
-            px, py, pa, hp, arm, kills, weapon, ammo_str
+            "player pos=({px},{py}) angle={pa:#010x} health={hp} armor={arm} kills={kills} weapon={weapon:?} ammo={ammo_str}"
         );
         self.dlog(&msg);
     }
@@ -1132,7 +1130,7 @@ impl DoomGame {
         }
     }
 
-    /// Log death events — enemies that fired A_Scream this tic (SCREAMED flag set).
+    /// Log death events — enemies that fired `A_Scream` this tic (SCREAMED flag set).
     /// Clears the flag after logging so each death is logged exactly once.
     fn dlog_death_events(&mut self) {
         if self.debug_log.is_none() {
@@ -1158,8 +1156,7 @@ impl DoomGame {
                     let y = mo.y.to_int();
                     let state_idx = mo.state.0;
                     Some(format!(
-                        "enemy_died {:?} pos=({},{}) death_state={}",
-                        kind, x, y, state_idx
+                        "enemy_died {kind:?} pos=({x},{y}) death_state={state_idx}"
                     ))
                 } else {
                     None
@@ -1208,7 +1205,7 @@ impl DoomApp for DoomGame {
                 if let Some(result) = self.menu.select() {
                     self.handle_menu_result(result);
                 }
-            } else if let Some('\x08') = input.console_char {
+            } else if input.console_char == Some('\x08') {
                 // Backspace = back in menu (alternative to Escape).
                 self.menu.back();
             }
@@ -1299,9 +1296,9 @@ impl DoomApp for DoomGame {
                         let upper = line.to_uppercase();
                         let msg = cheats::apply_cheat(&mut self.gs, &upper);
                         let display = if msg.is_empty() {
-                            format!("(ERR) UNKNOWN COMMAND {}", line)
+                            format!("(ERR) UNKNOWN COMMAND {line}")
                         } else {
-                            format!("(OK) {}", msg)
+                            format!("(OK) {msg}")
                         };
                         self.console.print(display);
                     }
@@ -1458,7 +1455,7 @@ impl DoomApp for DoomGame {
                     );
                 }
                 if self.debug_log.is_some() {
-                    let msg = format!("damage -{} health={}", damage, cur_health);
+                    let msg = format!("damage -{damage} health={cur_health}");
                     self.dlog(&msg);
                 }
             }
@@ -1553,11 +1550,13 @@ impl DoomApp for DoomGame {
         }
 
         let handle = self.gs.player.handle;
-        let (px, py, angle) = if let Some(mo) = self.gs.mobjslab.get(handle) {
-            (mo.x.to_int(), mo.y.to_int(), mo.angle)
-        } else {
-            (0, 0, Bam::ZERO)
-        };
+        let (px, py, angle) = self
+            .gs
+            .mobjslab
+            .get(handle)
+            .map_or((0, 0, Bam::ZERO), |mo| {
+                (mo.x.to_int(), mo.y.to_int(), mo.angle)
+            });
 
         let palette = PaletteLut::grayscale();
         let colormap_cache = self.colormap_cache.as_ref();
@@ -1626,8 +1625,9 @@ impl DoomApp for DoomGame {
                     .filter_map(|mo| {
                         let state_entry = doom_game::STATES.get(mo.state.0 as usize);
                         let (sprite, frame) = state_entry
-                            .map(|s| (s.sprite, s.frame))
-                            .unwrap_or((doom_game::states::sprite_names::SPR_NONE, 0));
+                            .map_or((doom_game::states::sprite_names::SPR_NONE, 0), |s| {
+                                (s.sprite, s.frame)
+                            });
                         // For items whose spawn_state is S_NULL (sprite = SPR_NONE),
                         // fall back to the DoomEd-type-derived prefix so they still render.
                         let fallback_prefix = if sprite == doom_game::states::sprite_names::SPR_NONE
@@ -1691,16 +1691,16 @@ impl DoomApp for DoomGame {
             }
 
             // Draw HUD status bar over the bottom 32 rows.
-            {
-                let data = doom_renderer::StatusBarData::from_player(&self.gs.player);
-                draw_status_bar_wad(
-                    fb,
-                    &mut self.patch_cache,
-                    &self.wad_stack,
-                    &data,
-                    &self.face_state,
-                );
-            }
+        }
+        {
+            let data = doom_renderer::StatusBarData::from_player(&self.gs.player);
+            draw_status_bar_wad(
+                fb,
+                &mut self.patch_cache,
+                &self.wad_stack,
+                &data,
+                &self.face_state,
+            );
         }
 
         // Draw cheat message overlay at the top of the screen (if active).
@@ -1764,13 +1764,13 @@ impl DoomApp for DoomGame {
 
         let p = &self.gs.player;
         let ammo_type = WEAPON_AMMO[p.weapon as usize];
-        let (ammo, max_ammo) = if ammo_type != AmmoType::None {
+        let (ammo, max_ammo) = if ammo_type == AmmoType::None {
+            (None, None)
+        } else {
             (
                 Some(p.ammo(ammo_type as usize)),
                 Some(p.max_ammo[ammo_type as usize]),
             )
-        } else {
-            (None, None)
         };
 
         let weapon_name = match p.weapon {
@@ -1851,7 +1851,7 @@ fn draw_console_overlay(fb: &mut Framebuffer, console: &console::Console) {
         .iter()
         .rev()
         .take(8)
-        .map(|s| s.as_str())
+        .map(std::string::String::as_str)
         .enumerate()
     {
         let y = 10 + i * CHAR_H;
@@ -1977,7 +1977,7 @@ fn draw_cheat_message_overlay(fb: &mut Framebuffer, msgs: &doom_renderer::HudMes
     }
 }
 
-fn locked_door_message(color: LockedDoorColor) -> &'static str {
+const fn locked_door_message(color: LockedDoorColor) -> &'static str {
     match color {
         LockedDoorColor::Blue => "You need a blue key to open this door",
         LockedDoorColor::Red => "You need a red key to open this door",
@@ -1990,7 +1990,7 @@ fn locked_door_message(color: LockedDoorColor) -> &'static str {
 /// Each entry is a row; bits 3..0 map to columns left-to-right.
 /// Only uppercase letters, digits, spaces, and a few punctuation marks
 /// are defined; everything else maps to a solid block.
-fn mini_glyph(ch: char) -> [u8; 6] {
+const fn mini_glyph(ch: char) -> [u8; 6] {
     match ch.to_ascii_uppercase() {
         'A' => [0b0110, 0b1001, 0b1111, 0b1001, 0b1001, 0b0000],
         'B' => [0b1110, 0b1001, 0b1110, 0b1001, 0b1110, 0b0000],
@@ -2048,8 +2048,7 @@ fn psprite_state_is_fullbright(state: doom_game::StateNum) -> bool {
 
     STATES
         .get(state.0 as usize)
-        .map(|entry| entry.frame & 0x80 != 0)
-        .unwrap_or(false)
+        .is_some_and(|entry| entry.frame & 0x80 != 0)
 }
 
 fn psprite_patch_name(state: doom_game::StateNum) -> Option<[u8; 8]> {
@@ -2199,7 +2198,7 @@ fn wav_from_f32_mono(samples: &[f32], sample_rate: u32) -> Vec<u8> {
 
     for s in samples {
         let clamped = s.clamp(-1.0, 1.0);
-        let pcm = (clamped * i16::MAX as f32).round() as i16;
+        let pcm = (clamped * f32::from(i16::MAX)).round() as i16;
         out.extend_from_slice(&pcm.to_le_bytes());
     }
 
@@ -2213,17 +2212,17 @@ fn export_sfx_wav_for_name(
 ) -> Result<()> {
     let sfx_lump = wad_stack
         .lump_data(sfx_name)
-        .ok_or_else(|| anyhow::anyhow!("SFX lump {} not found in WAD stack", sfx_name))?;
+        .ok_or_else(|| anyhow::anyhow!("SFX lump {sfx_name} not found in WAD stack"))?;
 
     let sfx_sample = doom_audio::PcmSample::parse_sfx_lump(sfx_lump)
-        .map_err(|e| anyhow::anyhow!("Failed to parse SFX lump {}: {}", sfx_name, e))?;
+        .map_err(|e| anyhow::anyhow!("Failed to parse SFX lump {sfx_name}: {e}"))?;
 
     let mut samples_i16 = Vec::with_capacity(sfx_sample.data.len());
     for &byte in sfx_sample.data.iter() {
         // Convert 8-bit unsigned DOOM PCM (128 = silence) to normalized 32-bit float, then 16-bit signed
-        let s = (byte as i32 - 128) as f32 / 127.0;
+        let s = (i32::from(byte) - 128) as f32 / 127.0;
         let s_clamped = s.clamp(-1.0, 1.0);
-        let pcm = (s_clamped * i16::MAX as f32).round() as i16;
+        let pcm = (s_clamped * f32::from(i16::MAX)).round() as i16;
         samples_i16.push(pcm);
     }
 
@@ -2279,7 +2278,7 @@ fn export_music_wav_for_map(
     Ok(())
 }
 
-fn validate_mode_args(args: &Args) -> std::result::Result<(), &'static str> {
+const fn validate_mode_args(args: &Args) -> std::result::Result<(), &'static str> {
     if args.server.is_some() && args.connect.is_some() {
         return Err("--server and --connect are mutually exclusive");
     }
@@ -2465,16 +2464,16 @@ fn dump_actors_for_tic(out: &mut String, tic: usize, gs: &doom_game::GameState) 
         let Some(mo) = slab.get(*h) else { continue };
         // Derive sprite/frame from the actor's current state (vanilla sets
         // mobj->sprite/frame from the state on every P_SetMobjState).
-        let (sprite, frame) = match doom_game::states::STATES.get(mo.state.0 as usize) {
-            Some(st) => {
-                let name = doom_game::states::sprite_names::SPRITE_NAMES
-                    .get(st.sprite as usize)
-                    .copied()
-                    .unwrap_or("NONE");
-                (name, (st.frame & 0x7f) as i32)
-            }
-            None => ("NONE", 0),
-        };
+        let (sprite, frame) =
+            doom_game::states::STATES
+                .get(mo.state.0 as usize)
+                .map_or(("NONE", 0), |st| {
+                    let name = doom_game::states::sprite_names::SPRITE_NAMES
+                        .get(st.sprite as usize)
+                        .copied()
+                        .unwrap_or("NONE");
+                    (name, i32::from(st.frame & 0x7f))
+                });
         let _ = writeln!(
             out,
             "{tic},{ord},{sprite},{frame},{x},{y},{z},{momx},{momy},{momz},{angle},{health},{tics}",
@@ -2608,18 +2607,20 @@ fn verify_replay_once(
         final_py_int,
         final_pz_int,
         final_angle,
-    ) = match gs.mobjslab.get(gs.player.handle) {
-        Some(mo) => (
-            mo.x.raw(),
-            mo.y.raw(),
-            mo.z.raw(),
-            mo.x.to_int(),
-            mo.y.to_int(),
-            mo.z.to_int(),
-            mo.angle.raw(),
-        ),
-        None => (0, 0, 0, 0, 0, 0, 0),
-    };
+    ) = gs
+        .mobjslab
+        .get(gs.player.handle)
+        .map_or((0, 0, 0, 0, 0, 0, 0), |mo| {
+            (
+                mo.x.raw(),
+                mo.y.raw(),
+                mo.z.raw(),
+                mo.x.to_int(),
+                mo.y.to_int(),
+                mo.z.to_int(),
+                mo.angle.raw(),
+            )
+        });
 
     Ok(VerifyRun {
         csv,
@@ -2681,12 +2682,9 @@ fn verify_resolve_demo_bytes(wad_stack: &WadStack, source: &str) -> Result<(Vec<
             std::fs::read(path).with_context(|| format!("Failed to read demo file '{source}'"))?;
         return Ok((bytes, format!("file:{source}")));
     }
-    match wad_stack.lump_data(source) {
-        Some(data) => Ok((data.to_vec(), format!("lump:{source}"))),
-        None => Err(anyhow::anyhow!(
+    wad_stack.lump_data(source).map_or_else(|| Err(anyhow::anyhow!(
             "Demo source '{source}' is neither an existing file nor a lump present in the loaded WAD(s)"
-        )),
-    }
+        )), |data| Ok((data.to_vec(), format!("lump:{source}"))))
 }
 
 fn run_verify_demo(args: &Args, wad_stack: &WadStack, source: &str) -> Result<()> {
@@ -2822,9 +2820,7 @@ fn run_verify_demo(args: &Args, wad_stack: &WadStack, source: &str) -> Result<()
         println!(
             "determinism ({runs}x): FAIL (run {} differs; first differing row index {})",
             diff_run.unwrap_or(0),
-            first_diff_row
-                .map(|r| r.to_string())
-                .unwrap_or_else(|| "unknown".to_owned()),
+            first_diff_row.map_or_else(|| "unknown".to_owned(), |r| r.to_string()),
         );
     }
     if let Some(ref log_path) = args.verify_log {
@@ -2892,10 +2888,11 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     }
 
     // Build the PLAYPAL blit palette (for terminal RGB conversion).
-    let blit_palette = match wad_stack.lump_data("PLAYPAL") {
-        Some(data) => PaletteLut::from_playpal(data).unwrap_or_else(|_| PaletteLut::grayscale()),
-        None => PaletteLut::grayscale(),
-    };
+    let blit_palette = wad_stack
+        .lump_data("PLAYPAL")
+        .map_or_else(PaletteLut::grayscale, |data| {
+            PaletteLut::from_playpal(data).unwrap_or_else(|_| PaletteLut::grayscale())
+        });
 
     // Determine which map to load — default to the first canonical map present.
     let default_warp = default_warp_map(&wad_stack);
@@ -3112,11 +3109,10 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
 
             let json_data = format!(
                 r#"{{
-  "map": "{}",
-  "chokepoints": {},
-  "isolated_areas": {}
-}}"#,
-                warp_str, chokepoints_json, areas_json
+  "map": "{warp_str}",
+  "chokepoints": {chokepoints_json},
+  "isolated_areas": {areas_json}
+}}"#
             );
             println!("{json_data}");
         } else {
@@ -3130,7 +3126,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
                     warp_str.cyan()
                 );
             } else {
-                println!("Completed tactical analysis for {}", warp_str);
+                println!("Completed tactical analysis for {warp_str}");
             }
 
             let mut chokepoints_str = String::new();
@@ -3222,8 +3218,8 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
                             }
                             path_inner.push_str(&s.to_string());
                         }
-                        let path_json = format!("[{}]", path_inner);
-                        let json_data = format!(r#"{{ "path": {} }}"#, path_json);
+                        let path_json = format!("[{path_inner}]");
+                        let json_data = format!(r#"{{ "path": {path_json} }}"#);
                         println!("{json_data}");
                     } else {
                         let mut path_str = String::new();
@@ -3241,57 +3237,47 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
                                 path_str.cyan()
                             );
                         } else {
-                            println!("Path found: {}", path_str);
+                            println!("Path found: {path_str}");
                         }
                     }
                 } else {
                     if args.json {
-                        let msg =
-                            format!("No path found between sector {} and sector {}", start, end);
-                        let json_data = format!(r#"{{ "error": "{}" }}"#, msg);
+                        let msg = format!("No path found between sector {start} and sector {end}");
+                        let json_data = format!(r#"{{ "error": "{msg}" }}"#);
                         println!("{json_data}");
-                    } else {
-                        if is_tty {
-                            println!(
-                                "{} {}",
-                                "❌".yellow(),
-                                format!(
-                                    "No path found between sector {} and sector {}",
-                                    start, end
-                                )
+                    } else if is_tty {
+                        println!(
+                            "{} {}",
+                            "❌".yellow(),
+                            format!("No path found between sector {start} and sector {end}")
                                 .yellow()
                                 .bold()
-                            );
-                        } else {
-                            println!("No path found between sector {} and sector {}", start, end);
-                        }
+                        );
+                    } else {
+                        println!("No path found between sector {start} and sector {end}");
                     }
                 }
             } else {
                 let msg =
                     "Invalid sector indices. Please provide two integers separated by a comma.";
                 if args.json {
-                    let json_data = format!(r#"{{ "error": "{}" }}"#, msg);
+                    let json_data = format!(r#"{{ "error": "{msg}" }}"#);
                     println!("{json_data}");
+                } else if is_tty {
+                    println!("{} {}", "❌".yellow(), msg.yellow().bold());
                 } else {
-                    if is_tty {
-                        println!("{} {}", "❌".yellow(), msg.yellow().bold());
-                    } else {
-                        println!("{}", msg);
-                    }
+                    println!("{msg}");
                 }
             }
         } else {
             let msg = "Invalid format. Please use START,END (e.g. 0,5).";
             if args.json {
-                let json_data = format!(r#"{{ "error": "{}" }}"#, msg);
+                let json_data = format!(r#"{{ "error": "{msg}" }}"#);
                 println!("{json_data}");
+            } else if is_tty {
+                println!("{} {}", "❌".yellow(), msg.yellow().bold());
             } else {
-                if is_tty {
-                    println!("{} {}", "❌".yellow(), msg.yellow().bold());
-                } else {
-                    println!("{}", msg);
-                }
+                println!("{msg}");
             }
         }
         return Ok(());
@@ -3558,7 +3544,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         }
 
         let duration = start.elapsed();
-        let fps = (actual_tics as f64) / duration.as_secs_f64();
+        let fps = f64::from(actual_tics) / duration.as_secs_f64();
 
         if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
             println!(
@@ -3624,20 +3610,19 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         let client = doom_net::NetClient::connect(addr_str, 0).map_err(|e| match e.kind() {
             std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::ConnectionReset => {
                 anyhow::anyhow!(
-                    "Connection Failed: The relay server at {} is not responding.",
-                    addr_str
+                    "Connection Failed: The relay server at {addr_str} is not responding."
                 )
             }
-            _ => anyhow::anyhow!("Connection Failed: {}", e),
+            _ => anyhow::anyhow!("Connection Failed: {e}"),
         })?;
         let mut net_app = net_mode::NetGameApp::new(app, client);
 
         let mut event_loop = DoomEventLoop::new()
-            .map_err(|e| anyhow::anyhow!("Terminal Initialization Failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Terminal Initialization Failed: {e}"))?;
         event_loop.set_turn_based_mode(args.turn_based);
         event_loop
             .run(&mut net_app, &blit_palette)
-            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {e}"))?;
         return Ok(());
     }
 
@@ -3648,7 +3633,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         #[cfg(feature = "window")]
         {
             return doom_present::run_windowed(app, blit_palette)
-                .map_err(|e| anyhow::anyhow!("Windowed presenter failed: {}", e));
+                .map_err(|e| anyhow::anyhow!("Windowed presenter failed: {e}"));
         }
         #[cfg(not(feature = "window"))]
         {
@@ -3657,8 +3642,8 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     }
 
     // Start the terminal event loop and run until the user quits (Q or Esc).
-    let mut event_loop = DoomEventLoop::new()
-        .map_err(|e| anyhow::anyhow!("Terminal Initialization Failed: {}", e))?;
+    let mut event_loop =
+        DoomEventLoop::new().map_err(|e| anyhow::anyhow!("Terminal Initialization Failed: {e}"))?;
     event_loop.set_turn_based_mode(args.turn_based);
 
     // Set renderer mode from --renderer flag.
@@ -3694,14 +3679,14 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         let mut playback_app = demo_mode::DemoPlaybackApp::new_with_compat(app, player, compat);
         event_loop
             .run(&mut playback_app, &blit_palette)
-            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {e}"))?;
 
         #[cfg(feature = "telemetry")]
         if let Some(path) = args.telemetry_out.as_deref() {
             if let Err(e) =
                 std::fs::write(path, playback_app.inner().gs.telemetry.export_to_geojson())
             {
-                log::error!("Failed to write telemetry: {}", e);
+                log::error!("Failed to write telemetry: {e}");
             } else {
                 println!("Telemetry written to {}", path.display());
             }
@@ -3717,14 +3702,14 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
             demo_mode::DemoRecordingWrapper::new_with_compat(app, recorder, record_path, compat);
         event_loop
             .run(&mut recording_app, &blit_palette)
-            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {e}"))?;
 
         #[cfg(feature = "telemetry")]
         if let Some(path) = args.telemetry_out.as_deref() {
             if let Err(e) =
                 std::fs::write(path, recording_app.inner().gs.telemetry.export_to_geojson())
             {
-                log::error!("Failed to write telemetry: {}", e);
+                log::error!("Failed to write telemetry: {e}");
             } else {
                 println!("Telemetry written to {}", path.display());
             }
@@ -3751,7 +3736,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         app.apply_volumes(sfx_volume, music_volume);
         event_loop
             .run(&mut app, &blit_palette)
-            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {e}"))?;
 
         // Persist settings back to the config file on normal exit.
         let (sfx_volume, music_volume) = app.volumes();
@@ -3766,7 +3751,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         #[cfg(feature = "telemetry")]
         if let Some(path) = args.telemetry_out.as_deref() {
             if let Err(e) = std::fs::write(path, app.gs.telemetry.export_to_geojson()) {
-                log::error!("Failed to write telemetry: {}", e);
+                log::error!("Failed to write telemetry: {e}");
             } else {
                 println!("Telemetry written to {}", path.display());
             }
@@ -3873,7 +3858,7 @@ const VANILLA_FLAGS: &[&str] = &[
 ];
 
 /// Tokenize the contents of a response file exactly like Chocolate Doom's
-/// `LoadResponseFile` (m_argv.c): skip whitespace, and either extract a
+/// `LoadResponseFile` (`m_argv.c)`: skip whitespace, and either extract a
 /// double-quoted token (stopping at `"` or newline, quotes stripped) or an
 /// unquoted token (stopping at the next whitespace).
 fn tokenize_response_file(content: &str) -> Vec<String> {
@@ -3902,8 +3887,8 @@ fn tokenize_response_file(content: &str) -> Vec<String> {
                 k += 1;
             }
             out.push(bytes[start..k].iter().collect());
-            k += 1;
         }
+        k += 1;
     }
     out
 }
@@ -3951,18 +3936,15 @@ fn iwad_is_commercial(argv: &[String]) -> bool {
     let Ok(bytes) = std::fs::read(path) else {
         return false;
     };
-    match WadFile::parse(bytes) {
-        Ok(wad) => {
-            if wad.find_lump("MAP01").is_some() {
-                true
-            } else {
-                // Neither strictly needed, but be explicit: commercial iff a
-                // MAPxx marker exists and no ExMy does.
-                false
-            }
+    WadFile::parse(bytes).is_ok_and(|wad| {
+        if wad.find_lump("MAP01").is_some() {
+            true
+        } else {
+            // Neither strictly needed, but be explicit: commercial iff a
+            // MAPxx marker exists and no ExMy does.
+            false
         }
-        Err(_) => false,
-    }
+    })
 }
 
 /// Returns true if `tok` looks like a numeric argument (used to decide whether
@@ -3975,6 +3957,10 @@ fn looks_numeric(tok: &str) -> bool {
 /// forms clap parses. `is_commercial` governs `-warp`'s arg count (Doom II =
 /// one map arg; Doom 1 = episode + optional map). Canonical `--long` args and
 /// all other tokens pass through unchanged.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "takes ownership of argv from env::args"
+)]
 fn translate_vanilla_args(argv: Vec<String>, is_commercial: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(argv.len() + 4);
     if let Some(prog) = argv.first() {
@@ -4179,12 +4165,13 @@ fn main() {
     if let Err(err) = run_doom(args, overrides) {
         if is_json {
             // Memory: manually serialize without serde using format!("{:?}", ...) for escaping
-            let mut error_msg = format!("{}", err);
+            use std::fmt::Write as _;
+            let mut error_msg = format!("{err}");
             let mut causes = err.chain().skip(1).peekable();
             if causes.peek().is_some() {
                 error_msg.push_str(" \nReason:\n");
                 for cause in causes {
-                    error_msg.push_str(&format!("    {}\n", cause));
+                    let _ = writeln!(error_msg, "    {cause}");
                 }
             }
             let json_data = format!(r#"{{"error": {:?}}}"#, error_msg.trim_end());
@@ -4198,22 +4185,22 @@ fn main() {
                 if causes.peek().is_some() {
                     eprintln!("\n↳ {}:", "Reason".red().bold());
                     for cause in causes {
-                        eprintln!("    {}", cause);
+                        eprintln!("    {cause}");
                     }
                 }
                 eprintln!();
             } else {
-                eprintln!("❌ Engine Failure: {}", err);
+                eprintln!("❌ Engine Failure: {err}");
 
                 let mut causes = err.chain().skip(1).peekable();
                 if causes.peek().is_some() {
                     eprintln!("↳ Reason:");
                     for cause in causes {
-                        eprintln!("    {}", cause);
+                        eprintln!("    {cause}");
                     }
                 }
-                eprintln!();
             }
+            eprintln!();
         }
         std::process::exit(1);
     }
@@ -4513,7 +4500,7 @@ mod tests {
     // -----------------------------------------------------------------------
 
     /// Build a minimal `Level` suitable for unit tests.
-    pub(crate) fn make_test_level() -> Level {
+    pub fn make_test_level() -> Level {
         let mut bm_data = vec![0u8; 14];
         bm_data[4..6].copy_from_slice(&1u16.to_le_bytes());
         bm_data[6..8].copy_from_slice(&1u16.to_le_bytes());
@@ -4546,7 +4533,7 @@ mod tests {
         }
     }
 
-    pub(crate) fn make_game_state_with_level(level_name: &str) -> GameState {
+    pub fn make_game_state_with_level(level_name: &str) -> GameState {
         let mut gs = GameState::new(level_name);
         let mut mo = Mobj::new(
             MobjKind::Player,
@@ -4563,7 +4550,7 @@ mod tests {
         gs
     }
 
-    pub(crate) fn make_game_state() -> GameState {
+    pub fn make_game_state() -> GameState {
         make_game_state_with_level("E1M1")
     }
 
@@ -4627,7 +4614,7 @@ mod tests {
         assert_eq!(cfg.get_int("music_volume"), Some(14));
     }
 
-    pub(crate) fn make_doom_game() -> DoomGame {
+    pub fn make_doom_game() -> DoomGame {
         DoomGame::new(
             make_game_state(),
             make_test_level(),
@@ -4819,12 +4806,16 @@ mod tests {
         make_walk_exit_level_named("E1M1")
     }
 
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "test helper; call sites build the vec inline"
+    )]
     fn build_test_wad_bytes_from_lumps(
-        kind: &[u8; 4],
+        kind: [u8; 4],
         lump_payloads: Vec<([u8; 8], Vec<u8>)>,
     ) -> Vec<u8> {
         let mut data = Vec::new();
-        data.extend_from_slice(kind);
+        data.extend_from_slice(&kind);
         data.extend_from_slice(&(lump_payloads.len() as i32).to_le_bytes());
         data.extend_from_slice(&0i32.to_le_bytes());
 
@@ -4848,7 +4839,7 @@ mod tests {
     }
 
     fn build_test_wad_from_lumps(lump_payloads: Vec<([u8; 8], Vec<u8>)>) -> WadFile {
-        let data = build_test_wad_bytes_from_lumps(b"IWAD", lump_payloads);
+        let data = build_test_wad_bytes_from_lumps(*b"IWAD", lump_payloads);
         WadFile::parse(data).expect("test WAD parse")
     }
 
@@ -4858,11 +4849,11 @@ mod tests {
     ) -> WadStack {
         let mut stack = WadStack::new();
         stack
-            .push_iwad(build_test_wad_bytes_from_lumps(b"IWAD", iwad_lumps))
+            .push_iwad(build_test_wad_bytes_from_lumps(*b"IWAD", iwad_lumps))
             .expect("IWAD test stack push");
         if !pwad_lumps.is_empty() {
             stack
-                .push_pwad(build_test_wad_bytes_from_lumps(b"PWAD", pwad_lumps))
+                .push_pwad(build_test_wad_bytes_from_lumps(*b"PWAD", pwad_lumps))
                 .expect("PWAD test stack push");
         }
         stack
@@ -4958,7 +4949,7 @@ mod tests {
             lump_payloads.push((name, wad.lump_data(lump).to_vec()));
         }
         stack
-            .push_iwad(build_test_wad_bytes_from_lumps(b"IWAD", lump_payloads))
+            .push_iwad(build_test_wad_bytes_from_lumps(*b"IWAD", lump_payloads))
             .expect("IWAD test stack push");
         stack
     }
@@ -5549,7 +5540,7 @@ mod tests {
     fn draw_cheat_message_overlay_empty_string_no_panic() {
         let mut fb = Framebuffer::new();
         let mut queue = doom_renderer::HudMessageQueue::new(4);
-        queue.push("".to_string(), 100);
+        queue.push(String::new(), 100);
         draw_cheat_message_overlay(&mut fb, &queue);
         // Empty message: only background bar drawn (all black), no crash.
     }
@@ -5621,7 +5612,7 @@ mod tests {
             game.hud_messages
                 .active_messages()
                 .first()
-                .map(|m| m.text()),
+                .map(doom_renderer::HudMessage::text),
             Some("You need a blue key to open this door"),
             "locked door feedback should surface the classic Doom HUD message"
         );
@@ -6263,7 +6254,7 @@ mod tests {
             }
             lumps.push((name, Vec::new()));
         }
-        let bytes = build_test_wad_bytes_from_lumps(b"IWAD", lumps);
+        let bytes = build_test_wad_bytes_from_lumps(*b"IWAD", lumps);
         let path = unique_temp_log_path(tag);
         std::fs::write(&path, &bytes).expect("write temp IWAD");
         path

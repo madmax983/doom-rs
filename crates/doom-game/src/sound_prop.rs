@@ -10,15 +10,15 @@ use doom_types::mobj_kind::MobjKind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SoundRequest {
     /// Monster spotted the player / woke up.
-    /// Fields: (kind, origin_handle, map_x, map_y), where map_x/map_y are the
-    /// emitter's position in Fixed16_16 map units.
+    /// Fields: (kind, `origin_handle`, `map_x`, `map_y`), where `map_x/map_y` are the
+    /// emitter's position in `Fixed16_16` map units.
     MonsterWake(
         MobjKind,
         MobjHandle,
         doom_types::Fixed16_16,
         doom_types::Fixed16_16,
     ),
-    /// Monster was killed.  Fields: (kind, origin_handle, map_x, map_y).
+    /// Monster was killed.  Fields: (kind, `origin_handle`, `map_x`, `map_y`).
     MonsterDie(
         MobjKind,
         MobjHandle,
@@ -26,7 +26,7 @@ pub enum SoundRequest {
         doom_types::Fixed16_16,
     ),
     /// Monster fired a hitscan or projectile attack.
-    /// Fields: (kind, origin_handle, map_x, map_y).
+    /// Fields: (kind, `origin_handle`, `map_x`, `map_y`).
     MonsterAttack(
         MobjKind,
         MobjHandle,
@@ -47,21 +47,21 @@ pub enum SoundRequest {
     PlayerUseFail,
     /// Player tried to use a keyed door without the required key color.
     PlayerUseLockedDoor(LockedDoorColor),
-    /// A door started opening.  Fields: (fast, map_x, map_y) — position is
+    /// A door started opening.  Fields: (fast, `map_x`, `map_y`) — position is
     /// the door sector's sound origin; `fast` selects the blazing-door lump.
     DoorOpen(bool, doom_types::Fixed16_16, doom_types::Fixed16_16),
-    /// A door started closing.  Fields: (fast, map_x, map_y).
+    /// A door started closing.  Fields: (fast, `map_x`, `map_y`).
     DoorClose(bool, doom_types::Fixed16_16, doom_types::Fixed16_16),
-    /// A platform or lift started moving.  Fields: (map_x, map_y).
+    /// A platform or lift started moving.  Fields: (`map_x`, `map_y`).
     PlatformStart(doom_types::Fixed16_16, doom_types::Fixed16_16),
-    /// A platform or lift stopped moving.  Fields: (map_x, map_y).
+    /// A platform or lift stopped moving.  Fields: (`map_x`, `map_y`).
     PlatformStop(doom_types::Fixed16_16, doom_types::Fixed16_16),
-    /// A switch was pressed.  Fields: (is_exit_switch, map_x, map_y).
+    /// A switch was pressed.  Fields: (`is_exit_switch`, `map_x`, `map_y`).
     SwitchPressed(bool, doom_types::Fixed16_16, doom_types::Fixed16_16),
-    /// The player picked up an item.  Fields: (class, map_x, map_y).
+    /// The player picked up an item.  Fields: (class, `map_x`, `map_y`).
     ItemPickup(PickupClass, doom_types::Fixed16_16, doom_types::Fixed16_16),
     /// An actor teleported; sound plays at the destination.
-    /// Fields: (map_x, map_y).
+    /// Fields: (`map_x`, `map_y`).
     Teleport(doom_types::Fixed16_16, doom_types::Fixed16_16),
 }
 
@@ -114,29 +114,28 @@ impl SoundRequest {
     /// assert_eq!(x, Fixed16_16::from_int(100));
     /// assert_eq!(y, Fixed16_16::from_int(200));
     /// ```
-    pub fn emitter(
+    #[must_use]
+    pub const fn emitter(
         &self,
         player_x: doom_types::Fixed16_16,
         player_y: doom_types::Fixed16_16,
     ) -> Option<(doom_types::Fixed16_16, doom_types::Fixed16_16)> {
         match *self {
-            SoundRequest::MonsterWake(_, _, x, y)
-            | SoundRequest::MonsterAttack(_, _, x, y)
-            | SoundRequest::MonsterDie(_, _, x, y)
-            | SoundRequest::DoorOpen(_, x, y)
-            | SoundRequest::DoorClose(_, x, y)
-            | SoundRequest::PlatformStart(x, y)
-            | SoundRequest::PlatformStop(x, y)
-            | SoundRequest::SwitchPressed(_, x, y)
-            | SoundRequest::ItemPickup(_, x, y)
-            | SoundRequest::Teleport(x, y) => Some((x, y)),
-            SoundRequest::PlayerWeaponFire(_)
-            | SoundRequest::PlayerSuperShotgunOpen
-            | SoundRequest::PlayerSuperShotgunLoad
-            | SoundRequest::PlayerSuperShotgunClose => Some((player_x, player_y)),
-            SoundRequest::PlayerDie
-            | SoundRequest::PlayerUseFail
-            | SoundRequest::PlayerUseLockedDoor(_) => None,
+            Self::MonsterWake(_, _, x, y)
+            | Self::MonsterAttack(_, _, x, y)
+            | Self::MonsterDie(_, _, x, y)
+            | Self::DoorOpen(_, x, y)
+            | Self::DoorClose(_, x, y)
+            | Self::PlatformStart(x, y)
+            | Self::PlatformStop(x, y)
+            | Self::SwitchPressed(_, x, y)
+            | Self::ItemPickup(_, x, y)
+            | Self::Teleport(x, y) => Some((x, y)),
+            Self::PlayerWeaponFire(_)
+            | Self::PlayerSuperShotgunOpen
+            | Self::PlayerSuperShotgunLoad
+            | Self::PlayerSuperShotgunClose => Some((player_x, player_y)),
+            Self::PlayerDie | Self::PlayerUseFail | Self::PlayerUseLockedDoor(_) => None,
         }
     }
 
@@ -172,28 +171,29 @@ impl SoundRequest {
     ///
     /// assert_eq!(req.origin_handle(None), Some(handle));
     /// ```
-    pub fn origin_handle(
+    #[must_use]
+    pub const fn origin_handle(
         &self,
         player_origin: Option<crate::mobj::MobjHandle>,
     ) -> Option<crate::mobj::MobjHandle> {
         match *self {
-            SoundRequest::MonsterWake(_, handle, _, _)
-            | SoundRequest::MonsterAttack(_, handle, _, _)
-            | SoundRequest::MonsterDie(_, handle, _, _) => Some(handle),
-            SoundRequest::PlayerWeaponFire(_)
-            | SoundRequest::PlayerSuperShotgunOpen
-            | SoundRequest::PlayerSuperShotgunLoad
-            | SoundRequest::PlayerSuperShotgunClose => player_origin,
-            SoundRequest::PlayerDie
-            | SoundRequest::PlayerUseFail
-            | SoundRequest::PlayerUseLockedDoor(_)
-            | SoundRequest::DoorOpen(_, _, _)
-            | SoundRequest::DoorClose(_, _, _)
-            | SoundRequest::PlatformStart(_, _)
-            | SoundRequest::PlatformStop(_, _)
-            | SoundRequest::SwitchPressed(_, _, _)
-            | SoundRequest::ItemPickup(_, _, _)
-            | SoundRequest::Teleport(_, _) => None,
+            Self::MonsterWake(_, handle, _, _)
+            | Self::MonsterAttack(_, handle, _, _)
+            | Self::MonsterDie(_, handle, _, _) => Some(handle),
+            Self::PlayerWeaponFire(_)
+            | Self::PlayerSuperShotgunOpen
+            | Self::PlayerSuperShotgunLoad
+            | Self::PlayerSuperShotgunClose => player_origin,
+            Self::PlayerDie
+            | Self::PlayerUseFail
+            | Self::PlayerUseLockedDoor(_)
+            | Self::DoorOpen(_, _, _)
+            | Self::DoorClose(_, _, _)
+            | Self::PlatformStart(_, _)
+            | Self::PlatformStop(_, _)
+            | Self::SwitchPressed(_, _, _)
+            | Self::ItemPickup(_, _, _)
+            | Self::Teleport(_, _) => None,
         }
     }
 }

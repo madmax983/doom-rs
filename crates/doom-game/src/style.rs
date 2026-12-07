@@ -41,15 +41,16 @@ impl StyleRank {
     /// let rank = StyleRank::SmokinSexyStyle;
     /// assert_eq!(rank.name(), "Smokin Sexy Style!!");
     /// ```
-    pub fn name(&self) -> &'static str {
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
         match self {
-            StyleRank::Dismal => "Dismal",
-            StyleRank::Crazy => "Crazy",
-            StyleRank::Badass => "Badass",
-            StyleRank::Apocalyptic => "Apocalyptic",
-            StyleRank::Savage => "Savage",
-            StyleRank::Sick => "Sick",
-            StyleRank::SmokinSexyStyle => "Smokin Sexy Style!!",
+            Self::Dismal => "Dismal",
+            Self::Crazy => "Crazy",
+            Self::Badass => "Badass",
+            Self::Apocalyptic => "Apocalyptic",
+            Self::Savage => "Savage",
+            Self::Sick => "Sick",
+            Self::SmokinSexyStyle => "Smokin Sexy Style!!",
         }
     }
 }
@@ -90,7 +91,8 @@ impl StyleMeter {
     /// let meter = StyleMeter::new();
     /// assert_eq!(meter.score, 0);
     /// ```
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             score: 0,
             last_kill_tic: 0,
@@ -143,7 +145,7 @@ impl StyleMeter {
     /// meter.tick(100); // Beyond the combo window
     /// assert_eq!(meter.score, 95);
     /// ```
-    pub fn tick(&mut self, current_tic: u32) {
+    pub const fn tick(&mut self, current_tic: u32) {
         if current_tic > self.last_kill_tic.saturating_add(Self::COMBO_WINDOW_TICS) {
             // Decay score
             self.score = self.score.saturating_sub(5);
@@ -164,7 +166,8 @@ impl StyleMeter {
     /// let meter = StyleMeter::new();
     /// assert_eq!(meter.rank(), StyleRank::Dismal);
     /// ```
-    pub fn rank(&self) -> StyleRank {
+    #[must_use]
+    pub const fn rank(&self) -> StyleRank {
         if self.score >= Self::SSS_SCORE {
             StyleRank::SmokinSexyStyle
         } else if self.score >= 8000 {

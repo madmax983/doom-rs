@@ -76,6 +76,7 @@ impl Rgb {
     /// assert_eq!(purple.b, 128);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn new(r: u8, g: u8, b: u8) -> Self {
         Self { r, g, b }
     }
@@ -114,6 +115,7 @@ impl PaletteLut {
     /// Build a default grayscale LUT for testing (all 14 palettes identical).
     ///
     /// Color index `i` maps to `Rgb(i, i, i)`.
+    #[must_use]
     pub fn grayscale() -> Self {
         let mut data = Vec::with_capacity(PLAYPAL_COUNT * PLAYPAL_COLORS);
         for _ in 0..PLAYPAL_COUNT {
@@ -128,6 +130,7 @@ impl PaletteLut {
     }
 
     /// Build a simple 4-color test LUT: 0=black, 1=red, 2=green, 3=blue, 4+=white.
+    #[must_use]
     pub fn test_primary() -> Self {
         let mut data = Vec::with_capacity(PLAYPAL_COUNT * PLAYPAL_COLORS);
         for _ in 0..PLAYPAL_COUNT {
@@ -152,6 +155,7 @@ impl PaletteLut {
     ///
     /// Clamps `palette` to `[0, n_palettes)` silently.
     #[inline]
+    #[must_use]
     pub fn get(&self, palette: usize, color: u8) -> Rgb {
         let pal = palette.min(self.n_palettes.saturating_sub(1));
         self.data[pal * PLAYPAL_COLORS + color as usize]
@@ -164,13 +168,15 @@ impl PaletteLut {
     ///
     /// Clamps `palette` to `[0, n_palettes)` silently.
     #[inline]
+    #[must_use]
     pub fn palette_slice(&self, palette: usize) -> &[Rgb] {
         let pal = palette.min(self.n_palettes.saturating_sub(1));
         &self.data[pal * PLAYPAL_COLORS..(pal + 1) * PLAYPAL_COLORS]
     }
 
     /// Number of palettes.
-    pub fn n_palettes(&self) -> usize {
+    #[must_use]
+    pub const fn n_palettes(&self) -> usize {
         self.n_palettes
     }
 

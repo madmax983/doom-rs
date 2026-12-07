@@ -1,4 +1,4 @@
-//! Player spatial telemetry tracking and GeoJSON export.
+//! Player spatial telemetry tracking and `GeoJSON` export.
 //!
 //! Records player movements and major events (kills, item pickups, damage)
 //! to allow generating spatial heatmaps and session analysis.
@@ -21,10 +21,10 @@ pub enum TelemetryKind {
 impl fmt::Display for TelemetryKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TelemetryKind::Position => write!(f, "Position"),
-            TelemetryKind::ItemPickup(s) => write!(f, "ItemPickup: {}", s),
-            TelemetryKind::MonsterKill(s) => write!(f, "MonsterKill: {}", s),
-            TelemetryKind::DamageTaken(a) => write!(f, "DamageTaken: {}", a),
+            Self::Position => write!(f, "Position"),
+            Self::ItemPickup(s) => write!(f, "ItemPickup: {s}"),
+            Self::MonsterKill(s) => write!(f, "MonsterKill: {s}"),
+            Self::DamageTaken(a) => write!(f, "DamageTaken: {a}"),
         }
     }
 }
@@ -52,7 +52,7 @@ pub struct SessionTelemetry {
 impl SessionTelemetry {
     /// Create a new empty telemetry tracker.
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self { events: Vec::new() }
     }
 
@@ -61,8 +61,8 @@ impl SessionTelemetry {
         self.events.push(TelemetryEvent { tic, x, y, kind });
     }
 
-    /// Exports the telemetry data as a GeoJSON FeatureCollection string.
-    /// Player path is exported as a LineString, and significant events as Points.
+    /// Exports the telemetry data as a `GeoJSON` `FeatureCollection` string.
+    /// Player path is exported as a `LineString`, and significant events as Points.
     #[must_use]
     pub fn export_to_geojson(&self) -> String {
         let mut features = Vec::new();
@@ -70,37 +70,34 @@ impl SessionTelemetry {
         let mut event_features = Vec::new();
 
         for ev in &self.events {
-            match &ev.kind {
-                TelemetryKind::Position => {
-                    path_coords.push(format!("[{}, {}]", ev.x, ev.y));
-                }
-                _ => {
-                    let kind_str = match &ev.kind {
-                        TelemetryKind::ItemPickup(_) => "ItemPickup",
-                        TelemetryKind::MonsterKill(_) => "MonsterKill",
-                        TelemetryKind::DamageTaken(_) => "DamageTaken",
-                        _ => "Unknown", // Fallback replacing unreachable!()
-                    };
+            if ev.kind == TelemetryKind::Position {
+                path_coords.push(format!("[{}, {}]", ev.x, ev.y));
+            } else {
+                let kind_str = match &ev.kind {
+                    TelemetryKind::ItemPickup(_) => "ItemPickup",
+                    TelemetryKind::MonsterKill(_) => "MonsterKill",
+                    TelemetryKind::DamageTaken(_) => "DamageTaken",
+                    TelemetryKind::Position => "Unknown", // Fallback replacing unreachable!()
+                };
 
-                    let desc = format!("{}", ev.kind);
+                let desc = format!("{}", ev.kind);
 
-                    let feat = format!(
-                        r#"    {{
-      "type": "Feature",
-      "geometry": {{
-        "type": "Point",
-        "coordinates": [{}, {}]
-      }},
-      "properties": {{
-        "tic": {},
-        "kind": "{}",
-        "description": "{}"
-      }}
-    }}"#,
-                        ev.x, ev.y, ev.tic, kind_str, desc
-                    );
-                    event_features.push(feat);
-                }
+                let feat = format!(
+                    r#"    {{
+              "type": "Feature",
+              "geometry": {{
+                "type": "Point",
+                "coordinates": [{}, {}]
+              }},
+              "properties": {{
+                "tic": {},
+                "kind": "{}",
+                "description": "{}"
+              }}
+            }}"#,
+                    ev.x, ev.y, ev.tic, kind_str, desc
+                );
+                event_features.push(feat);
             }
         }
 
@@ -128,10 +125,9 @@ impl SessionTelemetry {
             r#"{{
   "type": "FeatureCollection",
   "features": [
-{}
+{features_str}
   ]
-}}"#,
-            features_str
+}}"#
         )
     }
 }

@@ -11,6 +11,7 @@ use crate::patch_cache::PatchCache;
 use doom_game::menu::{GameMenu, MenuAction, MenuPage, TitlePhase, TitleScreen};
 use doom_types::limits::{FB_SIZE, FB_WIDTH};
 use doom_wad::WadStack;
+use std::fmt::Write as _;
 
 // ---------------------------------------------------------------------------
 // Color constants
@@ -108,7 +109,7 @@ fn slider_bar(volume: u8) -> String {
     for i in 0..15 {
         bar.push(if i < filled { '|' } else { '-' });
     }
-    bar.push_str(&format!("] {}", volume.min(15)));
+    let _ = write!(bar, "] {}", volume.min(15));
     bar
 }
 
@@ -306,7 +307,7 @@ const SAVE_LAYOUT: MenuLayout = MenuLayout {
     item_ys: &[34, 50, 66, 82, 98, 114],
 };
 
-fn page_layout(page: MenuPage) -> &'static MenuLayout {
+const fn page_layout(page: MenuPage) -> &'static MenuLayout {
     match page {
         MenuPage::Main => &MAIN_LAYOUT,
         MenuPage::Episode => &EPISODE_LAYOUT,
@@ -386,7 +387,7 @@ pub fn draw_menu_wad(
         .item_ys
         .get(menu.cursor())
         .copied()
-        .unwrap_or(layout.item_ys.first().copied().unwrap_or(60));
+        .unwrap_or_else(|| layout.item_ys.first().copied().unwrap_or(60));
     if let Some(patch) = cache.get(skull_name, wad) {
         let p = patch.clone();
         fb.draw_patch_vanilla(layout.items_x - 32, cursor_y, &p);
@@ -410,7 +411,7 @@ pub fn draw_title_screen_wad(
             if let Some(patch) = cache.get("TITLEPIC", wad) {
                 let p = patch.clone();
                 // Widescreen WADs ship TITLEPIC wider than 320px; center it.
-                let x = (320 - p.width as i32) / 2;
+                let x = (320 - i32::from(p.width)) / 2;
                 fb.draw_patch(x, 0, &p);
             } else {
                 draw_title_pic(fb, font);
@@ -420,7 +421,7 @@ pub fn draw_title_screen_wad(
         TitlePhase::Credits => {
             if let Some(patch) = cache.get("CREDIT", wad) {
                 let p = patch.clone();
-                let x = (320 - p.width as i32) / 2;
+                let x = (320 - i32::from(p.width)) / 2;
                 fb.draw_patch(x, 0, &p);
             } else {
                 draw_credits_screen(fb, font);
@@ -429,7 +430,7 @@ pub fn draw_title_screen_wad(
     }
 }
 
-/// Draw a help/pause overlay patch by name (e.g. "M_PAUSE", "HELP1", "HELP2").
+/// Draw a help/pause overlay patch by name (e.g. "`M_PAUSE`", "HELP1", "HELP2").
 ///
 /// The patch is drawn centered horizontally; `y` is the top of the patch.
 /// Returns `true` if the patch was found and drawn.
@@ -440,20 +441,18 @@ pub fn draw_overlay_patch(
     name: &str,
     y: i32,
 ) -> bool {
-    if let Some(patch) = cache.get(name, wad) {
+    cache.get(name, wad).is_some_and(|patch| {
         let p = patch.clone();
         fb.draw_patch_centered(y, &p);
         true
-    } else {
-        false
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Finale renderer
 // ---------------------------------------------------------------------------
 
-/// Vanilla Doom episode-end text (from f_finale.c).
+/// Vanilla Doom episode-end text (from `f_finale.c`).
 const E1TEXT: &str = "\
  Once you beat the big bad\n\
  hell boss, you wonder what\n\
@@ -572,7 +571,7 @@ pub fn draw_finale_wad(
         // PFUB1: static left half; PFUB2: scrolling overlay.
         if let Some(p) = cache.get("PFUB1", wad) {
             let p = p.clone();
-            let x = (320 - p.width as i32) / 2;
+            let x = (320 - i32::from(p.width)) / 2;
             fb.draw_patch(x, 0, &p);
         } else {
             fb.clear(0);
@@ -581,14 +580,14 @@ pub fn draw_finale_wad(
         let scroll = ((tic / 3) * 2) as i32;
         if let Some(p) = cache.get("PFUB2", wad) {
             let p = p.clone();
-            let base_x = (320 - p.width as i32) / 2;
+            let base_x = (320 - i32::from(p.width)) / 2;
             fb.draw_patch(base_x - scroll, 0, &p);
         }
         // After enough scrolling, show ENDPIC.
         if tic > 220 {
             if let Some(p) = cache.get("ENDPIC", wad) {
                 let p = p.clone();
-                let x = (320 - p.width as i32) / 2;
+                let x = (320 - i32::from(p.width)) / 2;
                 fb.draw_patch(x, 0, &p);
             }
         }
@@ -601,7 +600,7 @@ pub fn draw_finale_wad(
     if is_doom2 {
         if let Some(p) = cache.get("INTERPIC", wad) {
             let p = p.clone();
-            let x = (320 - p.width as i32) / 2;
+            let x = (320 - i32::from(p.width)) / 2;
             fb.draw_patch(x, 0, &p);
         } else {
             fb.clear(0);

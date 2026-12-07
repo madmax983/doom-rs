@@ -48,12 +48,12 @@
 //! }
 //! ```
 
-pub(crate) mod effects;
-pub(crate) mod glyphs;
-pub(crate) mod lighting;
-pub(crate) mod render;
-pub(crate) mod sight_line;
-pub(crate) mod tile_grid;
-pub(crate) mod visibility;
+pub mod effects;
+pub mod glyphs;
+pub mod lighting;
+pub mod render;
+pub mod sight_line;
+pub mod tile_grid;
+pub mod visibility;
 
-pub(crate) use render::CogmindState;
+pub use render::CogmindState;

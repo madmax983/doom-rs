@@ -57,7 +57,8 @@ impl WadStack {
     ///
     /// You must call [`WadStack::push_iwad`] before pushing any PWADs or
     /// attempting to read data, as every valid Doom environment requires a base game.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self { wads: Vec::new() }
     }
 
@@ -110,21 +111,21 @@ impl WadStack {
     }
 
     /// Returns `true` if the IWAD has been loaded.
+    #[must_use]
     pub fn has_iwad(&self) -> bool {
-        self.wads
-            .first()
-            .map(|w| w.kind() == WadKind::Iwad)
-            .unwrap_or(false)
+        self.wads.first().is_some_and(|w| w.kind() == WadKind::Iwad)
     }
 
     /// Total number of loaded WAD files.
-    pub fn wad_count(&self) -> usize {
+    #[must_use]
+    pub const fn wad_count(&self) -> usize {
         self.wads.len()
     }
 
     /// Total lump count across all WADs (may have duplicates — use `find` for resolution).
+    #[must_use]
     pub fn total_lump_count(&self) -> usize {
-        self.wads.iter().map(|w| w.lump_count()).sum()
+        self.wads.iter().map(super::wad::WadFile::lump_count).sum()
     }
 
     /// Resolve a lump by name using PWAD-override semantics.
@@ -143,6 +144,7 @@ impl WadStack {
     /// // or fallback to the IWAD if no patches override it.
     /// let resolved = stack.find_lump("PLAYPAL");
     /// ```
+    #[must_use]
     pub fn find_lump(&self, name: &str) -> Option<(&WadFile, &LumpDef)> {
         for wad in self.wads.iter().rev() {
             if let Some(lump) = wad.find_lump(name) {
@@ -166,6 +168,7 @@ impl WadStack {
     ///     println!("Found DEMO1 with {} bytes", bytes.len());
     /// }
     /// ```
+    #[must_use]
     pub fn lump_data(&self, name: &str) -> Option<&[u8]> {
         let (wad, lump) = self.find_lump(name)?;
         Some(wad.lump_data(lump))
@@ -184,6 +187,7 @@ impl WadStack {
     /// Find a map's lump group, searching PWADs first (override semantics).
     ///
     /// Returns `None` if the map is not present in any loaded WAD.
+    #[must_use]
     pub fn map_lump_group<'a>(&'a self, map_name: &str) -> Option<crate::wad::MapLumpGroup<'a>> {
         self.find_map_lump_group(map_name).map(|(_, group)| group)
     }
@@ -191,6 +195,7 @@ impl WadStack {
     /// Find a map's lump group and the WAD that owns it, searching PWADs first.
     ///
     /// Returns `None` if the map is not present in any loaded WAD.
+    #[must_use]
     pub fn find_map_lump_group<'a>(
         &'a self,
         map_name: &str,
@@ -208,6 +213,7 @@ impl WadStack {
     ///
     /// This is always true by construction (parse validates it), but this
     /// function can be used as an assertion in integration tests.
+    #[must_use]
     pub fn verify_invariants(&self) -> bool {
         // All lumps already validated at parse time — this is always true.
         // We enumerate to make the check explicit for test visibility.
@@ -236,9 +242,9 @@ impl Default for WadStack {
 mod tests {
     use super::*;
 
-    fn make_wad(kind: &[u8; 4], lumps: &[(&str, &[u8])]) -> Vec<u8> {
+    fn make_wad(kind: [u8; 4], lumps: &[(&str, &[u8])]) -> Vec<u8> {
         let mut data: Vec<u8> = Vec::new();
-        data.extend_from_slice(kind);
+        data.extend_from_slice(&kind);
         data.extend_from_slice(&(lumps.len() as i32).to_le_bytes());
         data.extend_from_slice(&0i32.to_le_bytes()); // dir offset placeholder
 
@@ -267,10 +273,10 @@ mod tests {
     #[test]
     fn pwad_overrides_iwad_lump() {
         let iwad_bytes = make_wad(
-            b"IWAD",
+            *b"IWAD",
             &[("DEMO", b"iwad_data"), ("UNIQUE", b"only_in_iwad")],
         );
-        let pwad_bytes = make_wad(b"PWAD", &[("DEMO", b"pwad_data")]);
+        let pwad_bytes = make_wad(*b"PWAD", &[("DEMO", b"pwad_data")]);
 
         let mut stack = WadStack::new();
         stack
@@ -294,7 +300,7 @@ mod tests {
 
     #[test]
     fn iwad_required_first() {
-        let pwad_bytes = make_wad(b"PWAD", &[("X", b"x")]);
+        let pwad_bytes = make_wad(*b"PWAD", &[("X", b"x")]);
         let mut stack = WadStack::new();
         // Passing a PWAD as IWAD must fail
         assert!(matches!(
@@ -305,8 +311,8 @@ mod tests {
 
     #[test]
     fn total_lump_count_sums_all_wads() {
-        let iwad = make_wad(b"IWAD", &[("A", b"a"), ("B", b"b")]);
-        let pwad = make_wad(b"PWAD", &[("C", b"c")]);
+        let iwad = make_wad(*b"IWAD", &[("A", b"a"), ("B", b"b")]);
+        let pwad = make_wad(*b"PWAD", &[("C", b"c")]);
         let mut stack = WadStack::new();
         stack.push_iwad(iwad).expect("value must exist in test");
         stack.push_pwad(pwad).expect("value must exist in test");
@@ -316,7 +322,7 @@ mod tests {
 
     #[test]
     fn missing_lump_returns_none() {
-        let iwad = make_wad(b"IWAD", &[("DEMO", b"data")]);
+        let iwad = make_wad(*b"IWAD", &[("DEMO", b"data")]);
         let mut stack = WadStack::new();
         stack.push_iwad(iwad).expect("value must exist in test");
         assert!(stack.lump_data("NOSUCHLUMP").is_none());
@@ -324,7 +330,7 @@ mod tests {
 
     #[test]
     fn verify_invariants_always_true() {
-        let iwad = make_wad(b"IWAD", &[("X", b"hello")]);
+        let iwad = make_wad(*b"IWAD", &[("X", b"hello")]);
         let mut stack = WadStack::new();
         stack.push_iwad(iwad).expect("value must exist in test");
         assert!(stack.verify_invariants());
@@ -333,8 +339,8 @@ mod tests {
     #[test]
     fn pwad_shadowing_preserves_iwad_lumps() {
         // Proptest-style: PWAD override must not remove any IWAD lumps.
-        let iwad = make_wad(b"IWAD", &[("A", b"a"), ("B", b"b"), ("C", b"c")]);
-        let pwad = make_wad(b"PWAD", &[("B", b"b_override")]);
+        let iwad = make_wad(*b"IWAD", &[("A", b"a"), ("B", b"b"), ("C", b"c")]);
+        let pwad = make_wad(*b"PWAD", &[("B", b"b_override")]);
         let mut stack = WadStack::new();
         stack.push_iwad(iwad).expect("value must exist in test");
         stack.push_pwad(pwad).expect("value must exist in test");
@@ -353,15 +359,15 @@ mod tests {
     fn has_iwad_detects_base_wad() {
         let mut stack = WadStack::new();
         assert!(!stack.has_iwad());
-        let iwad = make_wad(b"IWAD", &[("TEST", b"data")]);
+        let iwad = make_wad(*b"IWAD", &[("TEST", b"data")]);
         stack.push_iwad(iwad).expect("value must exist in test");
         assert!(stack.has_iwad());
     }
 
     #[test]
     fn all_lumps_iterates_in_order() {
-        let iwad = make_wad(b"IWAD", &[("LUMP1", b"data1")]);
-        let pwad = make_wad(b"PWAD", &[("LUMP2", b"data2")]);
+        let iwad = make_wad(*b"IWAD", &[("LUMP1", b"data1")]);
+        let pwad = make_wad(*b"PWAD", &[("LUMP2", b"data2")]);
         let mut stack = WadStack::new();
         stack.push_iwad(iwad).expect("value must exist in test");
         stack.push_pwad(pwad).expect("value must exist in test");
@@ -377,7 +383,7 @@ mod tests {
     fn map_lump_group_searches_pwads_first() {
         // Build IWAD with MAP01
         let iwad = make_wad(
-            b"IWAD",
+            *b"IWAD",
             &[
                 ("MAP01", b""),
                 ("THINGS", b"iwad_things"),
@@ -394,7 +400,7 @@ mod tests {
         );
         // Build PWAD that completely replaces MAP01
         let pwad = make_wad(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("MAP01", b""),
                 ("THINGS", b"pwad_things"),
@@ -431,7 +437,7 @@ mod tests {
     #[test]
     fn map_lump_group_searches_pwads_first_udmf_replaces_iwad() {
         let iwad = make_wad(
-            b"IWAD",
+            *b"IWAD",
             &[
                 ("MAP01", b""),
                 ("THINGS", b"iwad_things"),
@@ -447,7 +453,7 @@ mod tests {
             ],
         );
         let pwad = make_wad(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("MAP01", b""),
                 ("TEXTMAP", br#"namespace = "doom";"#),
@@ -506,7 +512,7 @@ mod tests {
 
     #[test]
     fn stack_default() {
-        let stack: WadStack = Default::default();
+        let stack: WadStack = WadStack::default();
         assert_eq!(stack.wad_count(), 0);
     }
 }

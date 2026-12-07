@@ -42,6 +42,7 @@ pub struct DoomFramebufferWidget<'a> {
 
 impl<'a> DoomFramebufferWidget<'a> {
     /// Construct from a `Framebuffer` + `PaletteLut` using the default (nearest-neighbor) scaler.
+    #[must_use]
     pub fn new(fb: &'a Framebuffer, lut: &'a PaletteLut, active_palette: usize) -> Self {
         Self {
             data: fb.as_slice(),
@@ -54,21 +55,21 @@ impl<'a> DoomFramebufferWidget<'a> {
 
     /// Set the scaling mode, returning `self` for chaining.
     #[must_use]
-    pub fn with_scaling(mut self, mode: ScalingMode) -> Self {
+    pub const fn with_scaling(mut self, mode: ScalingMode) -> Self {
         self.scaling_mode = mode;
         self
     }
 
     /// Set character-mapped rendering mode, returning `self` for chaining.
     #[must_use]
-    pub fn with_char_set(mut self, cs: Option<CharSet>) -> Self {
+    pub const fn with_char_set(mut self, cs: Option<CharSet>) -> Self {
         self.char_set = cs;
         self
     }
 
     /// Legacy helper: `true` = ascii mode (equivalent to `char_set == Some(CharSet::Ascii)`).
     #[must_use]
-    pub fn with_ascii_mode(mut self, ascii_mode: bool) -> Self {
+    pub const fn with_ascii_mode(mut self, ascii_mode: bool) -> Self {
         self.char_set = if ascii_mode {
             Some(CharSet::Ascii)
         } else {
@@ -146,7 +147,9 @@ impl Widget for DoomFramebufferWidget<'_> {
                         let fb_x = (cx * fb_w) / term_w;
                         let top = pal_slice[data[top_row_base + fb_x] as usize];
                         let bot = pal_slice[data[bot_row_base + fb_x] as usize];
-                        let luma = (top.r as u32 * 2126 + top.g as u32 * 7152 + top.b as u32 * 722)
+                        let luma = (u32::from(top.r) * 2126
+                            + u32::from(top.g) * 7152
+                            + u32::from(top.b) * 722)
                             / 10000;
                         let c = cs.map_luma(luma as u8);
                         cell.set_char(c)
@@ -188,7 +191,9 @@ impl Widget for DoomFramebufferWidget<'_> {
                         let fx = (((cx as u64 * fb_w as u64) << 16) / term_w as u64) as u32;
                         let (tr, tg, tb) = sample_bilinear(data, self.lut, pal, fx, fy_top);
                         let (br, bg, bb) = sample_bilinear(data, self.lut, pal, fx, fy_bot);
-                        let luma = (tr as u32 * 2126 + tg as u32 * 7152 + tb as u32 * 722) / 10000;
+                        let luma =
+                            (u32::from(tr) * 2126 + u32::from(tg) * 7152 + u32::from(tb) * 722)
+                                / 10000;
                         let c = cs.map_luma(luma as u8);
                         cell.set_char(c)
                             .set_fg(Color::Rgb(tr, tg, tb))

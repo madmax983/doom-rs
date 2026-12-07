@@ -10,7 +10,7 @@
 
 /// Visibility state for a single sector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SectorVisibility {
+pub enum SectorVisibility {
     /// Never seen by the player.
     Unexplored,
     /// Previously seen; rendered dimmed.  The `u8` is the last-known light level.
@@ -24,7 +24,7 @@ pub(crate) enum SectorVisibility {
 // ---------------------------------------------------------------------------
 
 /// Per-sector visibility state for the entire level.
-pub(crate) struct VisibilityMap {
+pub struct VisibilityMap {
     sectors: Vec<SectorVisibility>,
 }
 

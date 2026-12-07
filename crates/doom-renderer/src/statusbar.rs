@@ -94,7 +94,7 @@ pub struct StatusBarData {
     pub ready_weapon: usize,
     /// Owned weapons bitmask-style array (index 0-8).
     pub weapons: [bool; 9],
-    /// Key bitmask (same as PlayerState::keys).
+    /// Key bitmask (same as `PlayerState::keys`).
     pub keys: u8,
     /// Mugshot frame index (0-7, placeholder for future sprite-based faces).
     pub face_index: u8,
@@ -102,6 +102,7 @@ pub struct StatusBarData {
 
 impl StatusBarData {
     /// Construct `StatusBarData` from a `PlayerState` reference.
+    #[must_use]
     pub fn from_player(player: &PlayerState) -> Self {
         let weapon_idx = player.weapon as usize;
         let ammo_type = WEAPON_AMMO
@@ -142,123 +143,123 @@ impl StatusBarData {
 const DIGIT_BITMAPS: [[u8; 9]; 10] = [
     // 0
     [
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
     ],
     // 1
     [
-        0b0001100, // ...XX..
-        0b0011100, // ..XXX..
-        0b0101100, // .X.XX..
-        0b0001100, // ...XX..
-        0b0001100, // ...XX..
-        0b0001100, // ...XX..
-        0b0001100, // ...XX..
-        0b0001100, // ...XX..
-        0b0111111, // .XXXXXX
+        0b000_1100, // ...XX..
+        0b001_1100, // ..XXX..
+        0b010_1100, // .X.XX..
+        0b000_1100, // ...XX..
+        0b000_1100, // ...XX..
+        0b000_1100, // ...XX..
+        0b000_1100, // ...XX..
+        0b000_1100, // ...XX..
+        0b011_1111, // .XXXXXX
     ],
     // 2
     [
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b0000011, // .....XX
-        0b0000110, // ....XX.
-        0b0001100, // ...XX..
-        0b0011000, // ..XX...
-        0b0110000, // .XX....
-        0b1100000, // XX.....
-        0b1111111, // XXXXXXX
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b000_0011, // .....XX
+        0b000_0110, // ....XX.
+        0b000_1100, // ...XX..
+        0b001_1000, // ..XX...
+        0b011_0000, // .XX....
+        0b110_0000, // XX.....
+        0b111_1111, // XXXXXXX
     ],
     // 3
     [
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b0000011, // .....XX
-        0b0000011, // .....XX
-        0b0011110, // ..XXXX.
-        0b0000011, // .....XX
-        0b0000011, // .....XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b000_0011, // .....XX
+        0b000_0011, // .....XX
+        0b001_1110, // ..XXXX.
+        0b000_0011, // .....XX
+        0b000_0011, // .....XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
     ],
     // 4
     [
-        0b0000110, // ....XX.
-        0b0001110, // ...XXX.
-        0b0010110, // ..X.XX.
-        0b0100110, // .X..XX.
-        0b1000110, // X...XX.
-        0b1111111, // XXXXXXX
-        0b0000110, // ....XX.
-        0b0000110, // ....XX.
-        0b0000110, // ....XX.
+        0b000_0110, // ....XX.
+        0b000_1110, // ...XXX.
+        0b001_0110, // ..X.XX.
+        0b010_0110, // .X..XX.
+        0b100_0110, // X...XX.
+        0b111_1111, // XXXXXXX
+        0b000_0110, // ....XX.
+        0b000_0110, // ....XX.
+        0b000_0110, // ....XX.
     ],
     // 5
     [
-        0b1111111, // XXXXXXX
-        0b1100000, // XX.....
-        0b1100000, // XX.....
-        0b1111110, // XXXXXX.
-        0b0000011, // .....XX
-        0b0000011, // .....XX
-        0b0000011, // .....XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
+        0b111_1111, // XXXXXXX
+        0b110_0000, // XX.....
+        0b110_0000, // XX.....
+        0b111_1110, // XXXXXX.
+        0b000_0011, // .....XX
+        0b000_0011, // .....XX
+        0b000_0011, // .....XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
     ],
     // 6
     [
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b1100000, // XX.....
-        0b1100000, // XX.....
-        0b1111110, // XXXXXX.
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b110_0000, // XX.....
+        0b110_0000, // XX.....
+        0b111_1110, // XXXXXX.
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
     ],
     // 7
     [
-        0b1111111, // XXXXXXX
-        0b0000011, // .....XX
-        0b0000110, // ....XX.
-        0b0001100, // ...XX..
-        0b0011000, // ..XX...
-        0b0011000, // ..XX...
-        0b0011000, // ..XX...
-        0b0011000, // ..XX...
-        0b0011000, // ..XX...
+        0b111_1111, // XXXXXXX
+        0b000_0011, // .....XX
+        0b000_0110, // ....XX.
+        0b000_1100, // ...XX..
+        0b001_1000, // ..XX...
+        0b001_1000, // ..XX...
+        0b001_1000, // ..XX...
+        0b001_1000, // ..XX...
+        0b001_1000, // ..XX...
     ],
     // 8
     [
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
     ],
     // 9
     [
-        0b0111110, // .XXXXX.
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b1100011, // XX...XX
-        0b0111111, // .XXXXXX
-        0b0000011, // .....XX
-        0b0000011, // .....XX
-        0b1100011, // XX...XX
-        0b0111110, // .XXXXX.
+        0b011_1110, // .XXXXX.
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b110_0011, // XX...XX
+        0b011_1111, // .XXXXXX
+        0b000_0011, // .....XX
+        0b000_0011, // .....XX
+        0b110_0011, // XX...XX
+        0b011_1110, // .XXXXX.
     ],
 ];
 
@@ -1030,10 +1031,7 @@ pub fn draw_stnum(
     max_digits: usize,
 ) {
     // Resolve digit width from the "0" patch (all STTNUM digits share width).
-    let digit_w = cache
-        .get("STTNUM0", wad)
-        .map(|p| p.width as i32)
-        .unwrap_or(14);
+    let digit_w = cache.get("STTNUM0", wad).map_or(14, |p| i32::from(p.width));
 
     let v = value.max(0) as u32;
     let mut digits = [0u8; 6];
@@ -1079,10 +1077,7 @@ pub fn draw_stysnum(
     value: u32,
     max_digits: usize,
 ) {
-    let digit_w = cache
-        .get("STYSNUM0", wad)
-        .map(|p| p.width as i32)
-        .unwrap_or(7);
+    let digit_w = cache.get("STYSNUM0", wad).map_or(7, |p| i32::from(p.width));
 
     let mut digits = [0u8; 4];
     let mut count = 0;
@@ -1117,12 +1112,12 @@ pub fn draw_stysnum(
 /// Draw the status bar using actual WAD patches.
 ///
 /// All positions are exact values from vanilla Doom's `st_stuff.h`:
-///   ST_AMMOX=44   ST_AMMOY=171
-///   ST_HEALTHX=90 ST_HEALTHY=171
-///   ST_ARMORX=221 ST_ARMORY=171
-///   ST_FACEX=143  ST_FACEY=168
-///   ST_ARMSBGX=104 ST_ARMSBGY=168
-///   ST_KEY0Y=171  ST_KEY1Y=181  ST_KEY2Y=191
+///   `ST_AMMOX=44`   `ST_AMMOY=171`
+///   `ST_HEALTHX=90` `ST_HEALTHY=171`
+///   `ST_ARMORX=221` `ST_ARMORY=171`
+///   `ST_FACEX=143`  `ST_FACEY=168`
+///   `ST_ARMSBGX=104` `ST_ARMSBGY=168`
+///   `ST_KEY0Y=171`  `ST_KEY1Y=181`  `ST_KEY2Y=191`
 ///   ST_AMMO0-3Y = 173,179,185,191  (bullets,shells,rockets,cells)
 pub fn draw_status_bar_wad(
     fb: &mut Framebuffer,
@@ -1140,7 +1135,7 @@ pub fn draw_status_bar_wad(
     //    Either way, center it so the content aligns with our vanilla-coordinate elements.
     if let Some(patch) = cache.get("STBAR", wad) {
         let p = patch.clone();
-        let bar_x = (320 - p.width as i32) / 2;
+        let bar_x = (320 - i32::from(p.width)) / 2;
         fb.draw_patch(bar_x, BAR, &p);
     }
 
@@ -1293,9 +1288,7 @@ mod tests {
             }
             assert!(
                 count > 0,
-                "digit {} should render at least one pixel, got {}",
-                d,
-                count
+                "digit {d} should render at least one pixel, got {count}"
             );
         }
     }
@@ -1350,9 +1343,7 @@ mod tests {
                 assert_eq!(
                     fb_neg.get_pixel(x as usize, y as usize),
                     fb_zero.get_pixel(x as usize, y as usize),
-                    "negative value should render same as 0 at ({}, {})",
-                    x,
-                    y
+                    "negative value should render same as 0 at ({x}, {y})"
                 );
             }
         }
@@ -1376,8 +1367,7 @@ mod tests {
             }
             assert!(
                 has_pixels,
-                "digit slot {} should have pixels for value 100",
-                slot
+                "digit slot {slot} should have pixels for value 100"
             );
         }
     }
@@ -1399,8 +1389,7 @@ mod tests {
         }
         assert!(
             count > 0,
-            "draw_text 'HEALTH' should render pixels, got {}",
-            count
+            "draw_text 'HEALTH' should render pixels, got {count}"
         );
     }
 
@@ -1438,8 +1427,7 @@ mod tests {
         }
         assert!(
             nonzero > 0,
-            "Status bar should have non-zero pixels after drawing, got {}",
-            nonzero
+            "Status bar should have non-zero pixels after drawing, got {nonzero}"
         );
     }
 
@@ -1551,9 +1539,7 @@ mod tests {
                 assert_eq!(
                     fb.data[y * FB_W + x],
                     42,
-                    "pixel ({}, {}) in game area was overwritten",
-                    x,
-                    y
+                    "pixel ({x}, {y}) in game area was overwritten"
                 );
             }
         }

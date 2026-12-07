@@ -37,12 +37,13 @@ const STRENGTH_TICS: u32 = u32::MAX;
 // DoomEd type -> MobjKind mapping
 // ---------------------------------------------------------------------------
 
-/// Map a DoomEd thing type number to a `MobjKind`.
+/// Map a `DoomEd` thing type number to a `MobjKind`.
 ///
 /// Returns `None` for unknown or unimplemented thing types.  This covers
 /// all standard Doom pickups, monsters, decorations, and player starts
 /// that have corresponding `MobjKind` variants.
-pub fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
+#[must_use]
+pub const fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
     match doomed_type {
         // Player starts (only player 1 has a MobjKind variant)
         1 => Some(MobjKind::Player),
@@ -125,12 +126,13 @@ pub fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
     }
 }
 
-/// Reverse of [`doomed_type_to_kind`]: map a `MobjKind` back to its DoomEd
+/// Reverse of [`doomed_type_to_kind`]: map a `MobjKind` back to its `DoomEd`
 /// type number so live mobjs can be passed to the sprite renderer.
 ///
 /// Returns `None` for internal kinds that have no WAD thing type (projectiles,
 /// visual effects, etc.).
-pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
+#[must_use]
+pub const fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
     Some(match kind {
         MobjKind::Player => 1,
         // Monsters
@@ -208,7 +210,7 @@ pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Check every MF_SPECIAL actor in the slab.
+/// Check every `MF_SPECIAL` actor in the slab.
 ///
 /// If the player's AABB overlaps it, attempt to pick it up.
 /// Items that are successfully picked up are freed (consumed).
@@ -524,7 +526,7 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
             }
             #[cfg(feature = "telemetry")]
             {
-                let name = format!("{:?}", kind);
+                let name = format!("{kind:?}");
                 gs.telemetry.record(
                     gs.tic_num,
                     mo.x.to_int(),
@@ -626,7 +628,7 @@ mod tests {
         gs
     }
 
-    /// Spawn a MF_SPECIAL item at (x, y) with radius 20.
+    /// Spawn a `MF_SPECIAL` item at (x, y) with radius 20.
     fn spawn_item(gs: &mut GameState, kind: MobjKind, x: i32, y: i32) -> MobjHandle {
         let mut mo = Mobj::new(
             kind,

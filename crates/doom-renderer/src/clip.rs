@@ -12,7 +12,7 @@ const SCREEN_W: usize = 320;
 /// Returns `None` if both endpoints are behind the near plane after clipping.
 /// Returns `Some((vx1, vy1, vx2, vy2))` with clipped coordinates otherwise.
 #[must_use]
-pub fn clip_seg_to_near_plane(
+pub const fn clip_seg_to_near_plane(
     vx1: i64,
     vy1: i64,
     vx2: i64,
@@ -52,7 +52,7 @@ pub fn clip_seg_to_near_plane(
 ///
 /// Returns the (possibly shortened) segment, or `None` if fully outside.
 #[inline]
-fn clip_one_plane(
+const fn clip_one_plane(
     vx1: i64,
     vy1: i64,
     vx2: i64,
@@ -163,7 +163,7 @@ impl SolidWallClipper {
     /// let runs = clipper.uncovered_runs(149, 151);
     /// assert_eq!(runs, vec![(149, 149), (151, 151)]);
     /// ```
-    pub fn mark_column(&mut self, x: usize) {
+    pub const fn mark_column(&mut self, x: usize) {
         if x < SCREEN_W {
             self.covered[x] = true;
         }

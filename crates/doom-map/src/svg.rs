@@ -7,6 +7,7 @@
 //! their parsed map matches their intentions.
 
 use crate::Level;
+use std::fmt::Write as _;
 
 /// Exports a `Level` to an SVG XML string.
 ///
@@ -82,6 +83,7 @@ use crate::Level;
 /// assert!(svg_xml.contains("<svg viewBox="));
 /// assert!(svg_xml.contains("</svg>"));
 /// ```
+#[must_use]
 pub fn export_map_to_svg(level: &Level) -> String {
     let mut min_x = i16::MAX;
     let mut max_x = i16::MIN;
@@ -104,34 +106,35 @@ pub fn export_map_to_svg(level: &Level) -> String {
 
     // Add some padding
     let pad = 128;
-    let width = (max_x as i32 - min_x as i32) + pad * 2;
-    let height = (max_y as i32 - min_y as i32) + pad * 2;
-    let v_min_x = min_x as i32 - pad;
-    let v_min_y = min_y as i32 - pad;
+    let width = (i32::from(max_x) - i32::from(min_x)) + pad * 2;
+    let height = (i32::from(max_y) - i32::from(min_y)) + pad * 2;
+    let v_min_x = i32::from(min_x) - pad;
+    let v_min_y = i32::from(min_y) - pad;
 
     let mut svg = String::new();
-    svg.push_str(&format!(
-        r#"<svg viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg" style="background-color: #333;">
-"#
-    ));
+    let _ = writeln!(
+        svg,
+        r#"<svg viewBox="0 0 {width} {height}" xmlns="http://www.w3.org/2000/svg" style="background-color: #333;">"#
+    );
     // Doom's Y axis points UP, SVG's Y axis points DOWN.
     // We scale by (1, -1) and translate to keep things in the view box.
-    svg.push_str(&format!(
-        r#"<g transform="translate(0, {height}) scale(1, -1) translate({trans_x}, {trans_y})">
-"#,
+    let _ = writeln!(
+        svg,
+        r#"<g transform="translate(0, {height}) scale(1, -1) translate({trans_x}, {trans_y})">"#,
         trans_x = -v_min_x,
         trans_y = -v_min_y
-    ));
+    );
 
     // Draw two-sided linedefs first (so they are under one-sided)
     for ld in &level.linedefs {
         if ld.is_two_sided() {
             let v1 = &level.vertexes[ld.from_vertex as usize];
             let v2 = &level.vertexes[ld.to_vertex as usize];
-            svg.push_str(&format!(
-                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#888\" stroke-width=\"2\" />\n",
+            let _ = writeln!(
+                svg,
+                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#888\" stroke-width=\"2\" />",
                 v1.x, v1.y, v2.x, v2.y
-            ));
+            );
         }
     }
 
@@ -140,19 +143,21 @@ pub fn export_map_to_svg(level: &Level) -> String {
         if !ld.is_two_sided() {
             let v1 = &level.vertexes[ld.from_vertex as usize];
             let v2 = &level.vertexes[ld.to_vertex as usize];
-            svg.push_str(&format!(
-                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#fff\" stroke-width=\"4\" />\n",
+            let _ = writeln!(
+                svg,
+                "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"#fff\" stroke-width=\"4\" />",
                 v1.x, v1.y, v2.x, v2.y
-            ));
+            );
         }
     }
 
     // Draw things
     for thing in &level.things {
-        svg.push_str(&format!(
-            "<circle cx=\"{}\" cy=\"{}\" r=\"16\" fill=\"#f55\" />\n",
+        let _ = writeln!(
+            svg,
+            "<circle cx=\"{}\" cy=\"{}\" r=\"16\" fill=\"#f55\" />",
             thing.x, thing.y
-        ));
+        );
     }
 
     svg.push_str("</g>\n</svg>\n");

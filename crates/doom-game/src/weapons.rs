@@ -1,4 +1,4 @@
-//! Weapon firing — maps WeaponType to attack parameters and fires.
+//! Weapon firing — maps `WeaponType` to attack parameters and fires.
 //!
 //! Port of Doom's `p_pspr.c` weapon state machine.
 //!
@@ -184,7 +184,7 @@ struct WeaponPspriteInfo {
     attack: StateNum,
 }
 
-fn weapon_psprite_sprite(weapon: WeaponType) -> u16 {
+const fn weapon_psprite_sprite(weapon: WeaponType) -> u16 {
     match weapon {
         WeaponType::Fist => sprite_names::SPR_PUNG,
         WeaponType::Pistol => sprite_names::SPR_PISG,
@@ -198,7 +198,7 @@ fn weapon_psprite_sprite(weapon: WeaponType) -> u16 {
     }
 }
 
-fn weapon_psprite_info(weapon: WeaponType) -> WeaponPspriteInfo {
+const fn weapon_psprite_info(weapon: WeaponType) -> WeaponPspriteInfo {
     match weapon {
         WeaponType::Fist => WeaponPspriteInfo {
             up: StateNum(ids::S_PUNCH_UP),
@@ -371,8 +371,7 @@ fn ensure_player_mobj_state(gs: &mut GameState) {
     let needs_init = gs
         .mobjslab
         .get(gs.player.handle)
-        .map(|mo| mo.state == StateNum::NULL)
-        .unwrap_or(false);
+        .is_some_and(|mo| mo.state == StateNum::NULL);
     if needs_init {
         set_player_mobj_state(gs, StateNum(ids::S_PLAY));
     }
@@ -381,10 +380,7 @@ fn ensure_player_mobj_state(gs: &mut GameState) {
 fn restore_player_ready_state(gs: &mut GameState) {
     gs.player.extra_light = 0;
     let state = gs.mobjslab.get(gs.player.handle).map(|mo| mo.state);
-    if matches!(
-        state,
-        Some(StateNum(ids::S_PLAY_ATK1) | StateNum(ids::S_PLAY_ATK2))
-    ) {
+    if matches!(state, Some(StateNum(ids::S_PLAY_ATK1 | ids::S_PLAY_ATK2))) {
         set_player_mobj_state(gs, StateNum(ids::S_PLAY));
     }
 }
@@ -584,15 +580,15 @@ fn a_close_shotgun2(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     a_refire(gs, cmd, level);
 }
 
-fn a_light0(gs: &mut GameState) {
+const fn a_light0(gs: &mut GameState) {
     gs.player.extra_light = 0;
 }
 
-fn a_light1(gs: &mut GameState) {
+const fn a_light1(gs: &mut GameState) {
     gs.player.extra_light = 1;
 }
 
-fn a_light2(gs: &mut GameState) {
+const fn a_light2(gs: &mut GameState) {
     gs.player.extra_light = 2;
 }
 
@@ -721,8 +717,7 @@ fn tick_psprite_slot(gs: &mut GameState, slot: usize, cmd: TicCmd, level: Option
 
     let next_state = STATES
         .get(state.0 as usize)
-        .map(|entry| entry.next_state)
-        .unwrap_or(StateNum::NULL);
+        .map_or(StateNum::NULL, |entry| entry.next_state);
     set_psprite_state(gs, slot, next_state, cmd, level);
 }
 
@@ -834,8 +829,8 @@ pub fn fire_weapon(gs: &mut GameState, level: Option<&Level>, handle: MobjHandle
             base_angle
         } else {
             // Center the spread: pellet i fires at base_angle + spread*(i) - spread*(pellets-1)/2
-            let positive_offset = spread.wrapping_mul(i as u32);
-            let center_offset = spread.wrapping_mul((pellets as u32).wrapping_sub(1)) / 2;
+            let positive_offset = spread.wrapping_mul(u32::from(i));
+            let center_offset = spread.wrapping_mul(u32::from(pellets).wrapping_sub(1)) / 2;
             Bam(base_angle
                 .0
                 .wrapping_add(positive_offset)
@@ -843,7 +838,7 @@ pub fn fire_weapon(gs: &mut GameState, level: Option<&Level>, handle: MobjHandle
         };
 
         // Deterministic damage: vary by pellet index and tic_num.
-        let damage = damage_lo + ((tic.wrapping_add(i as u32)) % damage_range) as i32;
+        let damage = damage_lo + ((tic.wrapping_add(u32::from(i))) % damage_range) as i32;
 
         p_line_attack(gs, handle, shot_angle, range, 0, damage, level);
     }
@@ -853,13 +848,12 @@ pub fn fire_weapon(gs: &mut GameState, level: Option<&Level>, handle: MobjHandle
 ///
 /// Always returns `true` for melee weapons (Fist, Chainsaw) regardless of
 /// ammo counts.
+#[must_use]
 pub fn player_can_fire(gs: &GameState) -> bool {
     let weapon = gs.player.weapon;
     let info = &WEAPON_INFO[weapon as usize];
-    match info.ammo_type {
-        None => true,
-        Some(ammo_type) => gs.player.ammo(ammo_type as usize) >= info.ammo_use,
-    }
+    info.ammo_type
+        .is_none_or(|ammo_type| gs.player.ammo(ammo_type as usize) >= info.ammo_use)
 }
 
 // ---------------------------------------------------------------------------
@@ -878,7 +872,7 @@ mod tests {
     use doom_types::{Bam, Fixed16_16};
     use doom_types::{TicCmd, bt};
 
-    /// Build a minimal GameState with a live player Mobj at the origin.
+    /// Build a minimal `GameState` with a live player Mobj at the origin.
     ///
     /// Mirrors the pattern used in `actions.rs` tests.
     fn make_game_state() -> GameState {
@@ -1133,7 +1127,7 @@ mod tests {
             );
         }
         // The full fire+pump+refire loop must sum to vanilla's 44 tics.
-        let total: i32 = expected.iter().map(|(_, t, _)| *t as i32).sum();
+        let total: i32 = expected.iter().map(|(_, t, _)| i32::from(*t)).sum();
         assert_eq!(total, 44, "shotgun fire cycle must be 44 tics (vanilla)");
     }
 
@@ -1181,7 +1175,7 @@ mod tests {
     /// Vanilla `P_FireWeapon` checks ammo BEFORE entering the attack state
     /// (`if (!P_CheckAmmo(player)) return;`).  When `A_ReFire` pulls the trigger
     /// on the last shell, the gun must begin lowering to switch weapons the same
-    /// tic — not enter the attack state (S_SGUN1) and discover the empty magazine
+    /// tic — not enter the attack state (`S_SGUN1`) and discover the empty magazine
     /// several tics later, which would delay every out-of-ammo weapon switch (and
     /// the first shot of the replacement weapon) by the attack-state lead tics.
     #[test]

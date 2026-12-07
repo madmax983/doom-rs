@@ -75,10 +75,10 @@ pub fn draw_fuzz_column(
         let raw_pixel = fb.data[source_idx];
 
         // Darken through colormap row 6.
-        let darkened = match colormap {
-            Some(cm) => cm.get(FUZZ_DARK_COLORMAP)[raw_pixel as usize],
-            None => fallback_darken(raw_pixel),
-        };
+        let darkened = colormap.map_or_else(
+            || fallback_darken(raw_pixel),
+            |cm| cm.get(FUZZ_DARK_COLORMAP)[raw_pixel as usize],
+        );
 
         // Write back to the actual pixel position.
         fb.data[y * FB_WIDTH + x] = darkened;
@@ -94,7 +94,7 @@ pub fn draw_fuzz_column(
 /// This is a rough approximation — the real COLORMAP-based darkening is
 /// much more accurate but requires a loaded WAD.
 #[inline]
-fn fallback_darken(index: u8) -> u8 {
+const fn fallback_darken(index: u8) -> u8 {
     // Halve the index as a very crude brightness reduction.
     index / 2
 }

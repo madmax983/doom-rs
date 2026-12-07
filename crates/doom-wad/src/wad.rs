@@ -129,25 +129,15 @@ impl WadFile {
         }
 
         // Identify WAD kind.
-        let magic: [u8; 4] = data[0..4]
-            .try_into()
-            .expect("slice of len 4 must fit into [u8; 4]");
+        let magic = [data[0], data[1], data[2], data[3]];
         let kind = match &magic {
             b"IWAD" => WadKind::Iwad,
             b"PWAD" => WadKind::Pwad,
             _ => return Err(WadError::InvalidMagic(magic)),
         };
 
-        let numlumps = i32::from_le_bytes(
-            data[4..8]
-                .try_into()
-                .expect("slice of len 4 must fit into [u8; 4]"),
-        );
-        let infotableofs = i32::from_le_bytes(
-            data[8..12]
-                .try_into()
-                .expect("slice of len 4 must fit into [u8; 4]"),
-        );
+        let numlumps = i32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+        let infotableofs = i32::from_le_bytes([data[8], data[9], data[10], data[11]]);
 
         if numlumps < 0 {
             return Err(WadError::NegativeLumpCount(numlumps));
@@ -198,10 +188,15 @@ impl WadFile {
         let capacity = numlumps.min(data.len().saturating_sub(dir_offset) / 16);
         let mut dir = Vec::with_capacity(capacity);
         for chunk in dir_bytes.chunks_exact(16) {
+            let le_i32 = |at: usize| {
+                i32::from_le_bytes([chunk[at], chunk[at + 1], chunk[at + 2], chunk[at + 3]])
+            };
+            let mut name = [0u8; 8];
+            name.copy_from_slice(&chunk[8..16]);
             let raw = RawLumpEntry {
-                filepos: i32::from_le_bytes(chunk[0..4].try_into().expect("chunk 0..4 is 4 bytes")),
-                size: i32::from_le_bytes(chunk[4..8].try_into().expect("chunk 4..8 is 4 bytes")),
-                name: chunk[8..16].try_into().expect("chunk 8..16 is 8 bytes"),
+                filepos: le_i32(0),
+                size: le_i32(4),
+                name,
             };
             let name = LumpName::from_raw(raw.name);
             let (offset, end) = raw
@@ -230,16 +225,19 @@ impl WadFile {
     }
 
     /// WAD kind (IWAD or PWAD).
-    pub fn kind(&self) -> WadKind {
+    #[must_use]
+    pub const fn kind(&self) -> WadKind {
         self.kind
     }
 
     /// Number of lumps in the directory.
-    pub fn lump_count(&self) -> usize {
+    #[must_use]
+    pub const fn lump_count(&self) -> usize {
         self.dir.len()
     }
 
     /// Iterate over all lump descriptors.
+    #[must_use]
     pub fn lumps(&self) -> &[LumpDef] {
         &self.dir
     }
@@ -266,6 +264,7 @@ impl WadFile {
     /// let lump = wad.find_lump("TEST").unwrap();
     /// assert_eq!(wad.lump_data(lump), b"SECOND");
     /// ```
+    #[must_use]
     pub fn find_lump(&self, name: &str) -> Option<&LumpDef> {
         let key = LumpName::from_str(name);
         self.dir.iter().rev().find(|l| l.name == key)
@@ -275,6 +274,7 @@ impl WadFile {
     ///
     /// # Panics
     /// Never — bounds are validated at parse time.
+    #[must_use]
     pub fn lump_data(&self, lump: &LumpDef) -> &[u8] {
         &self.data[lump.offset..lump.end()]
     }
@@ -293,6 +293,7 @@ impl WadFile {
     /// assert_eq!(wad.find_lump_data("test").unwrap(), b"DATA"); // Search is case-insensitive
     /// assert!(wad.find_lump_data("MISSING").is_none());
     /// ```
+    #[must_use]
     pub fn find_lump_data(&self, name: &str) -> Option<&[u8]> {
         let lump = self.find_lump(name)?.clone();
         Some(self.lump_data(&lump))
@@ -326,13 +327,11 @@ impl WadFile {
             .dir
             .iter()
             .rposition(|l| l.name == start_key)
-            .map(|i| i + 1)
-            .unwrap_or(0);
+            .map_or(0, |i| i + 1);
         let end_idx = self.dir[start_idx..]
             .iter()
             .position(|l| l.name == end_key)
-            .map(|i| start_idx + i)
-            .unwrap_or(self.dir.len());
+            .map_or(self.dir.len(), |i| start_idx + i);
 
         self.dir[start_idx..end_idx].iter()
     }
@@ -340,6 +339,7 @@ impl WadFile {
     /// Find a map's lump group: returns the index in `dir` of the map marker lump.
     ///
     /// Map lumps follow the pattern: `E1M1` (marker), `THINGS`, `LINEDEFS`, …
+    #[must_use]
     pub fn find_map_marker(&self, map_name: &str) -> Option<usize> {
         let key = LumpName::from_str(map_name);
         self.dir.iter().position(|l| l.name == key)
@@ -376,13 +376,15 @@ pub struct UdmfMapLumpGroup<'a> {
 
 impl<'a> UdmfMapLumpGroup<'a> {
     /// Find the last auxiliary lump with the given name inside this UDMF map.
+    #[must_use]
     pub fn find_lump(&self, name: &str) -> Option<&'a LumpDef> {
         let key = LumpName::from_str(name);
         self.aux_lumps.iter().rev().find(|lump| lump.name == key)
     }
 
     /// All auxiliary lumps between `TEXTMAP` and `ENDMAP`.
-    pub fn aux_lumps(&self) -> &'a [LumpDef] {
+    #[must_use]
+    pub const fn aux_lumps(&self) -> &'a [LumpDef] {
         self.aux_lumps
     }
 }
@@ -474,28 +476,33 @@ pub struct WadDir {
 
 impl WadDir {
     /// Construct from a flat list of lumps.
-    pub fn from_lumps(lumps: Vec<LumpDef>) -> Self {
+    #[must_use]
+    pub const fn from_lumps(lumps: Vec<LumpDef>) -> Self {
         Self { lumps }
     }
 
     /// Find a lump by name (last occurrence wins — PWAD override semantics).
+    #[must_use]
     pub fn find(&self, name: &str) -> Option<&LumpDef> {
         let key = LumpName::from_str(name);
         self.lumps.iter().rev().find(|l| l.name == key)
     }
 
     /// All lumps.
+    #[must_use]
     pub fn lumps(&self) -> &[LumpDef] {
         &self.lumps
     }
 
     /// Total lump count.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.lumps.len()
     }
 
     /// Returns `true` if no lumps are present.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.lumps.is_empty()
     }
 }
@@ -549,12 +556,8 @@ mod prop_tests {
         #[test]
         fn parse_12_byte_bad_magic_gives_invalid_magic(
             // Use byte values that can never form "IWAD" or "PWAD"
-            b0 in 0u8..=255u8,
-            b1 in 0u8..=255u8,
-            b2 in 0u8..=255u8,
-            b3 in 0u8..=255u8,
+            magic in proptest::array::uniform4(0u8..=255u8),
         ) {
-            let magic = [b0, b1, b2, b3];
             if magic == *b"IWAD" || magic == *b"PWAD" {
                 // Skip valid magic — it would parse further.
                 return Ok(());
@@ -879,7 +882,7 @@ mod tests {
                 assert_eq!(c.lumps[8].name.as_str(), "REJECT");
                 assert_eq!(c.lumps[9].name.as_str(), "BLOCKMAP");
             }
-            _ => panic!("Expected Classic"),
+            MapLumpGroup::Udmf(_) => panic!("Expected Classic"),
         }
     }
 

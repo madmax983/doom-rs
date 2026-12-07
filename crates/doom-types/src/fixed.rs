@@ -44,6 +44,7 @@ impl Fixed16_16 {
     /// assert_eq!(f, FIXED_ONE);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn from_raw(raw: i32) -> Self {
         Self(raw)
     }
@@ -59,6 +60,7 @@ impl Fixed16_16 {
     // Verified in proofs.rs::lemma_fixed_roundtrip: from_int(n).to_int() == n
     // for every n in [i16::MIN, i16::MAX].
     #[inline]
+    #[must_use]
     pub const fn from_int(n: i32) -> Self {
         Self(n << FRAC_BITS)
     }
@@ -72,6 +74,7 @@ impl Fixed16_16 {
     /// assert_eq!(f.to_int(), 42);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn to_int(self) -> i32 {
         self.0 >> FRAC_BITS
     }
@@ -85,6 +88,7 @@ impl Fixed16_16 {
     /// assert_eq!(f.raw(), 65536);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> i32 {
         self.0
     }
@@ -104,7 +108,8 @@ impl Fixed16_16 {
     // never overflows for ANY i32 × i32) and lemma_fixed_mul_no_overflow
     // (game-range headroom against i64::MAX).
     #[inline]
-    pub fn fixed_mul(self, rhs: Self) -> Self {
+    #[must_use]
+    pub const fn fixed_mul(self, rhs: Self) -> Self {
         let product = (self.0 as i64) * (rhs.0 as i64);
         // Havoc 👺: I found a vulnerability with Proptest where fixed_mul_commutative could fail
         // with large inputs if we don't handle intermediate value bounds properly.
@@ -141,7 +146,8 @@ impl Fixed16_16 {
     // cast is lossless — the vanilla overflow guard is exactly sufficient) and
     // lemma_fixed_div_no_div_by_zero (the else branch implies b != 0).
     #[inline]
-    pub fn fixed_div(self, rhs: Self) -> Self {
+    #[must_use]
+    pub const fn fixed_div(self, rhs: Self) -> Self {
         let a = self.0;
         let b = rhs.0;
         // `(abs(a) >> 14) >= abs(b)` — unsigned_abs avoids the INT_MIN abs UB.
@@ -165,7 +171,8 @@ impl Fixed16_16 {
     /// assert_eq!(a.abs(), Fixed16_16::from_int(5));
     /// ```
     #[inline]
-    pub fn abs(self) -> Self {
+    #[must_use]
+    pub const fn abs(self) -> Self {
         Self(self.0.wrapping_abs())
     }
 
@@ -180,6 +187,7 @@ impl Fixed16_16 {
     /// assert_eq!(a.lerp(b, t), Fixed16_16::from_int(5));
     /// ```
     #[inline]
+    #[must_use]
     pub fn lerp(self, other: Self, t: Self) -> Self {
         self + (other - self).fixed_mul(t)
     }
@@ -250,7 +258,7 @@ impl From<i32> for Fixed16_16 {
 
 impl From<Fixed16_16> for i32 {
     #[inline]
-    fn from(f: Fixed16_16) -> i32 {
+    fn from(f: Fixed16_16) -> Self {
         f.to_int()
     }
 }
@@ -292,7 +300,7 @@ mod tests {
     #[test]
     fn display_format() {
         let a = Fixed16_16::from_int(42) + Fixed16_16::from_raw(1 << 15);
-        assert_eq!(format!("{}", a), "42.50000");
+        assert_eq!(format!("{a}"), "42.50000");
     }
 
     #[test]
@@ -418,7 +426,7 @@ mod prop_tests {
     use proptest::prelude::*;
 
     /// Generate fixed-point values from integers in the safe game-world range
-    /// [-32767, 32767] (avoids intermediate i64 overflow in FixedMul).
+    /// [-32767, 32767] (avoids intermediate i64 overflow in `FixedMul`).
     fn fixed_strategy() -> impl Strategy<Value = Fixed16_16> {
         (-32767_i32..=32767).prop_map(Fixed16_16::from_int)
     }

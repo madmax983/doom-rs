@@ -1,6 +1,6 @@
 //! Build script for doom-types.
 //!
-//! When DOOM_VERIFY=1 is set, runs the Verus verifier on proofs.rs.
+//! When `DOOM_VERIFY=1` is set, runs the Verus verifier on proofs.rs.
 //! Regular `cargo build` / `cargo test` skip this step entirely.
 
 fn main() {

@@ -1,6 +1,6 @@
 #![allow(missing_docs)]
 
-//! Criterion benchmarks for Fixed16_16 arithmetic.
+//! Criterion benchmarks for `Fixed16_16` arithmetic.
 //!
 //! Baseline numbers before any SIMD/LUT optimizations.
 use criterion::{Criterion, black_box, criterion_group, criterion_main};

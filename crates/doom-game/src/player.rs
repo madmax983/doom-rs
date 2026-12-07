@@ -160,7 +160,7 @@ pub struct PlayerState {
     pub noclip: bool,
 
     // --- Keys ---
-    /// Bitmask of collected keys (KEY_BLUE_CARD, etc.).
+    /// Bitmask of collected keys (`KEY_BLUE_CARD`, etc.).
     pub keys: u8,
 
     // --- HUD flash counters ---
@@ -185,6 +185,7 @@ impl PlayerState {
     /// - Armor: 0
     /// - Weapons: fist + pistol
     /// - Ammo: 50 bullets
+    #[must_use]
     pub fn pistol_start(handle: MobjHandle) -> Self {
         let mut weapons = [false; NUM_WEAPONS];
         weapons[WeaponType::Fist as usize] = true;
@@ -228,7 +229,8 @@ impl PlayerState {
 
     /// Current health.
     #[inline]
-    pub fn health(&self) -> i32 {
+    #[must_use]
+    pub const fn health(&self) -> i32 {
         self.health
     }
 
@@ -270,7 +272,8 @@ impl PlayerState {
 
     /// Returns `true` if the player is dead (health ≤ 0).
     #[inline]
-    pub fn is_dead(&self) -> bool {
+    #[must_use]
+    pub const fn is_dead(&self) -> bool {
         self.health <= 0
     }
 
@@ -280,7 +283,8 @@ impl PlayerState {
 
     /// Current armor value.
     #[inline]
-    pub fn armor(&self) -> i32 {
+    #[must_use]
+    pub const fn armor(&self) -> i32 {
         self.armor
     }
 
@@ -308,13 +312,14 @@ impl PlayerState {
 
     /// Returns `true` if the player holds the key identified by `key_bit`.
     #[inline]
-    pub fn has_key(&self, key_bit: u8) -> bool {
+    #[must_use]
+    pub const fn has_key(&self, key_bit: u8) -> bool {
         self.keys & key_bit != 0
     }
 
     /// Give the player the key identified by `key_bit`.
     #[inline]
-    pub fn give_key(&mut self, key_bit: u8) {
+    pub const fn give_key(&mut self, key_bit: u8) {
         self.keys |= key_bit;
     }
 
@@ -324,6 +329,7 @@ impl PlayerState {
 
     /// Current ammo for `ammo_type` (0 if index out of range).
     #[inline]
+    #[must_use]
     pub fn ammo(&self, ammo_type: usize) -> u32 {
         self.ammo.get(ammo_type).copied().unwrap_or(0)
     }
@@ -397,6 +403,7 @@ impl PlayerState {
     }
 
     /// Returns `true` if the player has at least 1 unit of ammo for `weapon`.
+    #[must_use]
     pub fn has_ammo_for(&self, weapon: WeaponType) -> bool {
         let atype = WEAPON_AMMO[weapon as usize];
         if atype == AmmoType::None {

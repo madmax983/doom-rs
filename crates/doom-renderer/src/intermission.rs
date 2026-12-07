@@ -93,7 +93,7 @@ pub struct IntermissionRenderer {
     pub shown_items: u8,
     /// Displayed secrets percentage.
     pub shown_secrets: u8,
-    /// Target kill percentage (from IntermissionStats).
+    /// Target kill percentage (from `IntermissionStats`).
     pub target_kills: u8,
     /// Target items percentage.
     pub target_items: u8,
@@ -107,7 +107,7 @@ pub struct IntermissionRenderer {
     pub episode: u8,
     /// Map number.
     pub map: u8,
-    /// Internal tic counter for the ShowingTime phase.
+    /// Internal tic counter for the `ShowingTime` phase.
     time_phase_tics: u32,
 }
 
@@ -123,7 +123,7 @@ fn percent(num: u32, denom: u32) -> u8 {
 }
 
 /// Convert tics (35/sec) to whole seconds.
-fn tics_to_secs(tics: u32) -> u32 {
+const fn tics_to_secs(tics: u32) -> u32 {
     tics / 35
 }
 
@@ -158,6 +158,7 @@ impl IntermissionRenderer {
     /// Computes percentages from raw counts and converts tics to seconds.
     /// The renderer starts in the `CountingKills` phase with all shown
     /// counters at zero.
+    #[must_use]
     pub fn new(stats: &IntermissionStats, level_name: &str) -> Self {
         let (episode, map) = parse_level_name(level_name);
         Self {
@@ -180,7 +181,8 @@ impl IntermissionRenderer {
     /// Create an `IntermissionRenderer` directly from pre-computed values.
     ///
     /// Useful for tests and when stats are already in percentage/seconds form.
-    pub fn from_values(
+    #[must_use]
+    pub const fn from_values(
         target_kills: u8,
         target_items: u8,
         target_secrets: u8,
@@ -261,13 +263,14 @@ impl IntermissionRenderer {
 
     /// Returns `true` when all animations are complete and the screen is
     /// waiting for a keypress.
+    #[must_use]
     pub fn is_done(&self) -> bool {
         self.phase == IntermissionPhase::Done
     }
 
     /// Skip all remaining animations, snapping every counter to its target
     /// value and jumping to the `Done` phase.
-    pub fn skip(&mut self) {
+    pub const fn skip(&mut self) {
         self.shown_kills = self.target_kills;
         self.shown_items = self.target_items;
         self.shown_secrets = self.target_secrets;
@@ -293,7 +296,7 @@ pub fn draw_intermission_text(fb: &mut Framebuffer, x: usize, y: usize, text: &s
 /// The digits are drawn left-to-right at `(x, y)`, followed by a `%` glyph
 /// rendered via [`crate::statusbar::draw_char`].
 pub fn draw_percentage(fb: &mut Framebuffer, x: usize, y: usize, value: u8, color: u8) {
-    let val = value as u32;
+    let val = u32::from(value);
     let ix = x as i32;
     let iy = y as i32;
     let stride = DIGIT_W + 1; // 8 px per digit position
@@ -393,11 +396,12 @@ pub fn draw_time(fb: &mut Framebuffer, x: usize, y: usize, seconds: u32, color: 
 ///
 /// - Episode > 0 (Doom 1): returns `"E{ep}M{map}"` (e.g., `"E1M1"`).
 /// - Episode == 0 (Doom 2): returns `"MAP{map:02}"` (e.g., `"MAP01"`).
+#[must_use]
 pub fn format_map_name(episode: u8, map: u8) -> String {
     if episode > 0 {
-        format!("E{}M{}", episode, map)
+        format!("E{episode}M{map}")
     } else {
-        format!("MAP{:02}", map)
+        format!("MAP{map:02}")
     }
 }
 
@@ -529,7 +533,7 @@ fn wi_draw_number(
             if let Some(p) = cache.get(name, wad) {
                 let p = p.clone();
                 fb.draw_patch_vanilla(x, y, &p);
-                x += p.width as i32;
+                x += i32::from(p.width);
             }
         }
     }
@@ -545,7 +549,7 @@ fn wi_draw_percent(
     y: i32,
     value: u8,
 ) {
-    let x2 = wi_draw_number(fb, cache, wad, x, y, value as u32);
+    let x2 = wi_draw_number(fb, cache, wad, x, y, u32::from(value));
     if let Some(p) = cache.get("WIPCNT", wad) {
         let p = p.clone();
         fb.draw_patch_vanilla(x2, y, &p);
@@ -568,7 +572,7 @@ fn wi_draw_time(
     if let Some(p) = cache.get("WICOLON", wad) {
         let p = p.clone();
         fb.draw_patch_vanilla(cx, y, &p);
-        cx += p.width as i32;
+        cx += i32::from(p.width);
     }
     // Always draw two digits for seconds.
     if seconds < 10 {
@@ -576,7 +580,7 @@ fn wi_draw_time(
         if let Some(p) = cache.get(name, wad) {
             let p = p.clone();
             fb.draw_patch_vanilla(cx, y, &p);
-            cx += p.width as i32;
+            cx += i32::from(p.width);
         }
     }
     wi_draw_number(fb, cache, wad, cx, y, seconds);
@@ -585,7 +589,7 @@ fn wi_draw_time(
 /// Draw the intermission screen using WAD patches — matching vanilla Doom's
 /// single-player intermission layout from `wi_stuff.c`.
 ///
-/// Vanilla pixel positions (from wi_stuff.c / wi_stuff.h):
+/// Vanilla pixel positions (from `wi_stuff.c` / `wi_stuff.h)`:
 /// - Background:    WIMAP{ep} or INTERPIC, centered
 /// - "Finished":    WIF  at (84, 16)
 /// - Level leaving: WILV{ep}{map} at (160, 16)
@@ -613,7 +617,7 @@ pub fn draw_intermission_wad(
     };
     if let Some(p) = cache.get(&bg_name, wad) {
         let p = p.clone();
-        let x = (320 - p.width as i32) / 2;
+        let x = (320 - i32::from(p.width)) / 2;
         fb.draw_patch(x, 0, &p);
     } else {
         fb.clear(0);

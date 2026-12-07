@@ -17,3 +17,6 @@ loom = "0.7"
 
 [features]
 loom = ["dep:loom"]
+
+[lints]
+workspace = true

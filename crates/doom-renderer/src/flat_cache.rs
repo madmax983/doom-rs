@@ -44,6 +44,7 @@ impl FlatCache {
     /// Iterates lumps between `F_START` and `F_END` (inclusive of nested
     /// `FF_START`/`FF_END` sections for PWAD support) and loads every lump
     /// that is exactly [`FLAT_SIZE`] bytes.
+    #[must_use]
     pub fn load(wad: &WadFile) -> Self {
         let mut flats: HashMap<LumpName, Box<[u8; FLAT_SIZE]>> = HashMap::new();
 
@@ -58,22 +59,26 @@ impl FlatCache {
     }
 
     /// Load all flat textures from a WAD stack using last-loaded override semantics.
+    #[must_use]
     pub fn load_from_stack(wad_stack: &WadStack) -> Self {
         Self::load_from_stack_extended(wad_stack)
     }
 
     /// Load flats with extended stacked-marker support (`FF_START`/`FF_END`).
+    #[must_use]
     pub fn load_from_stack_extended(wad_stack: &WadStack) -> Self {
         Self::load_from_stack_impl(wad_stack, true)
     }
 
     /// Load flats using only vanilla-style `F_START`/`F_END` sections.
+    #[must_use]
     pub fn load_from_stack_strict(wad_stack: &WadStack) -> Self {
         Self::load_from_stack_impl(wad_stack, false)
     }
 
     /// Load all flat textures from a WAD stack with an explicit compatibility
     /// profile.
+    #[must_use]
     pub fn load_from_stack_with_profile(
         wad_stack: &WadStack,
         compat: CompatibilityProfile,
@@ -144,6 +149,7 @@ impl FlatCache {
     /// The name is interpreted as a null-padded ASCII string (matching the WAD
     /// format). Lookup is case-insensitive. Returns the default (zeroed) flat
     /// if the name is not in the cache.
+    #[must_use]
     pub fn get(&self, name: &[u8; 8]) -> &[u8; FLAT_SIZE] {
         // Some maps space-pad their flat names (e.g. "FLOOR   " instead of "FLOOR\0\0\0").
         // Convert trailing spaces to null bytes so LumpName can parse correctly.
@@ -158,16 +164,17 @@ impl FlatCache {
         let key = LumpName::from_raw(clean_name);
         self.flats
             .get(&key)
-            .map(|b| b.as_ref())
-            .unwrap_or(&self.default_flat)
+            .map_or(&self.default_flat, std::convert::AsRef::as_ref)
     }
 
     /// Number of flats successfully loaded.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.flats.len()
     }
 
     /// Returns `true` if no flats are cached (e.g. WAD has no `F_START`/`F_END`).
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.flats.is_empty()
     }
@@ -187,9 +194,9 @@ impl core::fmt::Debug for FlatCache {
 mod tests {
     use super::*;
 
-    fn make_wad(kind: &[u8; 4], lumps: &[(&str, &[u8])]) -> Vec<u8> {
+    fn make_wad(kind: [u8; 4], lumps: &[(&str, &[u8])]) -> Vec<u8> {
         let mut data: Vec<u8> = Vec::new();
-        data.extend_from_slice(kind);
+        data.extend_from_slice(&kind);
         data.extend_from_slice(&(lumps.len() as i32).to_le_bytes());
         data.extend_from_slice(&0i32.to_le_bytes()); // dir offset placeholder
 
@@ -219,7 +226,7 @@ mod tests {
 
     /// Build a minimal IWAD in memory with the given lumps.
     fn make_iwad(lumps: &[(&str, &[u8])]) -> Vec<u8> {
-        make_wad(b"IWAD", lumps)
+        make_wad(*b"IWAD", lumps)
     }
 
     /// A freshly constructed `FlatCache` with no WAD data has a 4096-byte
@@ -260,7 +267,8 @@ mod tests {
         // Same name as uppercase bytes with null terminator.
         let b = cache.get(b"FLOOR4_8");
         assert_eq!(
-            a as *const _, b as *const _,
+            std::ptr::from_ref(a),
+            std::ptr::from_ref(b),
             "same name should return same pointer"
         );
     }
@@ -314,7 +322,7 @@ mod tests {
         assert_eq!(texels[255], 0); // 255 % 255 == 0
     }
 
-    /// A lump between F_START and F_END that is NOT 4096 bytes is ignored.
+    /// A lump between `F_START` and `F_END` that is NOT 4096 bytes is ignored.
     #[test]
     fn test_flat_cache_skips_wrong_size_lumps() {
         let short = vec![0u8; 100]; // not a flat
@@ -342,7 +350,7 @@ mod tests {
             ("F_END", b""),
         ]);
         let pwad_bytes = make_wad(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("F_START", b""),
                 ("NUKAGE1", &vec![9u8; FLAT_SIZE]),
@@ -366,7 +374,7 @@ mod tests {
             ("F_END", b""),
         ]);
         let pwad_bytes = make_wad(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("FF_START", b""),
                 ("NUKAGE1", &vec![9u8; FLAT_SIZE]),
@@ -390,7 +398,7 @@ mod tests {
             ("F_END", b""),
         ]);
         let pwad_bytes = make_wad(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("FF_START", b""),
                 ("NUKAGE1", &vec![9u8; FLAT_SIZE]),

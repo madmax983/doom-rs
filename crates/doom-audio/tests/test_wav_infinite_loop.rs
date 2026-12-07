@@ -1,3 +1,5 @@
+//! Regression: rendering a looping MUS score to WAV must terminate.
+
 use doom_audio::{mus::MusHeader, mus::MusScore, wav::render_mus_to_wav_mono};
 
 #[test]

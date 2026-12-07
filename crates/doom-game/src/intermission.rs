@@ -39,6 +39,7 @@ impl GameState {
     ///
     /// Call this when the player triggers a level exit, before loading
     /// the next map.
+    #[must_use]
     pub fn compute_intermission_stats(&self) -> IntermissionStats {
         IntermissionStats {
             kills: self.player.kill_count,
@@ -79,6 +80,7 @@ const DOOM2_PAR_SECS: [u32; 32] = [
 ///
 /// Recognizes `E<ep>M<map>` (Doom 1) and `MAP<nn>` (Doom 2) patterns.
 /// Returns 0 for unrecognized map names.
+#[must_use]
 pub fn par_time(level_name: &str) -> u32 {
     let name = level_name.trim().to_uppercase();
 

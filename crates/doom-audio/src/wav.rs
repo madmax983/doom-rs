@@ -9,7 +9,7 @@ use crate::{MidiPlayer, midi::GenmidiBank, mus::MusScore};
 /// Render a MUS score to a mono 16-bit PCM WAV byte vector.
 ///
 /// `loops` controls how many complete score loops to render (minimum 1).
-/// A `sample_rate` of 44_100 reproduces the classic Doom playback path.
+/// A `sample_rate` of `44_100` reproduces the classic Doom playback path.
 ///
 /// ## Examples
 /// ```
@@ -56,8 +56,8 @@ pub fn render_mus_to_wav_mono(
     // Render with one-sample granularity to avoid buffer-boundary timing drift.
     while completed_loops < target_loops {
         player.advance_samples(1, sample_rate, &mut mono_sample);
-        let s = (mono_sample[0] * i16::MAX as f32)
-            .clamp(i16::MIN as f32, i16::MAX as f32)
+        let s = (mono_sample[0] * f32::from(i16::MAX))
+            .clamp(f32::from(i16::MIN), f32::from(i16::MAX))
             .round() as i16;
         pcm_i16.push(s);
 

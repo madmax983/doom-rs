@@ -3,8 +3,8 @@
 //! Port of Doom's `p_spec.c` and `p_ceilng.c` / `p_doors.c` (simplified).
 //!
 //! # Implemented
-//! - `tick_sector_specials`: damage floors (specials 5, 7, 16) with periodic damage and RadSuit.
-//! - `tick_sector_damage`: periodic damage (every 32 tics), RadSuit protection, God exit (special 11).
+//! - `tick_sector_specials`: damage floors (specials 5, 7, 16) with periodic damage and `RadSuit`.
+//! - `tick_sector_damage`: periodic damage (every 32 tics), `RadSuit` protection, God exit (special 11).
 //! - `tick_doors`: advance active door/floor movers.
 //! - `tick_lights`: advance light specials.
 //! - `init_sector_lights`: create `SectorLightEffect` entries for sector specials 1-3, 8, 12-13, 17.
@@ -129,14 +129,14 @@ const SECTOR_DAMAGE_PERIOD: u32 = 32;
 /// Apply periodic sector damage to the player based on sector specials.
 ///
 /// Damage is only applied every `SECTOR_DAMAGE_PERIOD` tics (based on `level_time`).
-/// RadSuit (`powers[PW_IRONFEET] > 0`) prevents damage for types 4, 5, 7, 16
+/// `RadSuit` (`powers[PW_IRONFEET] > 0`) prevents damage for types 4, 5, 7, 16
 /// but NOT type 11 (God exit).
 ///
 /// Sector specials:
 /// - **4**: -20% health randomly (nukage, blink) — ~5 damage per period
 /// - **5**: -10% health (hellslime) — ~5 damage per period
 /// - **7**: -5% health (nukage, no blink) — ~2 damage per period
-/// - **11**: -20% health + end level when health <= 10 (God exit) — RadSuit does NOT protect
+/// - **11**: -20% health + end level when health <= 10 (God exit) — `RadSuit` does NOT protect
 /// - **16**: -20% health (super hellslime) — ~20 damage per period
 pub fn tick_sector_damage(gs: &mut GameState, level: &Level) {
     // Only apply damage every SECTOR_DAMAGE_PERIOD tics.
@@ -264,7 +264,7 @@ pub fn p_player_in_special_sector(gs: &mut GameState, level: &mut Level) {
     }
 
     let leveltime = gs.stats.level_time;
-    let on_period = (leveltime & 0x1f) == 0;
+    let on_period = leveltime.trailing_zeros() >= 5;
     let has_ironfeet = gs.player.powers[crate::player::powers::PW_IRONFEET] > 0;
 
     // Vanilla `P_PlayerInSpecialSector` deals damaging-floor damage through
@@ -330,6 +330,7 @@ pub fn p_player_in_special_sector(gs: &mut GameState, level: &mut Level) {
 ///
 /// This is a simplified approximation: a proper implementation would use the
 /// BSP tree or blockmap for point-in-sector queries.
+#[must_use]
 pub fn player_sector_index(gs: &GameState, level: &Level) -> Option<usize> {
     let handle = gs.player.handle;
     let az = gs.mobjslab.get(handle)?.z.to_int();
@@ -363,7 +364,7 @@ pub fn tick_sector_secrets(gs: &mut GameState, level: &mut Level) {
 // Teleporters
 // ---------------------------------------------------------------------------
 
-/// DoomEd thing type for Teleport Destination markers.
+/// `DoomEd` thing type for Teleport Destination markers.
 const TELEPORT_DEST_THING: u16 = 14;
 
 /// BAM units per degree: 2^32 / 360.
@@ -371,7 +372,7 @@ const BAM_PER_DEGREE: u32 = (0x1_0000_0000u64 / 360) as u32;
 
 /// Teleport an actor to a teleport destination in a sector matching `tag`.
 ///
-/// Scans all things in the level for a Teleport Destination (DoomEd type 14)
+/// Scans all things in the level for a Teleport Destination (`DoomEd` type 14)
 /// that is placed in a sector with the matching tag. The actor is moved to
 /// the destination's position, angle, and floor height.
 ///
@@ -407,10 +408,10 @@ pub fn ev_teleport(gs: &mut GameState, level: &Level, tag: u16, mobj_handle: Mob
         // via `P_UnsetThingPosition` / `P_SetThingPosition`.
         gs.mobjslab.unset_thing_position(mobj_handle);
         if let Some(mo) = gs.mobjslab.get_mut(mobj_handle) {
-            mo.x = Fixed16_16::from_int(thing.x as i32);
-            mo.y = Fixed16_16::from_int(thing.y as i32);
+            mo.x = Fixed16_16::from_int(i32::from(thing.x));
+            mo.y = Fixed16_16::from_int(i32::from(thing.y));
             mo.z = dest_floor;
-            mo.angle = doom_types::Bam((thing.angle as u32).wrapping_mul(BAM_PER_DEGREE));
+            mo.angle = doom_types::Bam(u32::from(thing.angle).wrapping_mul(BAM_PER_DEGREE));
             // Clear momentum on teleport (Doom standard).
             mo.momx = Fixed16_16::ZERO;
             mo.momy = Fixed16_16::ZERO;
@@ -423,8 +424,8 @@ pub fn ev_teleport(gs: &mut GameState, level: &Level, tag: u16, mobj_handle: Mob
         gs.sound
             .sound_queue
             .push(crate::state::SoundRequest::Teleport(
-                Fixed16_16::from_int(thing.x as i32),
-                Fixed16_16::from_int(thing.y as i32),
+                Fixed16_16::from_int(i32::from(thing.x)),
+                Fixed16_16::from_int(i32::from(thing.y)),
             ));
 
         return true;
@@ -457,7 +458,7 @@ pub fn init_sector_lights(gs: &mut GameState, level: &Level) {
             // FLICKERING LIGHTS — P_SpawnLightFlash.
             1 => {
                 let min_light = find_min_surrounding_light(level, i, light);
-                let count = ((gs.p_random() as i32) & 64) + 1;
+                let count = (i32::from(gs.p_random()) & 64) + 1;
                 gs.movers.sector_lights.push(SectorLightEffect {
                     sector_index: i,
                     kind: LightThinkerKind::LightFlash,
@@ -529,7 +530,7 @@ fn spawn_strobe_flash(gs: &mut GameState, level: &Level, i: usize, dark_time: i3
     let count = if in_sync {
         1
     } else {
-        ((gs.p_random() as i32) & 7) + 1
+        (i32::from(gs.p_random()) & 7) + 1
     };
     gs.movers.sector_lights.push(SectorLightEffect {
         sector_index: i,
@@ -604,10 +605,10 @@ pub fn tick_sector_lights(gs: &mut GameState, level: &mut Level) {
                 // T_LightFlash.
                 if sector.light_level == effect.max_light {
                     sector.light_level = effect.min_light;
-                    effect.count = ((gs.rng.next_byte() as i32) & effect.min_time) + 1;
+                    effect.count = (i32::from(gs.rng.next_byte()) & effect.min_time) + 1;
                 } else {
                     sector.light_level = effect.max_light;
-                    effect.count = ((gs.rng.next_byte() as i32) & effect.max_time) + 1;
+                    effect.count = (i32::from(gs.rng.next_byte()) & effect.max_time) + 1;
                 }
             }
             LightThinkerKind::Strobe => {
@@ -622,11 +623,11 @@ pub fn tick_sector_lights(gs: &mut GameState, level: &mut Level) {
             }
             LightThinkerKind::FireFlicker => {
                 // T_FireFlicker.
-                let amount = ((gs.rng.next_byte() as i32) & 3) * 16;
-                if (sector.light_level as i32) - amount < effect.min_light as i32 {
+                let amount = (i32::from(gs.rng.next_byte()) & 3) * 16;
+                if i32::from(sector.light_level) - amount < i32::from(effect.min_light) {
                     sector.light_level = effect.min_light;
                 } else {
-                    sector.light_level = (effect.max_light as i32 - amount) as i16;
+                    sector.light_level = (i32::from(effect.max_light) - amount) as i16;
                 }
                 effect.count = 4;
             }
@@ -877,11 +878,12 @@ pub(crate) fn sector_sound_origin(level: &Level, sector_idx: usize) -> (Fixed16_
         return (Fixed16_16::ZERO, Fixed16_16::ZERO);
     }
     (
-        Fixed16_16::from_int((min_x + max_x) / 2),
-        Fixed16_16::from_int((min_y + max_y) / 2),
+        Fixed16_16::from_int(i32::midpoint(min_x, max_x)),
+        Fixed16_16::from_int(i32::midpoint(min_y, max_y)),
     )
 }
 
+/// Advance every active door thinker one tic (`T_VerticalDoor`).
 pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
     const CLOSE_WAIT_OPEN_DELAY: i32 = 1050; // 30 s at 35 Hz
 
@@ -1072,10 +1074,10 @@ pub fn spawn_level_specials(gs: &mut GameState, level: &Level) {
 
 /// Returns an iterator over all sectors adjacent to `sector_index`.
 /// Yields `(adjacent_sector_index, &Sector)`.
-fn adjacent_sectors<'a>(
-    level: &'a Level,
+fn adjacent_sectors(
+    level: &Level,
     sector_index: usize,
-) -> impl Iterator<Item = (usize, &'a doom_map::Sector)> + 'a {
+) -> impl Iterator<Item = (usize, &doom_map::Sector)> + '_ {
     level.linedefs.iter().filter_map(move |ld| {
         if ld.left_sidedef == SIDEDEF_NONE {
             return None;
@@ -1105,12 +1107,12 @@ fn adjacent_sectors<'a>(
 ///
 /// Adjacent means: the sector shares a two-sided linedef with the given sector.
 /// If the sector has no adjacent sectors, returns the sector's own floor height.
+#[must_use]
 pub fn lowest_adjacent_floor(level: &Level, sector_index: usize) -> Fixed16_16 {
     let own_floor = level
         .sectors
         .get(sector_index)
-        .map(|s| s.floor_height)
-        .unwrap_or(Fixed16_16::ZERO);
+        .map_or(Fixed16_16::ZERO, |s| s.floor_height);
 
     adjacent_sectors(level, sector_index)
         .map(|(_, s)| s.floor_height)
@@ -1122,12 +1124,12 @@ pub fn lowest_adjacent_floor(level: &Level, sector_index: usize) -> Fixed16_16 {
 ///
 /// Used for "lower to highest adjacent floor" specials.
 /// If no adjacent sectors, returns the sector's own floor height.
+#[must_use]
 pub fn highest_adjacent_floor(level: &Level, sector_index: usize) -> Fixed16_16 {
     let own_floor = level
         .sectors
         .get(sector_index)
-        .map(|s| s.floor_height)
-        .unwrap_or(Fixed16_16::ZERO);
+        .map_or(Fixed16_16::ZERO, |s| s.floor_height);
 
     adjacent_sectors(level, sector_index)
         .map(|(_, s)| s.floor_height)
@@ -1140,12 +1142,12 @@ pub fn highest_adjacent_floor(level: &Level, sector_index: usize) -> Fixed16_16 
 /// Scans all adjacent sector floors and returns the smallest one that is strictly
 /// greater than the current sector's floor height. If none is found, returns the
 /// sector's own floor height (no change).
+#[must_use]
 pub fn next_highest_floor(level: &Level, sector_index: usize) -> Fixed16_16 {
     let own_floor = level
         .sectors
         .get(sector_index)
-        .map(|s| s.floor_height)
-        .unwrap_or(Fixed16_16::ZERO);
+        .map_or(Fixed16_16::ZERO, |s| s.floor_height);
 
     adjacent_sectors(level, sector_index)
         .map(|(_, s)| s.floor_height)
@@ -1158,12 +1160,12 @@ pub fn next_highest_floor(level: &Level, sector_index: usize) -> Fixed16_16 {
 ///
 /// Used for "raise floor to lowest adjacent ceiling" specials.
 /// If no adjacent sectors, returns the sector's own ceiling height.
+#[must_use]
 pub fn lowest_adjacent_ceiling(level: &Level, sector_index: usize) -> Fixed16_16 {
     let own_ceil = level
         .sectors
         .get(sector_index)
-        .map(|s| s.ceil_height)
-        .unwrap_or(Fixed16_16::ZERO);
+        .map_or(Fixed16_16::ZERO, |s| s.ceil_height);
 
     adjacent_sectors(level, sector_index)
         .map(|(_, s)| s.ceil_height)
@@ -1175,12 +1177,12 @@ pub fn lowest_adjacent_ceiling(level: &Level, sector_index: usize) -> Fixed16_16
 ///
 /// Used for ceiling raise specials.
 /// If no adjacent sectors, returns the sector's own ceiling height.
+#[must_use]
 pub fn highest_adjacent_ceiling(level: &Level, sector_index: usize) -> Fixed16_16 {
     let own_ceil = level
         .sectors
         .get(sector_index)
-        .map(|s| s.ceil_height)
-        .unwrap_or(Fixed16_16::ZERO);
+        .map_or(Fixed16_16::ZERO, |s| s.ceil_height);
 
     adjacent_sectors(level, sector_index)
         .map(|(_, s)| s.ceil_height)
@@ -1196,6 +1198,7 @@ pub fn highest_adjacent_ceiling(level: &Level, sector_index: usize) -> Fixed16_1
 ///
 /// This variant accepts an explicit `current_height` parameter, unlike the
 /// zero-arg `next_highest_floor` which uses the sector's own floor height.
+#[must_use]
 pub fn next_highest_floor_above(
     level: &Level,
     sector_index: usize,
@@ -1218,16 +1221,17 @@ pub fn next_highest_floor_above(
 /// default of 128 when `y_offset == 0`).
 ///
 /// For simplicity, if no lower textures are found, returns 0 (no raise).
+#[must_use]
 pub fn shortest_lower_texture(level: &Level, sector_index: usize) -> i16 {
     level
         .linedefs
         .iter()
         .filter_map(|ld| {
             let right_sd = level.sidedefs.get(ld.right_sidedef as usize);
-            let left_sd = if ld.left_sidedef != SIDEDEF_NONE {
-                level.sidedefs.get(ld.left_sidedef as usize)
-            } else {
+            let left_sd = if ld.left_sidedef == SIDEDEF_NONE {
                 None
+            } else {
+                level.sidedefs.get(ld.left_sidedef as usize)
             };
 
             let sd = right_sd
@@ -1409,7 +1413,7 @@ pub fn ev_floor_raise_by_texture(gs: &mut GameState, level: &Level, tag: u16, sp
         .map(|(i, s)| {
             (
                 i,
-                s.floor_height + Fixed16_16::from_int(shortest_lower_texture(level, i) as i32),
+                s.floor_height + Fixed16_16::from_int(i32::from(shortest_lower_texture(level, i))),
             )
         })
     {
@@ -2047,14 +2051,14 @@ pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
 ///
 /// Call this once per tic from `tick()`.
 ///
-/// Lift behavior (wait_tics > 0):
-/// 1. Floor lowers to target_height.
-/// 2. Enters wait phase for wait_tics.
-/// 3. Floor raises back to return_height.
-/// 4. Removed when return_height reached.
+/// Lift behavior (`wait_tics` > 0):
+/// 1. Floor lowers to `target_height`.
+/// 2. Enters wait phase for `wait_tics`.
+/// 3. Floor raises back to `return_height`.
+/// 4. Removed when `return_height` reached.
 ///
-/// Floor raiser/lowerer behavior (wait_tics == -1):
-/// 1. Floor moves to target_height.
+/// Floor raiser/lowerer behavior (`wait_tics` == -1):
+/// 1. Floor moves to `target_height`.
 /// 2. Removed when target reached.
 pub fn tick_floors(gs: &mut GameState, level: &mut Level) {
     let mut active_floors = std::mem::take(&mut gs.movers.active_floors);
@@ -2149,7 +2153,7 @@ const LIFT_WAIT: i32 = 105;
 // Public ceiling activation functions
 // ---------------------------------------------------------------------------
 
-/// Activate a CrushAndRaise ceiling on all sectors matching `tag`.
+/// Activate a `CrushAndRaise` ceiling on all sectors matching `tag`.
 ///
 /// Perpetual crusher: lowers to floor+8, reverses, raises to top, reverses, repeat.
 /// Deals 10 damage per tic when crushing.
@@ -2168,7 +2172,7 @@ pub fn ev_ceiling_crush_and_raise(gs: &mut GameState, level: &Level, tag: u16, s
     );
 }
 
-/// Activate a LowerAndCrush ceiling on all sectors matching `tag`.
+/// Activate a `LowerAndCrush` ceiling on all sectors matching `tag`.
 ///
 /// One-shot: lowers to floor+8 then stops. No crush damage.
 pub fn ev_ceiling_lower_and_crush(gs: &mut GameState, level: &Level, tag: u16, speed: Fixed16_16) {
@@ -2186,7 +2190,7 @@ pub fn ev_ceiling_lower_and_crush(gs: &mut GameState, level: &Level, tag: u16, s
     );
 }
 
-/// Activate a LowerToFloor ceiling on all sectors matching `tag`.
+/// Activate a `LowerToFloor` ceiling on all sectors matching `tag`.
 ///
 /// One-shot: lowers to floor height then stops. No crush damage.
 pub fn ev_ceiling_lower_to_floor(gs: &mut GameState, level: &Level, tag: u16, speed: Fixed16_16) {
@@ -2211,9 +2215,9 @@ pub fn ev_ceiling_crush_stop(gs: &mut GameState, tag: u16) {
     stop_crushers(gs, tag);
 }
 
-/// Activate a FastCrushAndRaise ceiling on all sectors matching `tag`.
+/// Activate a `FastCrushAndRaise` ceiling on all sectors matching `tag`.
 ///
-/// Like CrushAndRaise but typically with higher speed. Deals 10 damage per tic.
+/// Like `CrushAndRaise` but typically with higher speed. Deals 10 damage per tic.
 pub fn ev_ceiling_crush_raise_fast(gs: &mut GameState, level: &Level, tag: u16, speed: Fixed16_16) {
     activate_crusher(
         gs,
@@ -2297,6 +2301,10 @@ pub struct CrusherParams {
     pub ceiling_type: CeilingType,
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "small Copy-like params bundle mirrors vanilla's call shape"
+)]
 fn activate_crusher(gs: &mut GameState, level: &Level, tag: u16, params: CrusherParams) {
     for idx in level
         .sectors
@@ -2857,7 +2865,12 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
             let ld = &level.linedefs[ld_idx];
             let v1 = &level.vertexes[ld.from_vertex as usize];
             let v2 = &level.vertexes[ld.to_vertex as usize];
-            (v1.x as i32, v1.y as i32, v2.x as i32, v2.y as i32)
+            (
+                i32::from(v1.x),
+                i32::from(v1.y),
+                i32::from(v2.x),
+                i32::from(v2.y),
+            )
         };
 
         let Some((num, denom)) =
@@ -2914,8 +2927,8 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
                         .sound_queue
                         .push(crate::state::SoundRequest::SwitchPressed(
                             is_exit,
-                            Fixed16_16::from_int((fx + tx) / 2),
-                            Fixed16_16::from_int((fy + ty) / 2),
+                            Fixed16_16::from_int(i32::midpoint(fx, tx)),
+                            Fixed16_16::from_int(i32::midpoint(fy, ty)),
                         ));
                 }
                 return;
@@ -2943,11 +2956,11 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
 ///
 /// Handles:
 /// - **1**: Door toggle — opens a closed door or closes an open one (immediate for compat).
-/// - **2**: Open door, stays open (animated via DoorMover).
+/// - **2**: Open door, stays open (animated via `DoorMover`).
 /// - **26**: Blue-key locked door.
 /// - **27**: Yellow-key locked door.
 /// - **28**: Red-key locked door.
-/// - **29**: Close door (animated via DoorMover).
+/// - **29**: Close door (animated via `DoorMover`).
 /// - **63**: Remote door open-stay (by tag).
 /// - **64**: Remote door open-close (by tag).
 /// - **11**: Exit — no-op stub.
@@ -2970,17 +2983,17 @@ pub fn activate_linedef(gs: &mut GameState, level: &mut Level, linedef_idx: usiz
         // Doors
         1 | 2 | 29 | 16 | 76 | 26 | 27 | 28 | 63 | 105 | 106 | 107 | 108 | 109 | 110 | 99 | 133
         | 134 | 135 | 136 | 137 => {
-            activate_doors(gs, level, special, left_sidedef as i16, linedef_idx)
+            activate_doors(gs, level, special, left_sidedef as i16, linedef_idx);
         }
         // Exits
         11 | 51 | 52 | 124 => activate_exits(gs, level, special, left_sidedef as i16, linedef_idx),
         // Ceilings
         6 | 25 | 44 | 49 | 57 | 72 | 73 | 74 | 141 => {
-            activate_ceilings(gs, level, special, left_sidedef as i16, linedef_idx)
+            activate_ceilings(gs, level, special, left_sidedef as i16, linedef_idx);
         }
         // Lifts
         62 | 66 | 10 | 21 | 88 | 121 | 120 | 122 | 123 => {
-            activate_lifts(gs, level, special, left_sidedef as i16, linedef_idx)
+            activate_lifts(gs, level, special, left_sidedef as i16, linedef_idx);
         }
         // Floors
         5 | 14 | 15 | 18 | 20 | 22 | 24 | 30 | 56 | 58 | 59 | 64 | 65 | 67 | 68 | 91 | 92 | 93
@@ -2990,11 +3003,11 @@ pub fn activate_linedef(gs: &mut GameState, level: &mut Level, linedef_idx: usiz
         7 | 8 | 100 | 127 => activate_stairs(gs, level, special, left_sidedef as i16, linedef_idx),
         // Platforms
         53 | 54 | 87 | 89 => {
-            activate_platforms(gs, level, special, left_sidedef as i16, linedef_idx)
+            activate_platforms(gs, level, special, left_sidedef as i16, linedef_idx);
         }
         // Teleports
         39 | 97 | 125 | 126 => {
-            activate_teleports(gs, level, special, left_sidedef as i16, linedef_idx)
+            activate_teleports(gs, level, special, left_sidedef as i16, linedef_idx);
         }
         // Misc
         9 | 146 => activate_misc(gs, level, special, left_sidedef as i16, linedef_idx),
@@ -3392,9 +3405,9 @@ fn activate_doors(
 }
 
 #[allow(unused_variables)]
-fn activate_exits(
+const fn activate_exits(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -3426,7 +3439,7 @@ fn activate_exits(
 #[allow(unused_variables)]
 fn activate_ceilings(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -3518,7 +3531,7 @@ fn activate_ceilings(
 #[allow(unused_variables)]
 fn activate_lifts(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -3592,7 +3605,7 @@ fn activate_lifts(
 #[allow(unused_variables)]
 fn activate_floors(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -3959,7 +3972,7 @@ fn activate_floors(
 #[allow(unused_variables)]
 fn activate_stairs(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -4059,7 +4072,7 @@ fn activate_stairs(
 #[allow(unused_variables)]
 fn activate_platforms(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -4099,7 +4112,7 @@ fn activate_platforms(
 #[allow(unused_variables)]
 fn activate_teleports(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -4140,7 +4153,7 @@ fn activate_teleports(
 #[allow(unused_variables)]
 fn activate_misc(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     special: u16,
     left_sidedef: i16,
     linedef_idx: usize,
@@ -4231,10 +4244,10 @@ fn segment_intersection_frac(
 /// them in `gs.movers.scrolling_walls`.
 ///
 /// Supported line types:
-/// - **48**: Scroll texture left (speed_x = 1, speed_y = 0). The most common
+/// - **48**: Scroll texture left (`speed_x` = 1, `speed_y` = 0). The most common
 ///   scrolling wall in vanilla Doom (used for animated conveyor belts, water
 ///   textures on walls, etc.).
-/// - **85**: Scroll texture right (speed_x = -1, speed_y = 0). Boom extension
+/// - **85**: Scroll texture right (`speed_x` = -1, `speed_y` = 0). Boom extension
 ///   but widely used in modern WADs.
 pub fn init_scrolling_walls(gs: &mut GameState, level: &Level) {
     for (i, ld) in level.linedefs.iter().enumerate() {
@@ -4260,8 +4273,8 @@ pub fn init_scrolling_walls(gs: &mut GameState, level: &Level) {
 /// the sidedef's `x_offset` / `y_offset` when drawing.
 pub fn tick_scrollers(gs: &mut GameState) {
     for sw in &mut gs.movers.scrolling_walls {
-        sw.accumulated_x = sw.accumulated_x.wrapping_add(sw.speed_x as i32);
-        sw.accumulated_y = sw.accumulated_y.wrapping_add(sw.speed_y as i32);
+        sw.accumulated_x = sw.accumulated_x.wrapping_add(i32::from(sw.speed_x));
+        sw.accumulated_y = sw.accumulated_y.wrapping_add(i32::from(sw.speed_y));
     }
 }
 
@@ -4282,7 +4295,7 @@ pub fn tick_scrollers(gs: &mut GameState) {
 /// The sector affected is the one on the front side of the linedef (the
 /// sector referenced by the right sidedef).
 pub fn init_conveyors(gs: &mut GameState, level: &Level) {
-    for ld in level.linedefs.iter() {
+    for ld in &level.linedefs {
         match ld.special {
             253..=255 => {}
             _ => continue,
@@ -4301,8 +4314,8 @@ pub fn init_conveyors(gs: &mut GameState, level: &Level) {
 
         // Derive push force from sidedef offsets: x_offset = horizontal push,
         // y_offset = vertical push. This matches the Boom convention.
-        let push_x = sd.x_offset as i32;
-        let push_y = sd.y_offset as i32;
+        let push_x = i32::from(sd.x_offset);
+        let push_y = i32::from(sd.y_offset);
 
         // Direction and speed are derived for informational purposes.
         // Direction: atan2(push_y, push_x) in degrees. For simplicity, store 0.
@@ -4336,10 +4349,7 @@ pub fn tick_conveyors(gs: &mut GameState, level: Option<&Level>) {
         return;
     }
 
-    let level = match level {
-        Some(lv) => lv,
-        None => return, // Cannot determine sector membership without level geometry.
-    };
+    let Some(level) = level else { return };
 
     // Iterate all live actors and apply push if standing in a conveyor sector.
     // Use index iteration to avoid allocating a vector of handles while satisfying the borrow checker,
@@ -4459,7 +4469,7 @@ mod tests {
     /// - Vertex 1: (0, 10)  — linedef to-vertex (vertical wall at x=0).
     /// - Sidedef 0: right side → sector 0.
     /// - Sidedef 1: left side  → sector 1 (the door).
-    /// - Linedef 0: two-sided (FLAG_TWO_SIDED=4), special=`special`, right=0, left=1.
+    /// - Linedef 0: two-sided (`FLAG_TWO_SIDED=4`), special=`special`, right=0, left=1.
     fn make_door_level_with_special(door_ceil: i16, special: u16) -> doom_map::Level {
         // Reject for 2 sectors: ceil(4/8) = 1 byte.
         let reject = doom_map::Reject::parse_lump(&[0u8], 2).expect("value must exist in test");
@@ -6684,7 +6694,7 @@ mod tests {
             bright_time: 0,
             glow_dir: 0,
         };
-        let cloned = effect.clone();
+        let cloned = effect;
         assert_eq!(cloned.sector_index, 0);
         assert_eq!(cloned.kind, LightThinkerKind::LightFlash);
         assert_eq!(cloned.max_light, 200);
@@ -6977,7 +6987,7 @@ mod tests {
     /// stair onto a nukage floor has `z != floorheight` and is NOT damaged that
     /// tic — even on a damaging period. `p_player_in_special_sector` reproduces
     /// this with its "falling, not all the way down yet" early return; combined
-    /// with the tick_player ordering (check before `p_move_player`), it prevents
+    /// with the `tick_player` ordering (check before `p_move_player`), it prevents
     /// applying floor damage one tic early.
     #[test]
     fn special_sector_no_damage_while_still_descending() {
@@ -7314,9 +7324,9 @@ mod tests {
         // Sector 2's right sidedef is only on linedef 1 (right → sector 1).
         // Check that a non-existent sector returns empty.
         let level = make_stair_level(3, 0, 1);
-        let result: Vec<_> = sector_linedefs(&level, 99).collect();
+
         assert!(
-            result.is_empty(),
+            sector_linedefs(&level, 99).next().is_none(),
             "non-existent sector must return empty vec"
         );
     }
@@ -7542,13 +7552,13 @@ mod tests {
         );
 
         // Verify it's a FloorMover that can deal crush damage.
-        let _crush_dmg: i32 =
+        let crush_dmg: i32 =
             if gs.movers.active_floors[0].crush == crate::state::CrushBehavior::Crush {
                 10
             } else {
                 0
             };
-        assert_eq!(_crush_dmg, 10, "crush damage should be 10 when crush=true");
+        assert_eq!(crush_dmg, 10, "crush damage should be 10 when crush=true");
 
         // Verify the mover direction is correct.
         assert_eq!(
@@ -10198,8 +10208,7 @@ mod tests {
             assert_eq!(
                 gs.movers.scrolling_walls[0].accumulated_x,
                 expected_tic * 5,
-                "offset must grow linearly: {} tics * 5",
-                expected_tic
+                "offset must grow linearly: {expected_tic} tics * 5"
             );
         }
     }
@@ -10454,8 +10463,8 @@ mod tests {
 
         // The values should have wrapped around via wrapping_add.
         let sw = &gs.movers.scrolling_walls[0];
-        let expected_x = (i32::MAX - 100).wrapping_add(i16::MAX as i32);
-        let expected_y = (i32::MIN + 100).wrapping_add(i16::MIN as i32);
+        let expected_x = (i32::MAX - 100).wrapping_add(i32::from(i16::MAX));
+        let expected_y = (i32::MIN + 100).wrapping_add(i32::from(i16::MIN));
         assert_eq!(
             sw.accumulated_x, expected_x,
             "wrapping_add must handle overflow"
@@ -11507,7 +11516,7 @@ mod tests {
         );
     }
 
-    /// Turn a live actor into a resting corpse (vanilla P_KillMobj: height >> 2,
+    /// Turn a live actor into a resting corpse (vanilla `P_KillMobj`: height >> 2,
     /// health <= 0).
     fn make_corpse(gs: &mut GameState, handle: MobjHandle) {
         let mo = gs.mobjslab.get_mut(handle).unwrap();

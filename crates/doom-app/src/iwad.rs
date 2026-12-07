@@ -46,15 +46,15 @@ pub enum GameMission {
 
 impl GameMode {
     /// The highest episode number valid for this release (Doom-1 family).
-    /// Commercial builds use MAPxx rather than episodes, so this is only
+    /// Commercial builds use `MAPxx` rather than episodes, so this is only
     /// meaningful for the `E{e}M{m}` families; it returns `None` for
     /// commercial/indetermined.
-    pub fn max_episode(self) -> Option<u8> {
+    pub const fn max_episode(self) -> Option<u8> {
         match self {
-            GameMode::Shareware => Some(1),
-            GameMode::Registered => Some(3),
-            GameMode::Retail => Some(4),
-            GameMode::Commercial | GameMode::Indetermined => None,
+            Self::Shareware => Some(1),
+            Self::Registered => Some(3),
+            Self::Retail => Some(4),
+            Self::Commercial | Self::Indetermined => None,
         }
     }
 }

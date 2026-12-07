@@ -133,7 +133,7 @@ impl<'a> RendererAutomapCanvas<'a> {
     /// Wrap a mutable `Framebuffer` reference as an `AutomapCanvas`.
     ///
     /// This allows passing the renderer's framebuffer to game-side map drawing functions.
-    pub fn new(fb: &'a mut Framebuffer) -> Self {
+    pub const fn new(fb: &'a mut Framebuffer) -> Self {
         Self { fb }
     }
 }
@@ -208,7 +208,8 @@ pub fn render_automap(
     };
 
     // Convert BAM angle to radians.
-    let angle_rad = (player_angle.0 as f64) * core::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+    let angle_rad =
+        f64::from(player_angle.0) * core::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
 
     let mut canvas = RendererAutomapCanvas::new(fb);
     doom_game::draw_automap_full(
@@ -252,7 +253,8 @@ pub fn draw_grid_on_fb(fb: &mut Framebuffer, center_x: f32, center_y: f32, zoom:
 /// draw_player_arrow_on_fb(&mut fb, 160, 100, ANG90); // Draw arrow facing north
 /// ```
 pub fn draw_player_arrow_on_fb(fb: &mut Framebuffer, sx: i32, sy: i32, player_angle: Bam) {
-    let angle_rad = (player_angle.0 as f64) * core::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+    let angle_rad =
+        f64::from(player_angle.0) * core::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
 
     let cos_a = angle_rad.cos() as f32;
     let sin_a = angle_rad.sin() as f32;
@@ -345,8 +347,8 @@ pub fn draw_automap(
 
     // Build an ephemeral AutomapState centered on the map.
     let mut state = AutomapState::new();
-    state.center_x = (min_x as f32 + max_x as f32) / 2.0;
-    state.center_y = (min_y as f32 + max_y as f32) / 2.0;
+    state.center_x = f32::midpoint(min_x as f32, max_x as f32);
+    state.center_y = f32::midpoint(min_y as f32, max_y as f32);
     state.zoom = scale;
 
     // Use the internal draw with this computed scale/center.
@@ -415,8 +417,8 @@ fn draw_automap_internal(
             continue;
         };
 
-        let (x0, y0) = world_to_screen(v1.x as f32, v1.y as f32);
-        let (x1, y1) = world_to_screen(v2.x as f32, v2.y as f32);
+        let (x0, y0) = world_to_screen(f32::from(v1.x), f32::from(v1.y));
+        let (x1, y1) = world_to_screen(f32::from(v2.x), f32::from(v2.y));
 
         draw_line_fb(fb, x0, y0, x1, y1, color);
     }
@@ -437,6 +439,7 @@ fn draw_automap_internal(
 /// 2. **One-sided** (no left sidedef): red
 /// 3. **Two-sided with height change** (floor or ceiling differs): yellow
 /// 4. **Two-sided normal**: brown
+#[must_use]
 pub fn line_color(ld: &doom_map::Linedef, level: &Level) -> u8 {
     // Secret lines get a distinct colour.
     if ld.flags & FLAG_SECRET != 0 {
@@ -458,22 +461,18 @@ pub fn line_color(ld: &doom_map::Linedef, level: &Level) -> u8 {
 /// Returns `true` if the front and back sectors of a two-sided linedef have
 /// different floor or ceiling heights.
 fn has_height_change(ld: &doom_map::Linedef, level: &Level) -> bool {
-    let right_sd = match level.sidedefs.get(ld.right_sidedef as usize) {
-        Some(sd) => sd,
-        None => return false,
+    let Some(right_sd) = level.sidedefs.get(ld.right_sidedef as usize) else {
+        return false;
     };
-    let left_sd = match level.sidedefs.get(ld.left_sidedef as usize) {
-        Some(sd) => sd,
-        None => return false,
+    let Some(left_sd) = level.sidedefs.get(ld.left_sidedef as usize) else {
+        return false;
     };
 
-    let right_sector = match level.sectors.get(right_sd.sector as usize) {
-        Some(s) => s,
-        None => return false,
+    let Some(right_sector) = level.sectors.get(right_sd.sector as usize) else {
+        return false;
     };
-    let left_sector = match level.sectors.get(left_sd.sector as usize) {
-        Some(s) => s,
-        None => return false,
+    let Some(left_sector) = level.sectors.get(left_sd.sector as usize) else {
+        return false;
     };
 
     right_sector.floor_height != left_sector.floor_height
@@ -492,7 +491,8 @@ fn has_height_change(ld: &doom_map::Linedef, level: &Level) -> bool {
 ///   - Two barbs angled 135 degrees from the shaft
 fn draw_player_arrow_internal(fb: &mut Framebuffer, px: i32, py: i32, player_angle: Bam) {
     // Convert BAM angle to radians (f32 is fine for renderer-only math).
-    let angle_rad = (player_angle.0 as f64) * core::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+    let angle_rad =
+        f64::from(player_angle.0) * core::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
     let cos_a = angle_rad.cos() as f32;
     let sin_a = angle_rad.sin() as f32;
 
@@ -659,6 +659,7 @@ fn draw_line(fb: &mut Framebuffer, x0: i32, y0: i32, x1: i32, y1: i32, color: u8
 /// assert_eq!(sx, 160); // Centered X
 /// assert_eq!(sy, 100); // Centered Y
 /// ```
+#[must_use]
 pub fn map_to_screen(
     map_x: f32,
     map_y: f32,
@@ -880,7 +881,8 @@ mod tests {
         };
 
         // Convert BAM angle to radians.
-        let angle_rad = (player_angle.0 as f64) * core::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+        let angle_rad =
+            f64::from(player_angle.0) * core::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
 
         let mut canvas = RendererAutomapCanvas::new(fb);
         doom_game::draw_automap_full(
@@ -915,7 +917,8 @@ mod tests {
     /// The arrow is approximately 8 pixels long, pointing in `player_angle`.
     /// Uses `automap_colors::PLAYER` colour.
     pub fn draw_player_arrow_on_fb(fb: &mut Framebuffer, sx: i32, sy: i32, player_angle: Bam) {
-        let angle_rad = (player_angle.0 as f64) * core::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+        let angle_rad =
+            f64::from(player_angle.0) * core::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
 
         let cos_a = angle_rad.cos() as f32;
         let sin_a = angle_rad.sin() as f32;
@@ -1008,8 +1011,8 @@ mod tests {
 
         // Build an ephemeral AutomapState centered on the map.
         let mut state = AutomapState::new();
-        state.center_x = (min_x as f32 + max_x as f32) / 2.0;
-        state.center_y = (min_y as f32 + max_y as f32) / 2.0;
+        state.center_x = f32::midpoint(min_x as f32, max_x as f32);
+        state.center_y = f32::midpoint(min_y as f32, max_y as f32);
         state.zoom = scale;
 
         // Use the internal draw with this computed scale/center.
@@ -1078,8 +1081,8 @@ mod tests {
                 continue;
             };
 
-            let (x0, y0) = world_to_screen(v1.x as f32, v1.y as f32);
-            let (x1, y1) = world_to_screen(v2.x as f32, v2.y as f32);
+            let (x0, y0) = world_to_screen(f32::from(v1.x), f32::from(v1.y));
+            let (x1, y1) = world_to_screen(f32::from(v2.x), f32::from(v2.y));
 
             draw_line_fb(fb, x0, y0, x1, y1, color);
         }
@@ -1121,22 +1124,18 @@ mod tests {
     /// Returns `true` if the front and back sectors of a two-sided linedef have
     /// different floor or ceiling heights.
     fn has_height_change(ld: &doom_map::Linedef, level: &Level) -> bool {
-        let right_sd = match level.sidedefs.get(ld.right_sidedef as usize) {
-            Some(sd) => sd,
-            None => return false,
+        let Some(right_sd) = level.sidedefs.get(ld.right_sidedef as usize) else {
+            return false;
         };
-        let left_sd = match level.sidedefs.get(ld.left_sidedef as usize) {
-            Some(sd) => sd,
-            None => return false,
+        let Some(left_sd) = level.sidedefs.get(ld.left_sidedef as usize) else {
+            return false;
         };
 
-        let right_sector = match level.sectors.get(right_sd.sector as usize) {
-            Some(s) => s,
-            None => return false,
+        let Some(right_sector) = level.sectors.get(right_sd.sector as usize) else {
+            return false;
         };
-        let left_sector = match level.sectors.get(left_sd.sector as usize) {
-            Some(s) => s,
-            None => return false,
+        let Some(left_sector) = level.sectors.get(left_sd.sector as usize) else {
+            return false;
         };
 
         right_sector.floor_height != left_sector.floor_height
@@ -1155,7 +1154,8 @@ mod tests {
     ///   - Two barbs angled 135 degrees from the shaft
     fn draw_player_arrow_internal(fb: &mut Framebuffer, px: i32, py: i32, player_angle: Bam) {
         // Convert BAM angle to radians (f32 is fine for renderer-only math).
-        let angle_rad = (player_angle.0 as f64) * core::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+        let angle_rad =
+            f64::from(player_angle.0) * core::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
         let cos_a = angle_rad.cos() as f32;
         let sin_a = angle_rad.sin() as f32;
 

@@ -15,6 +15,8 @@ impl Default for SpriteClipHistory {
 }
 
 impl SpriteClipHistory {
+    /// An empty history.
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             steps: [SpriteClipStep {
@@ -26,7 +28,8 @@ impl SpriteClipHistory {
         }
     }
 
-    pub fn push(&mut self, step: SpriteClipStep) {
+    /// Record a clip step; steps past the capacity of 8 are dropped.
+    pub const fn push(&mut self, step: SpriteClipStep) {
         if self.len < self.steps.len() {
             self.steps[self.len] = step;
             self.len += 1;
@@ -35,7 +38,9 @@ impl SpriteClipHistory {
         }
     }
 
-    pub fn last(&self) -> Option<&SpriteClipStep> {
+    /// The most recent clip step, if any.
+    #[must_use]
+    pub const fn last(&self) -> Option<&SpriteClipStep> {
         if self.len > 0 {
             Some(&self.steps[self.len - 1])
         } else {
@@ -43,7 +48,17 @@ impl SpriteClipHistory {
         }
     }
 
+    /// Iterate the recorded steps, oldest first.
     pub fn iter(&self) -> core::slice::Iter<'_, SpriteClipStep> {
         self.steps[..self.len].iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a SpriteClipHistory {
+    type Item = &'a SpriteClipStep;
+    type IntoIter = core::slice::Iter<'a, SpriteClipStep>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }

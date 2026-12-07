@@ -94,9 +94,9 @@ pub fn load_game(data: &[u8]) -> Result<SaveGame, SaveError> {
 }
 
 /// Writing a faithful vanilla payload is not implemented in this pass.
-pub fn save_game(
+pub const fn save_game(
     _gs: &GameState,
-    _level_name: &[u8; 8],
+    _level_name: [u8; 8],
     _skill: u8,
     _description: &str,
 ) -> Result<Vec<u8>, SaveError> {
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(result.episode, 1);
         assert_eq!(result.map, 1);
         assert_eq!(result.players_in_game, [1, 0, 0, 0]);
-        assert_eq!(result.level_time, 0xCCBBAA);
+        assert_eq!(result.level_time, 0x00CC_BBAA);
     }
 
     #[test]
@@ -212,7 +212,7 @@ mod tests {
     #[test]
     fn save_game_unsupported() {
         let gs = GameState::new("E1M1    ");
-        let result = save_game(&gs, b"E1M1    ", 2, "Test");
+        let result = save_game(&gs, *b"E1M1    ", 2, "Test");
         assert_eq!(
             result.expect_err("Must be an error"),
             SaveError::UnsupportedVanillaDsg

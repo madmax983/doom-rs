@@ -1,11 +1,11 @@
-//! Export map geometry to a GeoJSON representation.
+//! Export map geometry to a `GeoJSON` representation.
 //!
 //! This module provides the `export_map_to_geojson` function, which translates
-//! the 2D map layout and things into a GeoJSON FeatureCollection format.
+//! the 2D map layout and things into a `GeoJSON` `FeatureCollection` format.
 
 use crate::Level;
 
-/// Exports a `Level` to a GeoJSON string containing LineStrings and Points.
+/// Exports a `Level` to a `GeoJSON` string containing `LineStrings` and Points.
 ///
 /// # Panics
 ///
@@ -83,6 +83,7 @@ use crate::Level;
 /// assert!(geojson.contains(r#""type": "Point""#));
 /// assert!(geojson.contains(r#"[32, 32]"#));
 /// ```
+#[must_use]
 pub fn export_map_to_geojson(level: &Level) -> String {
     let mut features = Vec::new();
 
@@ -136,10 +137,9 @@ pub fn export_map_to_geojson(level: &Level) -> String {
         r#"{{
   "type": "FeatureCollection",
   "features": [
-{}
+{features_str}
   ]
-}}"#,
-        features_str
+}}"#
     )
 }
 

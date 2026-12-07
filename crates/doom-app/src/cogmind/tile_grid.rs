@@ -13,7 +13,7 @@ use super::glyphs::{Rgb, TileKind, sector_floor_kind};
 // ---------------------------------------------------------------------------
 
 /// Map units per grid cell.
-pub(crate) const CELL_SIZE: i32 = 24;
+pub const CELL_SIZE: i32 = 24;
 
 // ---------------------------------------------------------------------------
 // Tile
@@ -21,7 +21,7 @@ pub(crate) const CELL_SIZE: i32 = 24;
 
 /// A single cell in the tile grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Tile {
+pub struct Tile {
     /// What kind of map element this cell represents.
     pub(crate) kind: TileKind,
     /// Index of the Doom sector that owns this cell, if any.
@@ -48,7 +48,7 @@ impl Default for Tile {
 // ---------------------------------------------------------------------------
 
 /// A 2-D grid of tiles covering the map bounding box.
-pub(crate) struct TileGrid {
+pub struct TileGrid {
     tiles: Vec<Tile>,
     /// Width of the grid in cells.
     pub(crate) grid_w: usize,
@@ -85,7 +85,7 @@ impl TileGrid {
                 let map_y = origin_y + gy as i32 * CELL_SIZE + CELL_SIZE / 2;
 
                 if let Some(ss) = bsp.point_in_subsector(map_x, map_y) {
-                    if let Some(si) = subsector_sector(level, ss) {
+                    if let Some(si) = subsector_sector(level, *ss) {
                         if let Some(sector) = level.sectors.get(si) {
                             let kind = sector_floor_kind(sector.special);
                             let light = sector.light_level.clamp(0, 255) as u8;
@@ -103,13 +103,11 @@ impl TileGrid {
 
         // ---- Phase 2: rasterize linedefs ----
         for linedef in &level.linedefs {
-            let v1 = match level.vertexes.get(linedef.from_vertex as usize) {
-                Some(v) => v,
-                None => continue,
+            let Some(v1) = level.vertexes.get(linedef.from_vertex as usize) else {
+                continue;
             };
-            let v2 = match level.vertexes.get(linedef.to_vertex as usize) {
-                Some(v) => v,
-                None => continue,
+            let Some(v2) = level.vertexes.get(linedef.to_vertex as usize) else {
+                continue;
             };
 
             let cells = rasterize_line(
@@ -126,12 +124,7 @@ impl TileGrid {
 
             let is_two_sided = linedef.flags & FLAG_TWO_SIDED != 0;
 
-            if !is_two_sided {
-                // One-sided line -> wall.
-                for (gx, gy) in cells {
-                    tiles[gy * grid_w + gx].kind = TileKind::Wall;
-                }
-            } else {
+            if is_two_sided {
                 // Two-sided line: check for door or height change.
                 let kind = classify_two_sided(level, linedef);
                 if kind != TileKind::Floor {
@@ -141,6 +134,11 @@ impl TileGrid {
                             tiles[gy * grid_w + gx].kind = kind;
                         }
                     }
+                }
+            } else {
+                // One-sided line -> wall.
+                for (gx, gy) in cells {
+                    tiles[gy * grid_w + gx].kind = TileKind::Wall;
                 }
             }
         }
@@ -168,7 +166,7 @@ impl TileGrid {
 
     /// Convert map coordinates to grid coordinates.
     #[must_use]
-    pub(crate) fn map_to_grid(&self, map_x: i32, map_y: i32) -> (i32, i32) {
+    pub(crate) const fn map_to_grid(&self, map_x: i32, map_y: i32) -> (i32, i32) {
         (
             (map_x - self.origin_x) / CELL_SIZE,
             (map_y - self.origin_y) / CELL_SIZE,
@@ -298,7 +296,7 @@ fn vertex_bounds(level: &Level) -> (i32, i32, i32, i32) {
 }
 
 /// Find the sector index that owns a subsector via its first seg's linedef/sidedef.
-fn subsector_sector(level: &Level, ss: &Ssector) -> Option<usize> {
+fn subsector_sector(level: &Level, ss: Ssector) -> Option<usize> {
     let seg = level.segs.get(ss.first_seg as usize)?;
     let linedef = level.linedefs.get(seg.linedef as usize)?;
     let sidedef_idx = if seg.direction == 0 {
@@ -320,13 +318,13 @@ fn classify_two_sided(level: &Level, linedef: &doom_map::Linedef) -> TileKind {
         .checked_sub(0) // always valid for right
         .and_then(|idx| level.sidedefs.get(idx as usize))
         .and_then(|sd| level.sectors.get(sd.sector as usize));
-    let left_sector = if linedef.left_sidedef != SIDEDEF_NONE {
+    let left_sector = if linedef.left_sidedef == SIDEDEF_NONE {
+        None
+    } else {
         level
             .sidedefs
             .get(linedef.left_sidedef as usize)
             .and_then(|sd| level.sectors.get(sd.sector as usize))
-    } else {
-        None
     };
 
     match (right_sector, left_sector) {
@@ -348,7 +346,7 @@ fn classify_two_sided(level: &Level, linedef: &doom_map::Linedef) -> TileKind {
 ///
 /// Returns grid coordinates `(gx, gy)` for each cell the line crosses.
 /// Out-of-bounds cells are excluded.
-pub(crate) fn rasterize_line(
+pub fn rasterize_line(
     x1: i32,
     y1: i32,
     x2: i32,
@@ -434,8 +432,8 @@ mod tests {
         // Line that starts outside the grid (negative coords) and enters it.
         let cells = rasterize_line(-48, 0, 48, 0, 0, 0, CELL_SIZE, 4, 4);
         // Grid coords: (-2, 0) to (2, 0). Only (0,0), (1,0), (2,0) are in bounds.
-        let in_bounds: Vec<_> = cells.iter().filter(|&&(gx, gy)| gx < 4 && gy < 4).collect();
-        assert!(!in_bounds.is_empty());
+
+        assert!(cells.iter().any(|&(gx, gy)| gx < 4 && gy < 4));
         for &(gx, gy) in &cells {
             assert!(gx < 4, "gx={gx} out of bounds");
             assert!(gy < 4, "gy={gy} out of bounds");

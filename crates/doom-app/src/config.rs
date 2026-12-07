@@ -32,26 +32,26 @@ pub enum Value {
 
 impl Value {
     /// Integer view, or `None` if this is a string value.
-    pub fn as_int(&self) -> Option<i64> {
+    pub const fn as_int(&self) -> Option<i64> {
         match self {
-            Value::Int(n) => Some(*n),
-            Value::Str(_) => None,
+            Self::Int(n) => Some(*n),
+            Self::Str(_) => None,
         }
     }
 
     /// String view, or `None` if this is an integer value.
-    pub fn as_str(&self) -> Option<&str> {
+    pub const fn as_str(&self) -> Option<&str> {
         match self {
-            Value::Str(s) => Some(s.as_str()),
-            Value::Int(_) => None,
+            Self::Str(s) => Some(s.as_str()),
+            Self::Int(_) => None,
         }
     }
 
     /// Render this value the way vanilla writes it to `default.cfg`.
     fn serialize(&self) -> String {
         match self {
-            Value::Int(n) => n.to_string(),
-            Value::Str(s) => format!("\"{s}\""),
+            Self::Int(n) => n.to_string(),
+            Self::Str(s) => format!("\"{s}\""),
         }
     }
 }
@@ -70,7 +70,7 @@ pub struct Config {
 impl Config {
     /// An empty store (no defaults). Prefer [`Config::with_defaults`].
     pub fn new() -> Self {
-        Config {
+        Self {
             entries: Vec::new(),
             index: HashMap::new(),
         }
@@ -79,7 +79,7 @@ impl Config {
     /// A store seeded with the full vanilla `defaults[]` table, in vanilla
     /// order. This mirrors vanilla, which persists every default on save.
     pub fn with_defaults() -> Self {
-        let mut cfg = Config::new();
+        let mut cfg = Self::new();
         for (key, value) in default_entries() {
             cfg.set(key, value);
         }
@@ -88,13 +88,13 @@ impl Config {
 
     /// Number of entries currently held.
     #[allow(dead_code)] // part of the config API; exercised by tests
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// Whether the store holds no entries.
     #[allow(dead_code)] // part of the config API; exercised by tests
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
@@ -137,7 +137,7 @@ impl Config {
     /// in `text` override the defaults in place; unknown keys are appended in
     /// file order. Blank lines are ignored. Malformed lines are skipped.
     pub fn parse_with_defaults(text: &str) -> Self {
-        let mut cfg = Config::with_defaults();
+        let mut cfg = Self::with_defaults();
         cfg.apply_text(text);
         cfg
     }
@@ -146,7 +146,7 @@ impl Config {
     /// text actually contains. Useful for exact round-trip assertions.
     #[allow(dead_code)] // part of the config API; exercised by tests
     pub fn parse_raw(text: &str) -> Self {
-        let mut cfg = Config::new();
+        let mut cfg = Self::new();
         cfg.apply_text(text);
         cfg
     }
@@ -178,8 +178,8 @@ impl Config {
     /// propagate.
     pub fn load_or_defaults(path: &Path) -> std::io::Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Ok(Config::parse_with_defaults(&text)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::with_defaults()),
+            Ok(text) => Ok(Self::parse_with_defaults(&text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::with_defaults()),
             Err(e) => Err(e),
         }
     }
@@ -192,7 +192,7 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config::with_defaults()
+        Self::with_defaults()
     }
 }
 
@@ -221,10 +221,7 @@ fn parse_value(raw: &str) -> Value {
     if let Some(inner) = raw.strip_prefix('"') {
         // Quoted string: take everything up to the closing quote (vanilla does
         // not support escapes inside chat macros).
-        let s = match inner.rfind('"') {
-            Some(end) => &inner[..end],
-            None => inner,
-        };
+        let s = inner.rfind('"').map_or(inner, |end| &inner[..end]);
         return Value::Str(s.to_string());
     }
     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
@@ -323,7 +320,7 @@ fn default_entries() -> Vec<(&'static str, Value)> {
 /// `cli_explicit` should be derived from clap's
 /// [`clap::ArgMatches::value_source`] (== `Some(ValueSource::CommandLine)`),
 /// so a default-valued flag is distinguishable from one the user actually set.
-pub fn resolve_int(
+pub const fn resolve_int(
     config_value: Option<i64>,
     cli_value: i64,
     cli_explicit: bool,

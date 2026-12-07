@@ -27,3 +27,6 @@ harness = false
 [[bench]]
 name    = "angle_bench"
 harness = false
+
+[lints]
+workspace = true

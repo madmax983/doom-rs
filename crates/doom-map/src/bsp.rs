@@ -1,7 +1,7 @@
 //! BSP tree traversal and structural validity proofs.
 //!
 //! # The Crown-Jewel Invariant
-//! For any valid Doom BSP tree: **N_SSECTORS == N_NODES + 1**
+//! For any valid Doom BSP tree: **`N_SSECTORS` == `N_NODES` + 1**
 //!
 //! This follows from the full-binary-tree leaf theorem:
 //! every BSP node has exactly 2 children (left and right), each of which
@@ -30,7 +30,7 @@ pub enum BspError {
         ssectors: usize,
     },
 
-    /// A child pointer has a leaf bit but the index exceeds N_SSECTORS.
+    /// A child pointer has a leaf bit but the index exceeds `N_SSECTORS`.
     #[error("BSP node {node_idx}: leaf child index {child_idx} >= N_SSECTORS ({n_ssectors})")]
     LeafChildOutOfBounds {
         /// The index of the BSP node.
@@ -41,7 +41,7 @@ pub enum BspError {
         n_ssectors: usize,
     },
 
-    /// A child pointer has no leaf bit but the index exceeds N_NODES.
+    /// A child pointer has no leaf bit but the index exceeds `N_NODES`.
     #[error("BSP node {node_idx}: node child index {child_idx} >= N_NODES ({n_nodes})")]
     NodeChildOutOfBounds {
         /// The index of the BSP node.
@@ -66,7 +66,7 @@ pub enum BspError {
         ss_idx: usize,
     },
 
-    /// A subsector's seg range exceeds N_SEGS.
+    /// A subsector's seg range exceeds `N_SEGS`.
     #[error(
         "BSP subsector {ss_idx}: first_seg({first_seg}) + seg_count({seg_count}) > N_SEGS({n_segs})"
     )]
@@ -94,7 +94,8 @@ pub enum BspChild {
 impl BspChild {
     /// Decode a raw 16-bit child pointer.
     #[inline]
-    pub fn decode(raw: u16) -> Self {
+    #[must_use]
+    pub const fn decode(raw: u16) -> Self {
         if raw & NODE_SUBSECTOR_BIT != 0 {
             Self::Subsector(raw & NODE_INDEX_MASK)
         } else {
@@ -139,7 +140,11 @@ impl<'a> BspTree<'a> {
     // -- individual checks ---------------------------------------------------
 
     /// Verifies `N_SSECTORS == N_NODES + 1`.
-    pub fn validate_leaf_count(&self) -> Result<(), BspError> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BspError::LeafCountMismatch`] when the subsector count is not node count + 1.
+    pub const fn validate_leaf_count(&self) -> Result<(), BspError> {
         let n = self.nodes.len();
         let s = self.ssectors.len();
         // Special case: a map with no nodes has exactly one subsector.
@@ -220,7 +225,7 @@ impl<'a> BspTree<'a> {
     // -- traversal -----------------------------------------------------------
 
     /// Doom's `R_PointOnSide`: `false` = right/front child, `true` = left/back child.
-    fn point_on_side(node: &Node, px: i32, py: i32) -> bool {
+    const fn point_on_side(node: &Node, px: i32, py: i32) -> bool {
         let nx = node.x as i32;
         let ny = node.y as i32;
         let dx = node.dx as i32;
@@ -261,7 +266,7 @@ impl<'a> BspTree<'a> {
     /// (`no->x = SHORT(mn->x) << FRACBITS`), so we do the same here.
     ///
     /// Returns `false` for the right/front child, `true` for the left/back child.
-    fn point_on_side_fixed(node: &Node, x: i32, y: i32) -> bool {
+    const fn point_on_side_fixed(node: &Node, x: i32, y: i32) -> bool {
         let node_x = (node.x as i32) << 16;
         let node_y = (node.y as i32) << 16;
         let node_dx = (node.dx as i32) << 16;
@@ -290,8 +295,8 @@ impl<'a> BspTree<'a> {
 
         // left  = FixedMul(node->dy >> FRACBITS, dx)
         // right = FixedMul(dy, node->dx >> FRACBITS)
-        let left = (((node_dy >> 16) as i64 * dx as i64) >> 16) as i32;
-        let right = (((dy as i64) * (node_dx >> 16) as i64) >> 16) as i32;
+        let left = ((((node_dy >> 16) as i64) * (dx as i64)) >> 16) as i32;
+        let right = (((dy as i64) * ((node_dx >> 16) as i64)) >> 16) as i32;
 
         // right < left  → front (false); else back (true).
         right >= left
@@ -305,6 +310,7 @@ impl<'a> BspTree<'a> {
     /// the answer (e.g. `P_PlayerInSpecialSector`'s secret-sector crossing).
     ///
     /// [`point_in_subsector`]: Self::point_in_subsector
+    #[must_use]
     pub fn point_in_subsector_fixed(&self, x: i32, y: i32) -> Option<&Ssector> {
         if self.nodes.is_empty() {
             return self.ssectors.first();
@@ -339,6 +345,7 @@ impl<'a> BspTree<'a> {
     /// the point falls on.
     ///
     /// Returns `None` only if the tree has no nodes and no subsectors (empty level).
+    #[must_use]
     pub fn point_in_subsector(&self, px: i32, py: i32) -> Option<&Ssector> {
         if self.nodes.is_empty() {
             return self.ssectors.first();
@@ -369,6 +376,7 @@ impl<'a> BspTree<'a> {
     /// Compute the maximum depth of the BSP tree (counting from root).
     ///
     /// Used by the Phase 3 gate to print geometry stats.
+    #[must_use]
     pub fn max_depth(&self) -> u32 {
         if self.nodes.is_empty() {
             return 0;
@@ -390,12 +398,14 @@ impl<'a> BspTree<'a> {
     }
 
     /// Access the raw node slice.
-    pub fn nodes(&self) -> &[Node] {
+    #[must_use]
+    pub const fn nodes(&self) -> &[Node] {
         self.nodes
     }
 
     /// Access the raw subsector slice.
-    pub fn ssectors(&self) -> &[Ssector] {
+    #[must_use]
+    pub const fn ssectors(&self) -> &[Ssector] {
         self.ssectors
     }
 }

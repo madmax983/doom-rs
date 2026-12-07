@@ -62,13 +62,13 @@ impl CogmindFrame {
 
     /// Frame width in cells.
     #[must_use]
-    pub fn width(&self) -> u16 {
+    pub const fn width(&self) -> u16 {
         self.width
     }
 
     /// Frame height in cells.
     #[must_use]
-    pub fn height(&self) -> u16 {
+    pub const fn height(&self) -> u16 {
         self.height
     }
 
@@ -102,7 +102,7 @@ pub struct CogmindWidget<'a> {
 impl<'a> CogmindWidget<'a> {
     /// Wrap a frame reference for rendering.
     #[must_use]
-    pub fn new(frame: &'a CogmindFrame) -> Self {
+    pub const fn new(frame: &'a CogmindFrame) -> Self {
         Self { frame }
     }
 }
@@ -300,7 +300,7 @@ impl<'a> CogmindHudWidget<'a> {
     /// let widget = CogmindHudWidget::new(&hud);
     /// ```
     #[must_use]
-    pub fn new(hud: &'a CogmindHud) -> Self {
+    pub const fn new(hud: &'a CogmindHud) -> Self {
         Self { hud }
     }
 }

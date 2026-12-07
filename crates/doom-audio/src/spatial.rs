@@ -111,7 +111,8 @@ pub fn compute_spatial(
     // Convert BAM listener angle to radians.
     // BAM: 0 = East, 0x4000_0000 = North (90 degrees).
     // Full circle = 2^32 BAM units = 2*pi radians.
-    let listener_rad = (listener_angle.0 as f64) * std::f64::consts::TAU / (u32::MAX as f64 + 1.0);
+    let listener_rad =
+        f64::from(listener_angle.0) * std::f64::consts::TAU / (f64::from(u32::MAX) + 1.0);
     let listener_rad = listener_rad as f32;
 
     // Relative angle: positive means emitter is to the left of listener facing.
@@ -164,7 +165,7 @@ mod tests {
 
     #[test]
     fn compute_spatial_halfway_half_volume() {
-        let mid = (CLOSE_DIST + MAX_SFX_DIST) / 2;
+        let mid = i32::midpoint(CLOSE_DIST, MAX_SFX_DIST);
         let emitter = SfxEmitter {
             x: Fixed16_16::from_int(mid),
             y: Fixed16_16::ZERO,

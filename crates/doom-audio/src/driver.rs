@@ -40,7 +40,7 @@ struct SendStream(#[allow(dead_code)] cpal::Stream);
 // SAFETY: We only hold the stream to keep it alive; we never access it from
 // multiple threads concurrently.  cpal streams are safe to drop from any
 // thread even when not formally Send.
-#[allow(unsafe_code)]
+#[allow(unsafe_code, clippy::non_send_fields_in_send_ty)]
 unsafe impl Send for SendStream {}
 
 // ---------------------------------------------------------------------------
@@ -319,6 +319,10 @@ where
 // ---------------------------------------------------------------------------
 
 #[cfg(all(test, not(feature = "loom")))]
+#[allow(
+    clippy::significant_drop_tightening,
+    reason = "tests hold the guard for the whole assertion block"
+)]
 mod tests {
     use super::*;
     use crate::mus::{MusEvent, MusHeader, MusScore};
@@ -393,7 +397,7 @@ mod loom_tests {
         loom::model(|| {
             let driver = AudioDriver::null();
             let mixer1 = driver.mixer.clone();
-            let mixer2 = driver.mixer.clone();
+            let mixer2 = driver.mixer;
 
             let t1 = thread::spawn(move || {
                 let mut m = mixer1.lock().expect("value must exist in test");

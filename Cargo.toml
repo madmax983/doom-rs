@@ -76,3 +76,34 @@ cast_possible_truncation = "allow"
 cast_sign_loss           = "allow"
 cast_precision_loss      = "allow"
 module_name_repetitions  = "allow"
+# Doom's fixed-point (16.16) and BAM angle math relies on intentional
+# two's-complement wrap between i32/u32/usize, exactly as vanilla C does.
+cast_possible_wrap       = "allow"
+# Fused/hypot float rewrites change rounding, which breaks bit-exact demo sync.
+suboptimal_flops         = "allow"
+imprecise_flops          = "allow"
+# Names and branch shapes deliberately mirror the vanilla C sources (x1/x2,
+# dx/dy, per-case match arms), which keeps ports reviewable against id's code.
+similar_names            = "allow"
+many_single_char_names   = "allow"
+match_same_arms          = "allow"
+# Long vanilla routines (P_*, R_*) are ported 1:1 rather than split up, and
+# vanilla's flag-heavy structs keep their boolean fields.
+too_many_lines           = "allow"
+struct_excessive_bools   = "allow"
+# Tests and tic loops declare local helper consts next to their first use.
+items_after_statements   = "allow"
+# The renderer compares against exact sentinels (f32::MAX depth, unity gain).
+float_cmp                = "allow"
+# Pixel counting in tests; not worth a `bytecount` dependency.
+naive_bytecount          = "allow"
+# The 320x200 framebuffer and its scratch buffers are fixed-size arrays by design.
+large_stack_arrays       = "allow"
+# Keep vanilla's if/else-if comparison chains and multi-variable init blocks
+# in their original shape instead of match/cmp or split if-expressions.
+comparison_chain         = "allow"
+useless_let_if_seq       = "allow"
+# State/node tables OR flags into decimal frame and subsector numbers, as vanilla does.
+decimal_bitwise_operands = "allow"
+# Doc summaries cite the vanilla routine and its exact rule in one paragraph.
+too_long_first_doc_paragraph = "allow"

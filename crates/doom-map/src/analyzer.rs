@@ -33,7 +33,7 @@ pub struct MapAnalyzer<'a> {
 }
 
 impl<'a> MapAnalyzer<'a> {
-    /// The MapAnalyzer is the cartographer's lens for finding tactical advantages.
+    /// The `MapAnalyzer` is the cartographer's lens for finding tactical advantages.
     ///
     /// By supplying a `SectorGraph`, this struct can traverse the connections between
     /// map areas to discover chokepoints and isolated zones. This is vital for
@@ -56,11 +56,13 @@ impl<'a> MapAnalyzer<'a> {
     /// let analyzer = MapAnalyzer::new(&graph);
     /// assert_eq!(analyzer.chokepoints(), vec![1]); // Sector 1 is a chokepoint!
     /// ```
-    pub fn new(graph: &'a SectorGraph) -> Self {
+    #[must_use]
+    pub const fn new(graph: &'a SectorGraph) -> Self {
         Self { graph }
     }
 
     /// Finds articulation points (sectors that, if removed, disconnect parts of the map).
+    #[must_use]
     pub fn chokepoints(&self) -> Vec<usize> {
         let mut visited = HashSet::new();
         let mut discovery_time = HashMap::new();
@@ -69,12 +71,11 @@ impl<'a> MapAnalyzer<'a> {
         let mut articulation_points = HashSet::new();
         let mut time = 0;
 
-        for &node in self.graph.adjacency_list.keys() {
-            if !visited.contains(&node) {
+        for (&node, neighbours) in &self.graph.adjacency_list {
+            if visited.insert(node) {
                 // Iterative DFS to avoid stack overflow on deep graphs.
-                let mut stack = vec![(node, self.graph.adjacency_list.get(&node).unwrap().iter())];
+                let mut stack = vec![(node, neighbours.iter())];
 
-                visited.insert(node);
                 time += 1;
                 discovery_time.insert(node, time);
                 low_time.insert(node, time);
@@ -84,20 +85,19 @@ impl<'a> MapAnalyzer<'a> {
                     let mut pushed_child = false;
 
                     while let Some(&v) = neighbors_iter.next() {
-                        if !self.graph.adjacency_list.contains_key(&v) {
+                        let Some(v_neighbours) = self.graph.adjacency_list.get(&v) else {
                             continue;
-                        }
-                        if !visited.contains(&v) {
+                        };
+                        if visited.insert(v) {
                             *children_map.entry(u).or_default() += 1;
                             parent.insert(v, u);
 
-                            visited.insert(v);
                             time += 1;
                             discovery_time.insert(v, time);
                             low_time.insert(v, time);
 
                             stack.push((u, neighbors_iter));
-                            stack.push((v, self.graph.adjacency_list.get(&v).unwrap().iter()));
+                            stack.push((v, v_neighbours.iter()));
                             pushed_child = true;
                             break;
                         } else if parent.get(&u) != Some(&v) {
@@ -161,23 +161,22 @@ impl<'a> MapAnalyzer<'a> {
     /// let areas = analyzer.isolated_areas();
     /// assert_eq!(areas.len(), 2);
     /// ```
+    #[must_use]
     pub fn isolated_areas(&self) -> Vec<HashSet<usize>> {
         let mut visited = HashSet::new();
         let mut components = Vec::new();
 
         for &node in self.graph.adjacency_list.keys() {
-            if !visited.contains(&node) {
+            if visited.insert(node) {
                 let mut component = HashSet::new();
                 let mut queue = vec![node];
-                visited.insert(node);
 
                 while let Some(curr) = queue.pop() {
                     component.insert(curr);
                     if let Some(neighbors) = self.graph.adjacency_list.get(&curr) {
                         for &n in neighbors {
                             // Only traverse edges to nodes that actually exist in the graph.
-                            if self.graph.adjacency_list.contains_key(&n) && !visited.contains(&n) {
-                                visited.insert(n);
+                            if self.graph.adjacency_list.contains_key(&n) && visited.insert(n) {
                                 queue.push(n);
                             }
                         }

@@ -118,6 +118,7 @@ pub struct WriteCursor {
 
 impl WriteCursor {
     /// Create a new cursor with the given initial capacity.
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         Self {
             buf: Vec::with_capacity(capacity.min(10 * 1024 * 1024)), // Cap at 10MB to avoid OOM
@@ -160,6 +161,7 @@ impl WriteCursor {
     }
 
     /// Consume the cursor and return the underlying buffer.
+    #[must_use]
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf
     }
@@ -178,11 +180,16 @@ pub struct ReadCursor<'a> {
 
 impl<'a> ReadCursor<'a> {
     /// Create a new cursor at position 0.
-    pub fn new(data: &'a [u8]) -> Self {
+    #[must_use]
+    pub const fn new(data: &'a [u8]) -> Self {
         Self { data, pos: 0 }
     }
 
     /// Read a single byte.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_u8(&mut self) -> Result<u8, SaveError> {
         if self.pos >= self.data.len() {
             return Err(SaveError::Truncated);
@@ -193,6 +200,10 @@ impl<'a> ReadCursor<'a> {
     }
 
     /// Read a signed 16-bit integer (little-endian).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_i16(&mut self) -> Result<i16, SaveError> {
         if self
             .pos
@@ -207,6 +218,10 @@ impl<'a> ReadCursor<'a> {
     }
 
     /// Read an unsigned 16-bit integer (little-endian).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_u16(&mut self) -> Result<u16, SaveError> {
         if self
             .pos
@@ -221,6 +236,10 @@ impl<'a> ReadCursor<'a> {
     }
 
     /// Read a signed 32-bit integer (little-endian).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_i32(&mut self) -> Result<i32, SaveError> {
         if self
             .pos
@@ -240,6 +259,10 @@ impl<'a> ReadCursor<'a> {
     }
 
     /// Read an unsigned 32-bit integer (little-endian).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_u32(&mut self) -> Result<u32, SaveError> {
         if self
             .pos
@@ -259,11 +282,19 @@ impl<'a> ReadCursor<'a> {
     }
 
     /// Read a boolean from a single byte (0 = false, nonzero = true).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_bool(&mut self) -> Result<bool, SaveError> {
         Ok(self.read_u8()? != 0)
     }
 
     /// Read exactly `n` bytes into a fixed-size array.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
     pub fn read_bytes<const N: usize>(&mut self) -> Result<[u8; N], SaveError> {
         if self
             .pos
@@ -835,6 +866,10 @@ fn read_conveyor_belt(r: &mut ReadCursor<'_>) -> Result<ConveyorBelt, SaveError>
 // ---------------------------------------------------------------------------
 
 /// Detect which savegame format a blob uses.
+///
+/// # Errors
+///
+/// Returns [`SaveError::TooShort`] for a blob shorter than a vanilla header, and [`SaveError::BadMagic`] for any other unrecognised blob.
 pub fn detect_save_format(data: &[u8]) -> Result<SaveFormat, SaveError> {
     if data.len() >= SAVE_MAGIC.len() && data[..SAVE_MAGIC.len()] == SAVE_MAGIC {
         return Ok(SaveFormat::DoomRs);
@@ -852,11 +887,16 @@ pub fn detect_save_format(data: &[u8]) -> Result<SaveFormat, SaveError> {
 ///
 /// The resulting `Vec<u8>` can be written to disk or transmitted over the
 /// network.  Use `load_game` to deserialize it back.
+#[must_use]
 pub fn save_game(gs: &GameState, level_name: &[u8; 8], skill: u8, description: &str) -> Vec<u8> {
-    save_game_doomrs(gs, level_name, skill, description)
+    save_game_doomrs(gs, *level_name, skill, description)
 }
 
 /// Serialize a `GameState` using an explicit binary format.
+///
+/// # Errors
+///
+/// Returns [`SaveError::UnsupportedVanillaDsg`] for [`SaveFormat::VanillaDsg`], which cannot be written yet.
 pub fn save_game_with_format(
     gs: &GameState,
     level_name: &[u8; 8],
@@ -865,18 +905,18 @@ pub fn save_game_with_format(
     format: SaveFormat,
 ) -> Result<Vec<u8>, SaveError> {
     match format {
-        SaveFormat::DoomRs => Ok(save_game_doomrs(gs, level_name, skill, description)),
-        SaveFormat::VanillaDsg => savegame_vanilla::save_game(gs, level_name, skill, description),
+        SaveFormat::DoomRs => Ok(save_game_doomrs(gs, *level_name, skill, description)),
+        SaveFormat::VanillaDsg => savegame_vanilla::save_game(gs, *level_name, skill, description),
     }
 }
 
-fn save_game_doomrs(gs: &GameState, level_name: &[u8; 8], skill: u8, description: &str) -> Vec<u8> {
+fn save_game_doomrs(gs: &GameState, level_name: [u8; 8], skill: u8, description: &str) -> Vec<u8> {
     let mut w = WriteCursor::new(4096);
 
     // --- Header ---
     w.write_bytes(&SAVE_MAGIC);
     w.write_u32(SAVE_VERSION);
-    w.write_bytes(level_name);
+    w.write_bytes(&level_name);
     w.write_u8(skill);
     w.write_u32(gs.stats.level_time);
     let mut desc_buf = [0u8; 24];
@@ -986,7 +1026,9 @@ fn save_game_doomrs(gs: &GameState, level_name: &[u8; 8], skill: u8, description
 
 /// Deserialize a save blob back into a `SaveGame`.
 ///
-/// Returns `SaveError` if the data is malformed or truncated.
+/// # Errors
+///
+/// Returns [`SaveError`] if the data is malformed, truncated, or in an unknown format.
 pub fn load_game(data: &[u8]) -> Result<SaveGame, SaveError> {
     match detect_save_format(data)? {
         SaveFormat::DoomRs => load_game_doomrs(data),
@@ -1241,15 +1283,16 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
 }
 
 /// Generate the filename for a save slot (e.g. `"doomsav0.dsg"`).
+#[must_use]
 pub fn save_slot_filename(slot: usize) -> String {
-    format!("doomsav{}.dsg", slot)
+    format!("doomsav{slot}.dsg")
 }
 
 impl core::fmt::Display for SaveFormat {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            SaveFormat::DoomRs => write!(f, "DoomRs"),
-            SaveFormat::VanillaDsg => write!(f, "VanillaDsg"),
+            Self::DoomRs => write!(f, "DoomRs"),
+            Self::VanillaDsg => write!(f, "VanillaDsg"),
         }
     }
 }
@@ -1265,7 +1308,7 @@ mod tests {
     use doom_types::mobj_kind::MobjKind;
     use doom_types::{Bam, Fixed16_16};
 
-    /// Helper: create a default GameState with a player mobj.
+    /// Helper: create a default `GameState` with a player mobj.
     fn test_game_state() -> GameState {
         let mut gs = GameState::new("E1M1");
         let mo = Mobj::new(
@@ -1372,7 +1415,7 @@ mod tests {
     #[test]
     fn bad_version_load_game_doomrs_returns_error() {
         let gs = test_game_state();
-        let mut data = save_game_doomrs(&gs, &test_level_name(), 2, "test save");
+        let mut data = save_game_doomrs(&gs, test_level_name(), 2, "test save");
         data[4] = 0xFF;
         let result = load_game_doomrs(&data);
         assert_eq!(result.expect_err("Must be an error"), SaveError::BadVersion);
@@ -1661,7 +1704,10 @@ mod tests {
             loaded.state.movers.active_floors[0].direction,
             MoveDirection::Down
         );
-        assert!(loaded.state.movers.active_floors[0].crush == crate::state::CrushBehavior::Crush);
+        assert_eq!(
+            loaded.state.movers.active_floors[0].crush,
+            crate::state::CrushBehavior::Crush
+        );
     }
 
     // --- Test 18: save_slot_filename format ---
@@ -1909,7 +1955,7 @@ mod tests {
     fn havoc_test_invalid_utf8_description() {
         let gs = test_game_state();
         let valid_data = save_game(&gs, &test_level_name(), 3, "My Cool Save");
-        let mut data = valid_data.clone();
+        let mut data = valid_data;
 
         let desc_start = 21; // offset of description
         data[desc_start] = 0x80; // Invalid UTF-8 byte

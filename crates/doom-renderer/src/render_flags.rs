@@ -7,7 +7,7 @@
 //! - `Fuzz`        — partial invisibility shimmer (spectre, invisible player).
 //! - `FullBright`  — ignore sector light; always render at full brightness.
 //!
-//! These flags are separate from the mobj flags (MF_SHADOW etc.) because
+//! These flags are separate from the mobj flags (`MF_SHADOW` etc.) because
 //! the renderer doesn't need to know about gameplay mechanics — it only
 //! needs to know *how* to draw.
 

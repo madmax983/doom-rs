@@ -169,6 +169,10 @@ pub mod sprite_names {
     ];
 }
 
+#[allow(
+    clippy::wildcard_imports,
+    reason = "all ~50 SPR_* constants are used by the state table"
+)]
 use sprite_names::*;
 
 // ---------------------------------------------------------------------------
@@ -1652,7 +1656,7 @@ mod tests {
     }
 
     /// Regression: RUN/SEE-state tics must match vanilla `info.c` exactly so the
-    /// A_Chase active-sound RNG draw lands on the same tic as vanilla. Vanilla
+    /// `A_Chase` active-sound RNG draw lands on the same tic as vanilla. Vanilla
     /// cadence: POSS=4, SPOS=3, TROO=3, SARG=2, HEAD=3, BOSS=3, CYBER=3, SPID=3.
     /// (Previously all eight were uniformly 4, making chasing monsters advance
     /// every 4 tics instead of vanilla's 3/2 and desyncing per-tic draw
@@ -2275,8 +2279,7 @@ mod tests {
             for (j, name_j) in SPRITE_NAMES.iter().enumerate().skip(i + 1) {
                 assert_ne!(
                     name_i, name_j,
-                    "duplicate sprite name at indices {i} and {j}: {}",
-                    name_i
+                    "duplicate sprite name at indices {i} and {j}: {name_i}"
                 );
             }
         }
@@ -2320,7 +2323,7 @@ mod tests {
     }
 
     /// Regression: verify 5-frame death chains for every original monster.
-    /// Each must have DIE1→DIE2→DIE3→DIE4→DIE5→S_NULL with DIE5.tics == -1.
+    /// Each must have `DIE1→DIE2→DIE3→DIE4→DIE5→S_NULL` with DIE5.tics == -1.
     #[test]
     fn all_original_monsters_have_five_frame_death_chains() {
         let cases: &[(&str, u16, u16, u16, u16, u16)] = &[

@@ -49,6 +49,7 @@ impl WadFont {
     /// Total pixel width of `text` using WAD glyph metrics.
     ///
     /// Space contributes `SPACE_WIDTH`. Unknown chars are treated as space.
+    #[must_use]
     pub fn string_width(&self, text: &str) -> i32 {
         let mut width = 0i32;
         for ch in text.bytes() {
@@ -56,7 +57,7 @@ impl WadFont {
             if ch_upper == b' ' {
                 width += SPACE_WIDTH + GLYPH_GAP;
             } else if let Some(g) = self.glyph(ch_upper) {
-                width += g.width as i32 + GLYPH_GAP;
+                width += i32::from(g.width) + GLYPH_GAP;
             } else {
                 width += SPACE_WIDTH + GLYPH_GAP;
             }
@@ -80,7 +81,7 @@ impl WadFont {
             }
             if let Some(g) = self.glyph(ch_upper) {
                 fb.draw_patch(x, y, g);
-                x += g.width as i32 + GLYPH_GAP;
+                x += i32::from(g.width) + GLYPH_GAP;
             } else {
                 x += SPACE_WIDTH + GLYPH_GAP;
             }
@@ -95,8 +96,9 @@ impl WadFont {
     }
 
     /// `true` if at least one glyph was loaded successfully.
+    #[must_use]
     pub fn is_loaded(&self) -> bool {
-        self.glyphs.iter().any(|g| g.is_some())
+        self.glyphs.iter().any(std::option::Option::is_some)
     }
 }
 

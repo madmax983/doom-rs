@@ -11,7 +11,7 @@
 use std::collections::VecDeque;
 
 /// In-game console for cheat entry and status display.
-pub(crate) struct Console {
+pub struct Console {
     /// Whether the console overlay is currently visible.
     pub(crate) visible: bool,
     /// The current input line being typed.

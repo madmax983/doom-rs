@@ -59,6 +59,7 @@ pub mod trace;
 pub mod weapon_fire;
 pub mod weapons;
 
+/// Health-driven pacing director (opt-in `director` feature).
 #[cfg(feature = "director")]
 pub mod director;
 #[cfg(feature = "director")]

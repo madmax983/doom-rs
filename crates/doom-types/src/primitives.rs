@@ -40,6 +40,7 @@ pub struct Brightness(u8);
 impl Brightness {
     /// Create, returning `None` if out of range (always succeeds for `u8`).
     #[inline]
+    #[must_use]
     pub const fn new(v: u8) -> Option<Self> {
         Some(Self(v))
     }
@@ -51,6 +52,7 @@ impl Brightness {
     /// assert_eq!(b.raw(), 128);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> u8 {
         self.0
     }
@@ -95,6 +97,7 @@ pub struct SectorSpecial(u8);
 impl SectorSpecial {
     /// Returns `None` if `v > 16`.
     #[inline]
+    #[must_use]
     pub const fn new(v: u8) -> Option<Self> {
         if v <= 16 { Some(Self(v)) } else { None }
     }
@@ -106,6 +109,7 @@ impl SectorSpecial {
     /// assert_eq!(s.raw(), 0);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> u8 {
         self.0
     }
@@ -151,6 +155,7 @@ impl SkillLevel {
     /// assert_eq!(skill.raw(), 2);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn new(v: u8) -> Option<Self> {
         if v <= 4 { Some(Self(v)) } else { None }
     }
@@ -162,6 +167,7 @@ impl SkillLevel {
     /// assert_eq!(s.raw(), 3);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> u8 {
         self.0
     }
@@ -220,6 +226,7 @@ impl PlayerNum {
     /// assert_eq!(player.raw(), 0);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn new(v: u8) -> Option<Self> {
         if v <= 3 { Some(Self(v)) } else { None }
     }
@@ -231,6 +238,7 @@ impl PlayerNum {
     /// assert_eq!(p.raw(), 2);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> u8 {
         self.0
     }
@@ -274,6 +282,7 @@ impl Coord {
     /// assert_eq!(coord.0, 1024);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn new(v: i16) -> Self {
         Self(v)
     }
@@ -285,6 +294,7 @@ impl Coord {
     /// assert_eq!(c.raw(), 32);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> i16 {
         self.0
     }

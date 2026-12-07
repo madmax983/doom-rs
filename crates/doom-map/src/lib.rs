@@ -1,5 +1,5 @@
 //! Map data parsing: THINGS, LINEDEFS, SIDEDEFS, SECTORS, SEGS, SSECTORS,
-//! NODES, BLOCKMAP, REJECT, and UDMF TextMap.
+//! NODES, BLOCKMAP, REJECT, and UDMF `TextMap`.
 //!
 //! # Key invariants verified at load time
 //! - `N_SSECTORS == N_NODES + 1` (BSP full-binary-tree theorem)

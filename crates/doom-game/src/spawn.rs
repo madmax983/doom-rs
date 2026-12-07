@@ -39,7 +39,8 @@ impl Skill {
     /// Convert an integer to a `Skill`.
     ///
     /// Returns `None` for any out-of-range value.
-    pub fn from_num(n: u8) -> Option<Self> {
+    #[must_use]
+    pub const fn from_num(n: u8) -> Option<Self> {
         Self::from_repr(n)
     }
 }
@@ -58,7 +59,7 @@ const MTF_MULTIPLAYER: u16 = 0x0010;
 // ---------------------------------------------------------------------------
 
 /// Maximum simultaneous players (vanilla `MAXPLAYERS`).  Used for the
-/// `mobj->lastlook = P_Random() % MAXPLAYERS` draw in P_SpawnMobj.
+/// `mobj->lastlook = P_Random() % MAXPLAYERS` draw in `P_SpawnMobj`.
 const MAXPLAYERS: u8 = 4;
 
 /// BAM units per degree: 2^32 / 360.
@@ -70,7 +71,7 @@ const BAM_PER_DEGREE: u32 = (0x1_0000_0000u64 / 360) as u32;
 /// vanilla-exact spawn angles.
 #[inline]
 #[cfg_attr(not(test), allow(dead_code))]
-fn degrees_to_bam(degrees: u16) -> Bam {
+const fn degrees_to_bam(degrees: u16) -> Bam {
     Bam((degrees as u32).wrapping_mul(BAM_PER_DEGREE))
 }
 
@@ -81,10 +82,10 @@ const ANG45_BAM: u32 = 0x2000_0000;
 /// `P_SpawnMapThing` does: `mobj->angle = ANG45 * (mthing->angle / 45)`.
 ///
 /// The integer divide-then-multiply makes cardinal/ordinal angles bit-exact
-/// (e.g. 90° -> ANG45 * 2 = 0x4000_0000), matching demo playback. This differs
+/// (e.g. 90° -> ANG45 * 2 = `0x4000_0000`), matching demo playback. This differs
 /// from the general [`degrees_to_bam`] scaling used elsewhere.
 #[inline]
-fn spawn_angle_to_bam(degrees: u16) -> Bam {
+const fn spawn_angle_to_bam(degrees: u16) -> Bam {
     Bam(ANG45_BAM.wrapping_mul((degrees as u32) / 45))
 }
 
@@ -153,7 +154,7 @@ pub fn p_spawn_mobj(
     kind: MobjKind,
 ) -> MobjHandle {
     // P_SpawnMobj (p_mobj.c:547): mobj->lastlook = P_Random() % MAXPLAYERS.
-    let _lastlook = (gs.p_random() as u32) % (MAXPLAYERS as u32);
+    let _lastlook = u32::from(gs.p_random()) % u32::from(MAXPLAYERS);
 
     let mut mo = Mobj::new(kind, x, y, Bam::ZERO);
     apply_mobjinfo_defaults(&mut mo);
@@ -182,9 +183,9 @@ pub enum GameMode {
 /// Spawn all things from the level's THINGS lump into the game state.
 ///
 /// Filters by skill level and multiplayer flag. Returns the player handle
-/// if a player-1 start (DoomEd type 1) was found and spawned.
+/// if a player-1 start (`DoomEd` type 1) was found and spawned.
 ///
-/// Player starts 2-4 (DoomEd types 2-4) are skipped in single-player
+/// Player starts 2-4 (`DoomEd` types 2-4) are skipped in single-player
 /// (`is_deathmatch == false`).
 pub fn spawn_level_things(
     gs: &mut GameState,
@@ -241,10 +242,10 @@ pub fn spawn_level_things(
             // (2..=4) reserve a respawn spot but spawn nothing here.
             if ttype == 1 && game_mode != GameMode::Deathmatch {
                 let angle = spawn_angle_to_bam(thing.angle);
-                let x = Fixed16_16::from_int(thing.x as i32);
-                let y = Fixed16_16::from_int(thing.y as i32);
+                let x = Fixed16_16::from_int(i32::from(thing.x));
+                let y = Fixed16_16::from_int(i32::from(thing.y));
                 // P_SpawnMobj (p_mobj.c:547): mobj->lastlook = P_Random() % MAXPLAYERS.
-                let _lastlook = (gs.p_random() as u32) % (MAXPLAYERS as u32);
+                let _lastlook = u32::from(gs.p_random()) % u32::from(MAXPLAYERS);
                 let mut mo = Mobj::new(MobjKind::Player, x, y, angle);
                 apply_mobjinfo_defaults(&mut mo);
                 sync_mobj_to_level(level, &mut mo);
@@ -280,18 +281,18 @@ pub fn spawn_level_things(
         };
 
         let angle = spawn_angle_to_bam(thing.angle);
-        let x = Fixed16_16::from_int(thing.x as i32);
-        let y = Fixed16_16::from_int(thing.y as i32);
+        let x = Fixed16_16::from_int(i32::from(thing.x));
+        let y = Fixed16_16::from_int(i32::from(thing.y));
 
         // P_SpawnMobj (p_mobj.c:547): mobj->lastlook = P_Random() % MAXPLAYERS.
-        let _lastlook = (gs.p_random() as u32) % (MAXPLAYERS as u32);
+        let _lastlook = u32::from(gs.p_random()) % u32::from(MAXPLAYERS);
 
         // P_SpawnMapThing (p_mobj.c:851): after P_SpawnMobj,
         //   if (mobj->tics > 0)
         //       mobj->tics = 1 + (P_Random() % mobj->tics);
         // Randomizes the initial animation phase. One draw when tics > 0.
         let randomized_tics: Option<i16> = if spawnstate_tics > 0 {
-            Some((1 + (gs.p_random() as i32 % spawnstate_tics as i32)) as i16)
+            Some((1 + (i32::from(gs.p_random()) % i32::from(spawnstate_tics))) as i16)
         } else {
             None
         };
@@ -393,7 +394,7 @@ pub fn spawn_level_things(
 /// not a monster (`MF_COUNTKILL`), the barrel, Keen, the boss brain, or one of
 /// the items/lamps already mapped by `doomed_type_to_kind`. All have
 /// `radius = 16`; the ceiling-hung bodies carry `MF_SPAWNCEILING|MF_NOGRAVITY`.
-fn solid_decoration_dims(doomednum: u16) -> Option<(i32, i32, bool)> {
+const fn solid_decoration_dims(doomednum: u16) -> Option<(i32, i32, bool)> {
     // (radius, height, spawn_ceiling)
     let dims = match doomednum {
         // Floor-standing solid props (MF_SOLID), radius 16, height 16.
@@ -418,19 +419,19 @@ fn solid_decoration_dims(doomednum: u16) -> Option<(i32, i32, bool)> {
     Some(dims)
 }
 
-/// Spawnstate tic count for every placeable vanilla DoomEd thing type.
+/// Spawnstate tic count for every placeable vanilla `DoomEd` thing type.
 ///
 /// Returns `Some(tics)` — the `tics` field of the type's spawnstate in vanilla
 /// `states[]` — for any placeable `doomednum`, or `None` for a number that has
 /// no `mobjinfo` entry (which vanilla treats as a fatal `I_Error`).
 ///
-/// This drives the P_SpawnMapThing tic-randomization draw:
+/// This drives the `P_SpawnMapThing` tic-randomization draw:
 /// `if (mobj->tics > 0) mobj->tics = 1 + (P_Random() % mobj->tics)`.  The table
 /// is generated from chocolate-doom `src/doom/info.c` (mobjinfo doomednum +
 /// spawnstate, resolved through states[]).  Player/coop/deathmatch starts
 /// (types 1..=4, 11) are intentionally absent — vanilla handles them before the
 /// mobjinfo lookup.
-fn spawn_thing_tics(doomednum: u16) -> Option<i16> {
+const fn spawn_thing_tics(doomednum: u16) -> Option<i16> {
     let tics: i16 = match doomednum {
         5 => 10,    // S_BKEY
         6 => 10,    // S_YKEY
@@ -1144,8 +1145,8 @@ mod tests {
         // Predict the exact vanilla draws: lastlook then tics-randomization.
         let mut predictor = GameState::new("E1M1");
         predictor.rng.set_index(3);
-        let _lastlook = (predictor.p_random() as u32) % 4;
-        let expected_tics = (1 + (predictor.p_random() as i32 % 10)) as i16;
+        let _lastlook = u32::from(predictor.p_random()) % 4;
+        let expected_tics = (1 + (i32::from(predictor.p_random()) % 10)) as i16;
 
         spawn_level_things(&mut gs, &level, Skill::Medium, GameMode::SinglePlayer);
         let trooper = gs
@@ -1200,8 +1201,7 @@ mod tests {
             .filter(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .count();
         assert_eq!(count, 1);
@@ -1233,8 +1233,7 @@ mod tests {
             .filter(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .count();
         assert_eq!(count, 1);
@@ -1264,15 +1263,10 @@ mod tests {
                 .filter(|&h| {
                     gs.mobjslab
                         .get(h)
-                        .map(|m| m.kind == MobjKind::Trooper)
-                        .unwrap_or(false)
+                        .is_some_and(|m| m.kind == MobjKind::Trooper)
                 })
                 .count();
-            assert_eq!(
-                count, 1,
-                "Skill {:?} should spawn thing with flags=7",
-                skill
-            );
+            assert_eq!(count, 1, "Skill {skill:?} should spawn thing with flags=7");
         }
     }
 
@@ -1296,8 +1290,7 @@ mod tests {
             .filter(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .count();
         assert_eq!(
@@ -1327,8 +1320,7 @@ mod tests {
             .filter(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .count();
         assert_eq!(count, 0, "Multiplayer-only thing should be filtered in SP");
@@ -1351,8 +1343,7 @@ mod tests {
             .filter(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .count();
         assert_eq!(count, 1, "Multiplayer-only thing should spawn in DM");
@@ -1379,8 +1370,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1407,8 +1397,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1503,8 +1492,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1534,8 +1522,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Barrel)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Barrel)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1568,8 +1555,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1600,8 +1586,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1625,8 +1610,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1724,8 +1708,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
@@ -1772,8 +1755,7 @@ mod tests {
                 .filter(|&h| {
                     gs.mobjslab
                         .get(h)
-                        .map(|m| m.kind == MobjKind::Trooper)
-                        .unwrap_or(false)
+                        .is_some_and(|m| m.kind == MobjKind::Trooper)
                 })
                 .count();
             assert_eq!(
@@ -1956,8 +1938,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("Fresh trooper should exist after respawn");
 
@@ -2030,8 +2011,7 @@ mod tests {
             .filter(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::SpawnFire)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::SpawnFire)
             })
             .count();
         assert_eq!(fog_count, 2, "Should spawn fog at corpse and spawn point");
@@ -2158,8 +2138,7 @@ mod tests {
         let has_trooper = gs.mobjslab.iter_handles().any(|h| {
             gs.mobjslab
                 .get(h)
-                .map(|m| m.kind == MobjKind::Trooper && m.health > 0)
-                .unwrap_or(false)
+                .is_some_and(|m| m.kind == MobjKind::Trooper && m.health > 0)
         });
         assert!(
             has_trooper,
@@ -2212,8 +2191,7 @@ mod tests {
             .find(|&h| {
                 gs.mobjslab
                     .get(h)
-                    .map(|m| m.kind == MobjKind::Trooper)
-                    .unwrap_or(false)
+                    .is_some_and(|m| m.kind == MobjKind::Trooper)
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");

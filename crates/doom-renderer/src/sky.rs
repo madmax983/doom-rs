@@ -54,7 +54,7 @@ impl SkyCoverage {
     /// assert_eq!(mask.contains(10, 10), false);
     /// ```
     #[must_use]
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             columns: [[0; SKY_MASK_WORDS]; SCREEN_W],
         }
@@ -118,7 +118,7 @@ impl SkyCoverage {
     ///
     /// Used by the final composition pass to determine whether to write a sky texel or leave the pixel alone.
     #[must_use]
-    pub fn contains(&self, x: usize, y: usize) -> bool {
+    pub const fn contains(&self, x: usize, y: usize) -> bool {
         if x >= SCREEN_W || y >= SCREEN_H {
             return false;
         }
@@ -138,7 +138,8 @@ impl Default for SkyCoverage {
 ///
 /// Compares the first 6 bytes case-insensitively; any trailing bytes
 /// (null padding) are ignored.
-pub fn is_sky_flat(name: &[u8; 8]) -> bool {
+#[must_use]
+pub const fn is_sky_flat(name: &[u8; 8]) -> bool {
     name[0].eq_ignore_ascii_case(&b'F')
         && name[1] == b'_'
         && name[2].eq_ignore_ascii_case(&b'S')
@@ -155,7 +156,8 @@ pub fn is_sky_flat(name: &[u8; 8]) -> bool {
 /// - Episode 4+ -> `SKY4`
 ///
 /// If `episode` is 0 the default `SKY1` is returned.
-pub fn sky_texture_for_episode(episode: u8) -> [u8; 8] {
+#[must_use]
+pub const fn sky_texture_for_episode(episode: u8) -> [u8; 8] {
     match episode {
         2 => *b"SKY2\0\0\0\0",
         3 => *b"SKY3\0\0\0\0",
@@ -166,13 +168,14 @@ pub fn sky_texture_for_episode(episode: u8) -> [u8; 8] {
 
 /// Determine which sky texture lump name to use based on the map name.
 ///
-/// Doom 1 (ExMy format):
+/// Doom 1 (`ExMy` format):
 ///   - E1 -> `SKY1`, E2 -> `SKY2`, E3 -> `SKY3`, E4 -> `SKY4`
 ///
-/// Doom 2 (MAPxx format):
+/// Doom 2 (`MAPxx` format):
 ///   - MAP01-MAP11 -> `SKY1`, MAP12-MAP20 -> `SKY2`, MAP21-MAP32 -> `SKY3`
 ///
 /// Anything else defaults to `SKY1`.
+#[must_use]
 pub fn sky_texture_name(map_name: &str) -> [u8; 8] {
     let name = map_name.to_uppercase();
     let bytes = name.as_bytes();
@@ -215,18 +218,19 @@ pub fn sky_texture_name(map_name: &str) -> [u8; 8] {
 /// Column 0 is +45 degrees (left edge), column 319 is -45 degrees (right edge).
 ///
 /// Uses `atan` for perspective-correct mapping.
+#[must_use]
 pub fn column_to_angle(x: usize) -> Bam {
     let dx = x as f32 - 160.0;
     // atan(dx / focal_len) where focal_len = 160 gives the angle offset
     let angle_rad = (dx / 160.0).atan();
     // Convert radians to BAM: full circle = 2*pi = 2^32 BAM units
     // Negative because screen-left = positive angle in Doom's coordinate system
-    let bam_f64 = (-angle_rad as f64) / std::f64::consts::TAU * (u32::MAX as f64 + 1.0);
+    let bam_f64 = f64::from(-angle_rad) / std::f64::consts::TAU * (f64::from(u32::MAX) + 1.0);
     Bam(bam_f64 as i64 as u32)
 }
 
 #[inline]
-fn sky_texel_row(y: usize, logical_tex_h: usize) -> usize {
+const fn sky_texel_row(y: usize, logical_tex_h: usize) -> usize {
     if logical_tex_h == 0 {
         return 0;
     }
@@ -367,6 +371,7 @@ pub fn draw_sky_coverage_fallback(fb: &mut Framebuffer, coverage: &SkyCoverage) 
 ///
 /// This is exposed publicly so callers can inspect the mapping without
 /// having to replicate the bit-shift logic.
+#[must_use]
 pub fn sky_texel_column(x: usize, player_angle: Bam, tex_w: u32) -> u32 {
     if tex_w == 0 {
         return 0;
@@ -602,8 +607,7 @@ mod tests {
             assert_eq!(
                 fb.get_pixel(0, y),
                 Some(SKY_FALLBACK_COLOR),
-                "fallback sky pixel at (0, {y}) should be dark blue ({})",
-                SKY_FALLBACK_COLOR,
+                "fallback sky pixel at (0, {y}) should be dark blue ({SKY_FALLBACK_COLOR})",
             );
         }
         // Column 1 (no sky) should be untouched.
@@ -796,8 +800,7 @@ mod tests {
         let px2 = fb2.get_pixel(160, 0).expect("value must exist in test");
         assert_ne!(
             px1, px2,
-            "different player angles should produce different sky pixels at center column (got {} vs {})",
-            px1, px2,
+            "different player angles should produce different sky pixels at center column (got {px1} vs {px2})",
         );
     }
 

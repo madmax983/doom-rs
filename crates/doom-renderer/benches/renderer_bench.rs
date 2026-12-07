@@ -3,8 +3,8 @@
 //! Criterion benchmarks for the doom-renderer hot paths.
 //!
 //! Covers:
-//! - `draw_column` — R_DrawColumn throughput (textured vertical strip)
-//! - `draw_span`   — R_DrawSpan throughput (textured horizontal strip)
+//! - `draw_column` — `R_DrawColumn` throughput (textured vertical strip)
+//! - `draw_span`   — `R_DrawSpan` throughput (textured horizontal strip)
 //! - `Framebuffer::clear` — full-framebuffer clear baseline
 //! - `render_level` — full BSP traversal + perspective projection on a minimal level
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
@@ -101,7 +101,7 @@ fn make_minimal_level() -> Level {
 // Benchmarks
 // ---------------------------------------------------------------------------
 
-/// R_DrawColumn throughput: textured 200-pixel-tall column (full screen height).
+/// `R_DrawColumn` throughput: textured 200-pixel-tall column (full screen height).
 fn bench_draw_column(c: &mut Criterion) {
     let mut fb = Framebuffer::new();
 
@@ -119,11 +119,11 @@ fn bench_draw_column(c: &mut Criterion) {
     };
 
     c.bench_function("draw_column 200px textured", |bencher| {
-        bencher.iter(|| draw_column(&mut fb, black_box(&params)))
+        bencher.iter(|| draw_column(&mut fb, black_box(&params)));
     });
 }
 
-/// R_DrawSpan throughput: textured 320-pixel-wide floor span (full screen width).
+/// `R_DrawSpan` throughput: textured 320-pixel-wide floor span (full screen width).
 fn bench_draw_span(c: &mut Criterion) {
     let mut fb = Framebuffer::new();
 
@@ -143,15 +143,15 @@ fn bench_draw_span(c: &mut Criterion) {
     };
 
     c.bench_function("draw_span 320px textured", |bencher| {
-        bencher.iter(|| draw_span(&mut fb, black_box(&params)))
+        bencher.iter(|| draw_span(&mut fb, black_box(&params)));
     });
 }
 
-/// Framebuffer::clear — baseline for "wipe the back-buffer each frame".
+/// `Framebuffer::clear` — baseline for "wipe the back-buffer each frame".
 fn bench_framebuffer_clear(c: &mut Criterion) {
     let mut fb = Framebuffer::new();
     c.bench_function("Framebuffer::clear 320x200", |bencher| {
-        bencher.iter(|| fb.clear(black_box(0)))
+        bencher.iter(|| fb.clear(black_box(0)));
     });
 }
 
@@ -186,11 +186,11 @@ fn bench_render_level_minimal(c: &mut Criterion) {
                 None,
                 false,
             )
-        })
+        });
     });
 }
 
-/// draw_column in a tight inner loop simulating 320 wall columns per frame.
+/// `draw_column` in a tight inner loop simulating 320 wall columns per frame.
 fn bench_draw_column_320_columns(c: &mut Criterion) {
     let mut fb = Framebuffer::new();
     let source = [32u8; 128]; // non-zero texel so colormap is exercised
@@ -210,7 +210,7 @@ fn bench_draw_column_320_columns(c: &mut Criterion) {
                 draw_column(&mut fb, &params);
             }
             black_box(fb.as_slice()[0])
-        })
+        });
     });
 }
 
