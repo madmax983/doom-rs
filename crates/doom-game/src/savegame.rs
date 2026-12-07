@@ -190,7 +190,7 @@ impl<'a> ReadCursor<'a> {
     /// # Errors
     ///
     /// Returns [`SaveError::Truncated`] if fewer bytes remain than the value needs.
-    pub fn read_u8(&mut self) -> Result<u8, SaveError> {
+    pub const fn read_u8(&mut self) -> Result<u8, SaveError> {
         if self.pos >= self.data.len() {
             return Err(SaveError::Truncated);
         }

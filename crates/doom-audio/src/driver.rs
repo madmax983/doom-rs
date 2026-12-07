@@ -298,7 +298,7 @@ where
                         .enumerate()
                     {
                         let v = match (channels, c) {
-                            (1, _) => (sfx_l + sfx_r) * 0.5 + music,
+                            (1, _) => f32::midpoint(sfx_l, sfx_r) + music,
                             (_, 0) => sfx_l + music,
                             (_, 1) => sfx_r + music,
                             _ => 0.0,

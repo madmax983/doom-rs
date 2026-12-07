@@ -382,7 +382,7 @@ impl OplChip {
                 // converted to phase-accumulator units below.
                 let fb_offset = if ch.feedback > 0 {
                     let scale = (1u32 << (ch.feedback - 1)) as f32 / 32.0;
-                    let dev_cycles = (st.mod_prev[0] + st.mod_prev[1]) * 0.5 * scale;
+                    let dev_cycles = f32::midpoint(st.mod_prev[0], st.mod_prev[1]) * scale;
                     (dev_cycles * 4_294_967_296.0) as i32 as u32
                 } else {
                     0

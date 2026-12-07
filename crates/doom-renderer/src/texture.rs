@@ -191,7 +191,7 @@ fn parse_pnames(data: &[u8]) -> Vec<String> {
         let raw = &data[off..off + 8];
         let len = raw.iter().position(|&b| b == 0).unwrap_or(8);
         let name = String::from_utf8_lossy(&raw[..len]).to_uppercase();
-        names.push(name.clone());
+        names.push(name);
     }
 
     names

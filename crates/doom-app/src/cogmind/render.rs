@@ -547,7 +547,7 @@ mod tests {
         let state = CogmindState::new();
         assert!(state.tile_grid.is_none());
         assert!(state.visibility.is_none());
-        assert!(state.cached_level_name.is_empty());
+        assert_eq!(state.cached_level_name, "");
         assert!(state.effects.effects.is_empty());
     }
 

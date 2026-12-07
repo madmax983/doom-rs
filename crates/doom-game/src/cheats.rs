@@ -230,25 +230,21 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
             if gs.player.god_mode {
                 gs.set_player_health_capped(100, 100);
             }
-            true
         }
 
         CheatCode::AllWeaponsAmmoKeys => {
             give_all_weapons_and_ammo(gs);
             // All 6 keys.
             gs.player.keys = 0x3F;
-            true
         }
 
         CheatCode::AllWeaponsAmmo => {
             give_all_weapons_and_ammo(gs);
             // Explicitly do NOT give keys.
-            true
         }
 
         CheatCode::NoClip => {
             gs.player.noclip = !gs.player.noclip;
-            true
         }
 
         CheatCode::Invulnerability => {
@@ -256,13 +252,11 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
                 &mut gs.player.powers[powers::PW_INVULNERABILITY],
                 POWER_DURATION_60S,
             );
-            true
         }
 
         CheatCode::Strength => {
             // Berserk is permanent (tics = 1 means "active indefinitely").
             toggle_power(&mut gs.player.powers[powers::PW_STRENGTH], 1);
-            true
         }
 
         CheatCode::Invisibility => {
@@ -270,7 +264,6 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
                 &mut gs.player.powers[powers::PW_INVISIBILITY],
                 POWER_DURATION_60S,
             );
-            true
         }
 
         CheatCode::RadSuit => {
@@ -278,13 +271,11 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
                 &mut gs.player.powers[powers::PW_IRONFEET],
                 POWER_DURATION_60S,
             );
-            true
         }
 
         CheatCode::AllMap => {
             // AllMap is permanent (tics = 1 means "active indefinitely").
             toggle_power(&mut gs.player.powers[powers::PW_ALLMAP], 1);
-            true
         }
 
         CheatCode::LightAmp => {
@@ -292,22 +283,19 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
                 &mut gs.player.powers[powers::PW_INFRARED],
                 POWER_DURATION_120S,
             );
-            true
         }
 
         CheatCode::LevelWarp | CheatCode::MusicChange => {
             // Caller handles the actual warp / music switch using trailing digits.
-            true
         }
     }
+    true
 }
 
 /// Give the player all weapons and set all ammo to maximum.
 fn give_all_weapons_and_ammo(gs: &mut GameState) {
     // All weapons.
-    for slot in &mut gs.player.weapons {
-        *slot = true;
-    }
+    gs.player.weapons.fill(true);
     // Max ammo.
     for (i, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
         gs.player.max_ammo[i] = max_ammo;

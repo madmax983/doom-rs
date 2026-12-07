@@ -1211,10 +1211,8 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "doom-types",
- "doom-wad",
  "log",
  "loom",
- "nom 7.1.3",
  "thiserror 2.0.21",
 ]
 
@@ -1222,7 +1220,6 @@ dependencies = [
 name = "doom-demo"
 version = "0.1.0"
 dependencies = [
- "doom-game",
  "doom-types",
  "thiserror 2.0.21",
 ]
@@ -1246,7 +1243,6 @@ version = "0.1.0"
 dependencies = [
  "doom-types",
  "doom-wad",
- "nom 7.1.3",
  "proptest",
  "thiserror 2.0.21",
 ]
@@ -1313,8 +1309,6 @@ name = "doom-wad"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "doom-types",
- "nom 7.1.3",
  "proptest",
  "thiserror 2.0.21",
 ]

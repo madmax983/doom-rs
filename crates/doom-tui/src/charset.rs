@@ -38,7 +38,7 @@ impl CharSet {
     /// Map a luminance value (0–255) to the appropriate character.
     #[inline]
     #[must_use]
-    pub fn map_luma(self, luma: u8) -> char {
+    pub const fn map_luma(self, luma: u8) -> char {
         let chars = self.chars();
         let idx = (luma as usize * (chars.len() - 1)) / 255;
         chars[idx]

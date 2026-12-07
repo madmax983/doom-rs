@@ -222,7 +222,7 @@ impl GenmidiBank {
 }
 
 /// Parse a 14-byte GENMIDI voice record from `b`.
-fn parse_genmidi_voice(b: &[u8]) -> GenmidiVoice {
+const fn parse_genmidi_voice(b: &[u8]) -> GenmidiVoice {
     GenmidiVoice {
         mod_trem_vibrato: b[0],
         mod_attack_decay: b[1],

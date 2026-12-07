@@ -155,9 +155,7 @@ pub fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str {
         "IDKFA" => {
             // Full weapons, keys, max ammo, and 200% armor.
             gs.player.give_armor(200, 2);
-            for slot in &mut gs.player.weapons {
-                *slot = true;
-            }
+            gs.player.weapons.fill(true);
             for (ammo_idx, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
                 gs.player.give_ammo(ammo_idx, max_ammo);
             }
@@ -167,9 +165,7 @@ pub fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str {
         "IDFA" => {
             // Full ammo and armor, no keys.
             gs.player.give_armor(200, 2);
-            for slot in &mut gs.player.weapons {
-                *slot = true;
-            }
+            gs.player.weapons.fill(true);
             for (ammo_idx, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
                 gs.player.give_ammo(ammo_idx, max_ammo);
             }

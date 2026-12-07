@@ -325,7 +325,7 @@ impl SfxMixer {
             // pan =  0.0 => left_gain = 0.5, right_gain = 0.5
             // pan =  1.0 => left_gain = 0.0, right_gain = 1.0
             let left_gain = (1.0 - ch.pan) * 0.5;
-            let right_gain = (1.0 + ch.pan) * 0.5;
+            let right_gain = f32::midpoint(1.0, ch.pan);
 
             // Process stereo frame pairs.
             for i in (0..output.len()).step_by(2) {
@@ -367,9 +367,7 @@ impl SfxMixer {
 
     /// Stop all sounds immediately.
     pub fn stop_all(&mut self) {
-        for slot in &mut self.channels {
-            *slot = None;
-        }
+        self.channels.fill(None);
     }
 
     /// Number of currently active channels.
@@ -650,14 +648,7 @@ mod tests {
         // Fill all channels with Medium priority.
         for i in 0..MAX_CHANNELS {
             let data: std::sync::Arc<[u8]> = vec![128u8; 1000].into();
-            mixer.play(
-                i as u16,
-                data.clone(),
-                11_025,
-                1.0,
-                0.0,
-                SfxPriority::Medium,
-            );
+            mixer.play(i as u16, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
         }
         // Another Medium priority should be able to steal.
         let data: std::sync::Arc<[u8]> = vec![128u8; 100].into();
@@ -815,14 +806,7 @@ mod tests {
         // Play multiple loud sounds on different channels to try to exceed [-1, 1].
         for i in 0..MAX_CHANNELS {
             let data: std::sync::Arc<[u8]> = vec![255u8; 100].into(); // max positive signal
-            mixer.play(
-                i as u16,
-                data.clone(),
-                11_025,
-                1.0,
-                0.0,
-                SfxPriority::Medium,
-            );
+            mixer.play(i as u16, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
         }
         let mut output = vec![0.0f32; 200];
         mixer.mix(&mut output, 11025);

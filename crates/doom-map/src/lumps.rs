@@ -107,7 +107,7 @@ pub struct Thing {
 impl Thing {
     const BYTE_SIZE: usize = 10;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             x: i16::from_le_bytes([b[0], b[1]]),
             y: i16::from_le_bytes([b[2], b[3]]),
@@ -164,7 +164,7 @@ pub struct Linedef {
 impl Linedef {
     const BYTE_SIZE: usize = 14;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             from_vertex: u16::from_le_bytes([b[0], b[1]]),
             to_vertex: u16::from_le_bytes([b[2], b[3]]),
@@ -276,7 +276,7 @@ pub struct Vertex {
 impl Vertex {
     const BYTE_SIZE: usize = 4;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             x: i16::from_le_bytes([b[0], b[1]]),
             y: i16::from_le_bytes([b[2], b[3]]),
@@ -327,7 +327,7 @@ pub struct Seg {
 impl Seg {
     const BYTE_SIZE: usize = 12;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             from_vertex: u16::from_le_bytes([b[0], b[1]]),
             to_vertex: u16::from_le_bytes([b[2], b[3]]),
@@ -374,7 +374,7 @@ pub struct Ssector {
 impl Ssector {
     const BYTE_SIZE: usize = 4;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             seg_count: u16::from_le_bytes([b[0], b[1]]),
             first_seg: u16::from_le_bytes([b[2], b[3]]),
@@ -439,7 +439,7 @@ impl NodeBBox {
         self.ymax >= self.ymin && self.xmax >= self.xmin
     }
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             ymax: i16::from_le_bytes([b[0], b[1]]),
             ymin: i16::from_le_bytes([b[2], b[3]]),

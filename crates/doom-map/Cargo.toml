@@ -7,7 +7,6 @@ edition.workspace = true
 doom-types = { workspace = true }
 doom-wad   = { workspace = true }
 thiserror  = { workspace = true }
-nom        = { workspace = true }
 
 [dev-dependencies]
 proptest = { workspace = true }

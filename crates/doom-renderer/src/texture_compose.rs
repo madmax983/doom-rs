@@ -712,7 +712,7 @@ mod tests {
     #[test]
     fn pnames_empty_lump_returns_empty() {
         let names = parse_pnames(&[]);
-        assert!(names.is_empty());
+        assert_eq!(names, [] as [[u8; 8]; 0]);
     }
 
     #[test]
@@ -1447,7 +1447,7 @@ mod tests {
     fn parse_pnames_three_byte_lump_returns_empty() {
         // 3 bytes is too short even for the count field.
         let names = parse_pnames(&[0, 0, 0]);
-        assert!(names.is_empty());
+        assert_eq!(names, [] as [[u8; 8]; 0]);
     }
 
     #[test]
