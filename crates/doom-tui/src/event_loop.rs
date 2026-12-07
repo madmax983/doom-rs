@@ -1013,7 +1013,15 @@ mod tests {
 
     fn make_test_event_loop() -> DoomEventLoop {
         let backend = CrosstermBackend::new(stdout());
-        let terminal = Terminal::new(backend).expect("test terminal");
+        // A fixed viewport skips the terminal-size query, so these tests run
+        // without a TTY (CI runners have none).
+        let terminal = Terminal::with_options(
+            backend,
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 80, 24)),
+            },
+        )
+        .expect("test terminal");
         DoomEventLoop {
             pending_terminal: Some(terminal),
             input: InputState::new(),
