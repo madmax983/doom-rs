@@ -12,6 +12,7 @@ members = [
     "crates/doom-net",
     "crates/doom-demo",
     "crates/doom-app",
+    "xtask",
 ]
 exclude = ["fuzz"]
 

@@ -22,3 +22,19 @@ The engine is divided into several decoupled crates to ensure separation of conc
 - Requires `libasound2-dev` on Linux for audio support.
 - Use `cargo run --release` to run the game (it requires a WAD file).
 - Use `cargo doc --open` to explore the extensive internal documentation.
+
+### CI gates (`cargo xtask`)
+
+The GitHub Actions pipeline runs the same `cargo xtask` tasks you can run
+locally (see [ADR 0003](docs/adr/0003-ci-pipeline-xtask.md)):
+
+```sh
+cargo xtask fmt          # rustfmt check (`--fix` to apply)
+cargo xtask clippy       # pedantic + nursery, all targets/features, -D warnings
+cargo xtask test         # workspace tests, all features
+cargo xtask features     # feature matrix via cargo-hack
+cargo xtask coverage     # cargo-llvm-cov, fails under 87% line coverage
+cargo xtask ci           # everything, in pipeline order
+```
+
+`features` and `coverage` need `cargo install --locked cargo-hack cargo-llvm-cov`.
