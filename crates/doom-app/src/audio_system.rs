@@ -302,8 +302,10 @@ fn audio_cmd_thread(
     sfx_cache: &SfxCache,
     on_music_start: impl Fn(),
 ) {
-    let mut origin_channels = std::collections::HashMap::<doom_game::MobjHandle, usize>::new();
-    let mut channel_origins = [None; MAX_CHANNELS];
+    // Which origin (if any) owns each mixer channel. With only MAX_CHANNELS
+    // slots a linear scan beats hashing, and a single table cannot drift out
+    // of sync the way a separate origin -> channel map could.
+    let mut channel_origins: [Option<doom_game::MobjHandle>; MAX_CHANNELS] = [None; MAX_CHANNELS];
 
     while let Ok(event) = rx.recv() {
         match event {
@@ -315,25 +317,20 @@ fn audio_cmd_thread(
                     continue;
                 };
 
-                if let Some(origin) = origin {
-                    if let Some(&channel) = origin_channels.get(&origin) {
-                        // Only reuse the channel if it still belongs to this
-                        // origin — it may have been stolen since.
-                        if channel_origins[channel] == Some(origin) {
-                            mixer.play_on_channel(
-                                channel,
-                                sfx_id,
-                                std::sync::Arc::clone(&sample.data),
-                                sample.sample_rate,
-                                volume,
-                                pan,
-                                priority,
-                            );
-                            channel_origins[channel] = Some(origin);
-                            continue;
-                        }
-                        origin_channels.remove(&origin);
-                    }
+                // Reuse the channel this origin still owns; a stolen channel
+                // no longer lists the origin, so the scan misses it.
+                if let Some(channel) = origin.and_then(|o| channel_for_origin(&channel_origins, o))
+                {
+                    mixer.play_on_channel(
+                        channel,
+                        sfx_id,
+                        std::sync::Arc::clone(&sample.data),
+                        sample.sample_rate,
+                        volume,
+                        pan,
+                        priority,
+                    );
+                    continue;
                 }
 
                 if let Some(channel) = mixer.play(
@@ -344,14 +341,7 @@ fn audio_cmd_thread(
                     pan,
                     priority,
                 ) {
-                    if let Some(previous_origin) = channel_origins[channel].take() {
-                        origin_channels.remove(&previous_origin);
-                    }
-
-                    if let Some(origin) = origin {
-                        origin_channels.insert(origin, channel);
-                        channel_origins[channel] = Some(origin);
-                    }
+                    channel_origins[channel] = origin;
                 }
             }
 
@@ -401,16 +391,22 @@ fn audio_cmd_thread(
             }
 
             AudioEvent::UpdateSpatial(origin, volume, pan) => {
-                if let Some(&channel) = origin_channels.get(&origin) {
-                    if channel_origins[channel] == Some(origin) {
-                        if let Ok(mut mixer) = mixer_arc.lock() {
-                            mixer.update_spatial(channel, volume, pan);
-                        }
-                    }
+                if let Some(channel) = channel_for_origin(&channel_origins, origin)
+                    && let Ok(mut mixer) = mixer_arc.lock()
+                {
+                    mixer.update_spatial(channel, volume, pan);
                 }
             }
         }
     }
+}
+
+/// Find the mixer channel currently owned by `origin`, if any.
+fn channel_for_origin(
+    channel_origins: &[Option<doom_game::MobjHandle>; MAX_CHANNELS],
+    origin: doom_game::MobjHandle,
+) -> Option<usize> {
+    channel_origins.iter().position(|&o| o == Some(origin))
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +624,36 @@ pub fn music_lump_for_map(map: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channel_for_origin_finds_owner_and_misses_stolen_channels() {
+        let a = doom_game::MobjHandle {
+            index: 1,
+            generation: 0,
+        };
+        let b = doom_game::MobjHandle {
+            index: 2,
+            generation: 0,
+        };
+        let mut owners = [None; MAX_CHANNELS];
+        assert_eq!(channel_for_origin(&owners, a), None);
+
+        owners[3] = Some(a);
+        assert_eq!(channel_for_origin(&owners, a), Some(3));
+
+        // Channel 3 stolen by another origin: `a` no longer owns anything.
+        owners[3] = Some(b);
+        assert_eq!(channel_for_origin(&owners, a), None);
+        assert_eq!(channel_for_origin(&owners, b), Some(3));
+
+        // A recycled slot index with a new generation is a different origin.
+        let a_next = doom_game::MobjHandle {
+            index: 1,
+            generation: 1,
+        };
+        owners[0] = Some(a);
+        assert_eq!(channel_for_origin(&owners, a_next), None);
+    }
 
     #[allow(dead_code)]
     fn stack_with_iwad_bytes(wad_bytes: Vec<u8>) -> WadStack {

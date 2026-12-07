@@ -198,13 +198,13 @@ impl DemoPlayer {
     ///
     /// Returns one [`DemoTicCmd`] per present player. Returns `None` once all
     /// recorded tics have been consumed.
-    pub fn next_tic_cmds(&mut self) -> Option<Vec<DemoTicCmd>> {
-        if self.current_tic >= self.tics.len() {
-            return None;
-        }
-        let cmds = self.tics[self.current_tic].clone();
+    ///
+    /// The slice borrows the player's own storage, so stepping through a demo
+    /// does not allocate a fresh `Vec` per tic.
+    pub fn next_tic_cmds(&mut self) -> Option<&[DemoTicCmd]> {
+        let cmds = self.tics.get(self.current_tic)?;
         self.current_tic += 1;
-        Some(cmds)
+        Some(cmds.as_slice())
     }
 
     /// Look at the current tic's commands without advancing the cursor.
