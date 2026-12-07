@@ -373,10 +373,11 @@ impl PlayerState {
                         self.pending_weapon = Some(WeaponType::PlasmaRifle);
                     }
                 }
-                x if x == AmmoType::Rockets as usize => {
-                    if rw == WeaponType::Fist && owns(WeaponType::RocketLauncher) {
-                        self.pending_weapon = Some(WeaponType::RocketLauncher);
-                    }
+                x if x == AmmoType::Rockets as usize
+                    && rw == WeaponType::Fist
+                    && owns(WeaponType::RocketLauncher) =>
+                {
+                    self.pending_weapon = Some(WeaponType::RocketLauncher);
                 }
                 _ => {}
             }

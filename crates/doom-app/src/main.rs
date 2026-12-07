@@ -3747,11 +3747,15 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         apply_config_settings(&mut cfg, &args, overrides);
 
         let mut app = app;
+        let (sfx_volume, music_volume) = config_volumes(&cfg);
+        app.apply_volumes(sfx_volume, music_volume);
         event_loop
             .run(&mut app, &blit_palette)
             .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {}", e))?;
 
         // Persist settings back to the config file on normal exit.
+        let (sfx_volume, music_volume) = app.volumes();
+        store_config_volumes(&mut cfg, sfx_volume, music_volume);
         if let Err(e) = cfg.save(&config_path) {
             eprintln!(
                 "Warning: could not write config '{}': {e}",
@@ -3770,6 +3774,32 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Vanilla default for `sfx_volume` / `music_volume` when the key is missing.
+const DEFAULT_VOLUME: u8 = 8;
+
+/// Read `(sfx_volume, music_volume)` from the config, clamped to vanilla's
+/// 0–15 scale. A missing or non-integer key falls back to [`DEFAULT_VOLUME`].
+fn config_volumes(cfg: &config::Config) -> (u8, u8) {
+    let read = |key: &str| {
+        cfg.get_int(key).map_or(DEFAULT_VOLUME, |v| {
+            u8::try_from(v.clamp(0, 15)).unwrap_or(DEFAULT_VOLUME)
+        })
+    };
+    (read("sfx_volume"), read("music_volume"))
+}
+
+/// Write the in-game `(sfx, music)` volumes back to the config for saving.
+fn store_config_volumes(cfg: &mut config::Config, sfx_volume: u8, music_volume: u8) {
+    cfg.set(
+        "sfx_volume",
+        config::Value::Int(i64::from(sfx_volume.min(15))),
+    );
+    cfg.set(
+        "music_volume",
+        config::Value::Int(i64::from(music_volume.min(15))),
+    );
 }
 
 /// Resolve the config-file path: `--config PATH` if given, else `default.cfg`
@@ -4568,6 +4598,33 @@ mod tests {
             ],
         };
         assert_eq!(score_total_ticks(&score), 16);
+    }
+
+    #[test]
+    fn config_volumes_reads_and_clamps() {
+        let cfg = config::Config::parse_with_defaults("sfx_volume 3\nmusic_volume 99\n");
+        assert_eq!(config_volumes(&cfg), (3, 15));
+        let cfg = config::Config::parse_with_defaults("sfx_volume -4\n");
+        assert_eq!(config_volumes(&cfg), (0, DEFAULT_VOLUME));
+        let cfg = config::Config::parse_raw("");
+        assert_eq!(config_volumes(&cfg), (DEFAULT_VOLUME, DEFAULT_VOLUME));
+    }
+
+    #[test]
+    fn config_volumes_round_trip_through_game() {
+        // Regression: config volumes were loaded but never applied to the
+        // game, and in-game slider changes were never written back.
+        let mut cfg = config::Config::parse_with_defaults("sfx_volume 11\nmusic_volume 2\n");
+        let mut game = make_doom_game();
+        let (sfx, music) = config_volumes(&cfg);
+        game.apply_volumes(sfx, music);
+        assert_eq!(game.volumes(), (11, 2));
+
+        game.menu.set_volumes(5, 14);
+        let (sfx, music) = game.volumes();
+        store_config_volumes(&mut cfg, sfx, music);
+        assert_eq!(cfg.get_int("sfx_volume"), Some(5));
+        assert_eq!(cfg.get_int("music_volume"), Some(14));
     }
 
     pub(crate) fn make_doom_game() -> DoomGame {
