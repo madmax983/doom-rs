@@ -40,7 +40,7 @@ struct SendStream(#[allow(dead_code)] cpal::Stream);
 // SAFETY: We only hold the stream to keep it alive; we never access it from
 // multiple threads concurrently.  cpal streams are safe to drop from any
 // thread even when not formally Send.
-#[allow(unsafe_code)]
+#[allow(unsafe_code, clippy::non_send_fields_in_send_ty)]
 unsafe impl Send for SendStream {}
 
 // ---------------------------------------------------------------------------
@@ -219,24 +219,16 @@ fn build_stream_for_format(
         cpal::SampleFormat::F32 => {
             build_stream::<f32>(device, config, channels, sample_rate, mixer, midi, |s| s)
         }
-        cpal::SampleFormat::I16 => build_stream::<i16>(
-            device,
-            config,
-            channels,
-            sample_rate,
-            mixer,
-            midi,
-            |s| (s.clamp(-1.0, 1.0) * 32_767.0) as i16,
-        ),
-        cpal::SampleFormat::U16 => build_stream::<u16>(
-            device,
-            config,
-            channels,
-            sample_rate,
-            mixer,
-            midi,
-            |s| ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_535.0) as u16,
-        ),
+        cpal::SampleFormat::I16 => {
+            build_stream::<i16>(device, config, channels, sample_rate, mixer, midi, |s| {
+                (s.clamp(-1.0, 1.0) * 32_767.0) as i16
+            })
+        }
+        cpal::SampleFormat::U16 => {
+            build_stream::<u16>(device, config, channels, sample_rate, mixer, midi, |s| {
+                ((s.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_535.0) as u16
+            })
+        }
         _ => Err(AudioError::Stream(format!(
             "unsupported sample format: {format:?}"
         ))),
@@ -306,7 +298,7 @@ where
                         .enumerate()
                     {
                         let v = match (channels, c) {
-                            (1, _) => (sfx_l + sfx_r) * 0.5 + music,
+                            (1, _) => f32::midpoint(sfx_l, sfx_r) + music,
                             (_, 0) => sfx_l + music,
                             (_, 1) => sfx_r + music,
                             _ => 0.0,
@@ -327,6 +319,10 @@ where
 // ---------------------------------------------------------------------------
 
 #[cfg(all(test, not(feature = "loom")))]
+#[allow(
+    clippy::significant_drop_tightening,
+    reason = "tests hold the guard for the whole assertion block"
+)]
 mod tests {
     use super::*;
     use crate::mus::{MusEvent, MusHeader, MusScore};
@@ -401,7 +397,7 @@ mod loom_tests {
         loom::model(|| {
             let driver = AudioDriver::null();
             let mixer1 = driver.mixer.clone();
-            let mixer2 = driver.mixer.clone();
+            let mixer2 = driver.mixer;
 
             let t1 = thread::spawn(move || {
                 let mut m = mixer1.lock().expect("value must exist in test");

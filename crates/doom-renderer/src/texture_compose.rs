@@ -91,6 +91,7 @@ pub struct ComposedTexture {
 /// Parse the PNAMES lump into a list of 8-byte patch names.
 ///
 /// Each name is stored as-is from the WAD (uppercase, null-padded).
+#[must_use]
 pub fn parse_pnames(data: &[u8]) -> Vec<[u8; 8]> {
     if data.len() < 4 {
         return Vec::new();
@@ -122,6 +123,7 @@ pub fn parse_pnames(data: &[u8]) -> Vec<[u8; 8]> {
 /// Parse a TEXTURE1 or TEXTURE2 lump into texture definitions.
 ///
 /// Returns an empty `Vec` if the lump is too short or contains zero textures.
+#[must_use]
 pub fn parse_texture_lump(data: &[u8]) -> Vec<TextureDef> {
     if data.len() < 4 {
         return Vec::new();
@@ -205,6 +207,7 @@ pub fn parse_texture_lump(data: &[u8]) -> Vec<TextureDef> {
 ///
 /// Returns `None` if the data is too short or the column offset table is
 /// truncated.
+#[must_use]
 pub fn parse_patch(data: &[u8]) -> Option<PatchImage> {
     if data.len() < 8 {
         return None;
@@ -347,14 +350,14 @@ fn blit_patch(
     origin_y: i16,
 ) {
     for (col_idx, col_posts) in patch.columns.iter().enumerate() {
-        let dest_x = origin_x as i32 + col_idx as i32;
+        let dest_x = i32::from(origin_x) + col_idx as i32;
         if dest_x < 0 || dest_x >= tex_width as i32 {
             continue;
         }
 
         for post in col_posts {
             for (i, &pixel) in post.pixels.iter().enumerate() {
-                let dest_y = origin_y as i32 + post.y_offset as i32 + i as i32;
+                let dest_y = i32::from(origin_y) + i32::from(post.y_offset) + i as i32;
                 if dest_y >= 0 && (dest_y as usize) < tex_height {
                     columns[dest_x as usize][dest_y as usize] = pixel;
                 }
@@ -384,6 +387,7 @@ pub struct TextureDirectory {
 impl TextureDirectory {
     /// Build the directory from raw TEXTURE1, optional TEXTURE2, and PNAMES
     /// lump data.
+    #[must_use]
     pub fn new(texture1_data: &[u8], texture2_data: Option<&[u8]>, pnames_data: &[u8]) -> Self {
         let pnames = parse_pnames(pnames_data);
         let mut textures = parse_texture_lump(texture1_data);
@@ -403,6 +407,7 @@ impl TextureDirectory {
     }
 
     /// Look up a texture definition by name.
+    #[must_use]
     pub fn get(&self, name: &[u8; 8]) -> Option<&TextureDef> {
         self.name_index
             .get(&LumpName::from_raw(*name))
@@ -410,16 +415,19 @@ impl TextureDirectory {
     }
 
     /// Number of textures in the directory.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.textures.len()
     }
 
     /// Returns `true` if the directory contains no textures.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.textures.is_empty()
     }
 
     /// Provides access to the PNAMES array, which maps integer patch IDs to string WAD lump names for texture composition.
+    #[must_use]
     pub fn pnames(&self) -> &[[u8; 8]] {
         &self.pnames
     }
@@ -704,7 +712,7 @@ mod tests {
     #[test]
     fn pnames_empty_lump_returns_empty() {
         let names = parse_pnames(&[]);
-        assert!(names.is_empty());
+        assert_eq!(names, [] as [[u8; 8]; 0]);
     }
 
     #[test]
@@ -1210,8 +1218,8 @@ mod tests {
         let tex1_data =
             make_texture_lump(&[("X", 8, 8, &[(0, 0, 0)]), ("Y", 16, 16, &[(0, 0, 0)])]);
         let dir = TextureDirectory::new(&tex1_data, None, &pnames_data);
-        let collected: Vec<_> = dir.iter().collect();
-        assert_eq!(collected.len(), 2);
+
+        assert_eq!(dir.iter().count(), 2);
     }
 
     #[test]
@@ -1439,7 +1447,7 @@ mod tests {
     fn parse_pnames_three_byte_lump_returns_empty() {
         // 3 bytes is too short even for the count field.
         let names = parse_pnames(&[0, 0, 0]);
-        assert!(names.is_empty());
+        assert_eq!(names, [] as [[u8; 8]; 0]);
     }
 
     #[test]

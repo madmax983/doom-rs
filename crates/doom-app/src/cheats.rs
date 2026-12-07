@@ -13,14 +13,14 @@ use doom_types::limits::MAX_AMMO;
 /// A cheat code definition.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
-pub(crate) struct CheatDef {
+pub struct CheatDef {
     pub name: &'static str,
     /// The keypress sequence to match (lowercase ASCII).
     pub(crate) sequence: &'static str,
 }
 
 /// All standard Doom cheat codes.
-pub(crate) const CHEATS: &[CheatDef] = &[
+pub const CHEATS: &[CheatDef] = &[
     CheatDef {
         name: "IDDQD",
         sequence: "iddqd",
@@ -81,7 +81,7 @@ pub(crate) const CHEATS: &[CheatDef] = &[
 /// checks whether the buffer ends with any known cheat sequence after each
 /// character is fed in.
 #[allow(dead_code)]
-pub(crate) struct CheatDetector {
+pub struct CheatDetector {
     /// Rolling buffer of recent keypresses (max length = longest cheat + 1).
     buffer: String,
     pub max_len: usize,
@@ -141,7 +141,7 @@ impl Default for CheatDetector {
 /// Returns a static message string to display, or an empty string if the
 /// cheat name is not recognised.
 #[allow(dead_code)]
-pub(crate) fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str {
+pub fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str {
     match cheat_name {
         "IDDQD" => {
             // God mode: restore health to full.
@@ -155,9 +155,7 @@ pub(crate) fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str 
         "IDKFA" => {
             // Full weapons, keys, max ammo, and 200% armor.
             gs.player.give_armor(200, 2);
-            for slot in gs.player.weapons.iter_mut() {
-                *slot = true;
-            }
+            gs.player.weapons.fill(true);
             for (ammo_idx, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
                 gs.player.give_ammo(ammo_idx, max_ammo);
             }
@@ -167,9 +165,7 @@ pub(crate) fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str 
         "IDFA" => {
             // Full ammo and armor, no keys.
             gs.player.give_armor(200, 2);
-            for slot in gs.player.weapons.iter_mut() {
-                *slot = true;
-            }
+            gs.player.weapons.fill(true);
             for (ammo_idx, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
                 gs.player.give_ammo(ammo_idx, max_ammo);
             }
@@ -244,7 +240,7 @@ mod tests {
         let chars = ['i', 'd', 'd', 'q', 'd'];
         let results: Vec<_> = chars.iter().map(|&c| det.feed(c)).collect();
         assert_eq!(results[4], Some("IDDQD"));
-        assert!(results[..4].iter().all(|r| r.is_none()));
+        assert!(results[..4].iter().all(std::option::Option::is_none));
     }
 
     #[test]

@@ -96,6 +96,7 @@ pub fn rng_trace_set_leveltime(leveltime: u32) {
 }
 
 /// Stop recording and return all captured draws (empty if never enabled).
+#[must_use]
 pub fn rng_trace_take() -> Vec<RngTraceEntry> {
     RNG_TRACE.with(|t| t.borrow_mut().take().map(|s| s.entries).unwrap_or_default())
 }
@@ -175,18 +176,11 @@ fn map_caller(seg: &str) -> &str {
 fn rng_trace_record(retval: u8) {
     // Prefer the explicit context-stack label; only fall back to the (slow,
     // inlining-sensitive) backtrace when no guard is active.
-    let ctx_label = RNG_TRACE.with(|t| {
-        t.borrow()
-            .as_ref()
-            .map(|s| s.ctx.last().copied())
-    });
+    let ctx_label = RNG_TRACE.with(|t| t.borrow().as_ref().map(|s| s.ctx.last().copied()));
     let Some(ctx_label) = ctx_label else {
         return; // tracing disabled
     };
-    let caller = match ctx_label {
-        Some(label) => label.to_string(),
-        None => caller_from_backtrace(),
-    };
+    let caller = ctx_label.map_or_else(caller_from_backtrace, std::string::ToString::to_string);
     RNG_TRACE.with(|t| {
         if let Some(s) = t.borrow_mut().as_mut() {
             let seq = s.seq;
@@ -234,7 +228,8 @@ pub struct DoomRng {
 
 impl DoomRng {
     /// Create a new RNG at index 0 (start of table).
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self { index: 0 }
     }
 
@@ -257,13 +252,14 @@ impl DoomRng {
 
     /// Current table index (for snapshot / serialization).
     #[inline]
-    pub fn index(&self) -> u32 {
+    #[must_use]
+    pub const fn index(&self) -> u32 {
         self.index
     }
 
     /// Restore to a specific index (for snapshot restore).
     #[inline]
-    pub fn set_index(&mut self, index: u32) {
+    pub const fn set_index(&mut self, index: u32) {
         self.index = index & 255;
     }
 }
@@ -283,7 +279,7 @@ pub fn p_damage_with_variance(gs: &mut GameState, base_damage: i32) -> i32 {
     if base_damage == 0 {
         return 0;
     }
-    let multiplier = (gs.p_random() as i32 % 8) + 1;
+    let multiplier = (i32::from(gs.p_random()) % 8) + 1;
     base_damage * multiplier
 }
 
@@ -298,7 +294,7 @@ pub fn p_damage_with_variance(gs: &mut GameState, base_damage: i32) -> i32 {
 ///
 /// Port of the `P_Random()&3` patterns in `P_SetMobjState`.
 pub fn randomize_tics(gs: &mut GameState, base_tics: i32) -> i32 {
-    base_tics + (gs.p_random() as i32 & 3)
+    base_tics + (i32::from(gs.p_random()) & 3)
 }
 
 // ---------------------------------------------------------------------------
@@ -457,7 +453,7 @@ mod tests {
     #[test]
     fn p_subrandom_is_symmetric_around_zero_on_average() {
         let mut gs = GameState::new("test");
-        let sum: i64 = (0..1024).map(|_| gs.p_subrandom() as i64).sum();
+        let sum: i64 = (0..1024).map(|_| i64::from(gs.p_subrandom())).sum();
         // With 1024 samples, the absolute average should be reasonably small.
         // We allow generous bounds since the table is small and will cycle.
         let avg = sum.abs() as f64 / 1024.0;

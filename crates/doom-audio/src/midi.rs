@@ -27,7 +27,7 @@ use crate::{
 /// OPL2 modulator register offsets per channel:
 /// ch:  0   1   2   3   4   5   6   7   8
 /// mod: 0   1   2   8   9  10  16  17  18
-fn opl2_mod_reg(ch: u8) -> u8 {
+const fn opl2_mod_reg(ch: u8) -> u8 {
     const MOD: [u8; 9] = [0, 1, 2, 8, 9, 10, 16, 17, 18];
     MOD[(ch as usize) % 9]
 }
@@ -37,7 +37,7 @@ fn opl2_mod_reg(ch: u8) -> u8 {
 /// OPL2 carrier register offsets per channel:
 /// ch:  0   1   2   3   4   5   6   7   8
 /// car: 3   4   5  11  12  13  19  20  21
-fn opl2_car_reg(ch: u8) -> u8 {
+const fn opl2_car_reg(ch: u8) -> u8 {
     const CAR: [u8; 9] = [3, 4, 5, 11, 12, 13, 19, 20, 21];
     CAR[(ch as usize) % 9]
 }
@@ -127,7 +127,7 @@ pub struct GenmidiVoice {
     /// Written to OPL2 register `0x40 + car_slot`.
     pub car_ksl_output: u8,
     /// Padding byte — ignored.
-    pub _unused: u8,
+    pub padding: u8,
     /// Semitone offset added to the MIDI note before frequency lookup.
     pub base_note_offset: i16,
 }
@@ -214,6 +214,7 @@ impl GenmidiBank {
     ///
     /// Out-of-range indices are clamped to the last valid index (174) —
     /// this method never panics.
+    #[must_use]
     pub fn get(&self, program: usize) -> &GenmidiInstrument {
         let idx = program.min(self.instruments.len().saturating_sub(1));
         &self.instruments[idx]
@@ -221,7 +222,7 @@ impl GenmidiBank {
 }
 
 /// Parse a 14-byte GENMIDI voice record from `b`.
-fn parse_genmidi_voice(b: &[u8]) -> GenmidiVoice {
+const fn parse_genmidi_voice(b: &[u8]) -> GenmidiVoice {
     GenmidiVoice {
         mod_trem_vibrato: b[0],
         mod_attack_decay: b[1],
@@ -234,7 +235,7 @@ fn parse_genmidi_voice(b: &[u8]) -> GenmidiVoice {
         car_sustain_release: b[8],
         car_wave_select: b[9],
         car_ksl_output: b[10],
-        _unused: b[11],
+        padding: b[11],
         base_note_offset: i16::from_le_bytes([b[12], b[13]]),
     }
 }
@@ -378,7 +379,7 @@ pub struct MidiPlayer {
     /// Set via [`MidiPlayer::set_volume`]; defaults to 1.0.
     music_gain: f32,
     /// Fractional source-sample position used when resampling the native OPL
-    /// stream (49_716 Hz) to the output device sample rate.
+    /// stream (`49_716` Hz) to the output device sample rate.
     resample_frac: f64,
     /// Previous native OPL sample used as index 0 for linear interpolation.
     resample_prev: f32,
@@ -426,7 +427,7 @@ impl MidiPlayer {
 
     /// Set the music volume gain (clamped to 0.0–1.0), applied to the
     /// synthesized output in [`MidiPlayer::advance_samples`].
-    pub fn set_volume(&mut self, gain: f32) {
+    pub const fn set_volume(&mut self, gain: f32) {
         self.music_gain = gain.clamp(0.0, 1.0);
     }
 
@@ -474,7 +475,7 @@ impl MidiPlayer {
     /// Synthesize OPL audio into `out` at `sample_rate` Hz with the chip's
     /// current register state.
     ///
-    /// Doom's OPL hardware runs at 49_716 Hz; synthesizing directly at the
+    /// Doom's OPL hardware runs at `49_716` Hz; synthesizing directly at the
     /// output device sample rate audibly shifts timbre and envelope timing.
     /// Keep synthesis at the native chip rate and linearly resample.  The
     /// resampler state (`resample_frac`/`resample_prev`) carries across
@@ -485,7 +486,7 @@ impl MidiPlayer {
         if sample_rate == OPL_RATE {
             self.opl.synthesize(out, sample_rate);
         } else if n_samples > 0 {
-            let step = OPL_RATE as f64 / (sample_rate.max(1) as f64);
+            let step = f64::from(OPL_RATE) / f64::from(sample_rate.max(1));
             let start_pos = self.resample_frac;
 
             // To prevent massive memory allocations leading to OOM or capacity overflow
@@ -562,13 +563,11 @@ impl MidiPlayer {
         // total tick duration to next_event_tick rather than resetting it.
         // This prevents the loop from firing the same event infinitely.
         loop {
-            if self.current_score.is_none() {
-                break;
-            }
-
             // Gather what we need in a short immutable-borrow block.
             let action = {
-                let score = self.current_score.as_ref().expect("checked above");
+                let Some(score) = self.current_score.as_ref() else {
+                    break;
+                };
 
                 if self.event_cursor >= score.events.len() {
                     // Past the end of the event list — ScoreEnd was the last
@@ -586,8 +585,9 @@ impl MidiPlayer {
                     }
                 } else {
                     // Convert this event's absolute tick to a sample position.
-                    let event_sample = (self.next_event_tick as u128 * sample_rate as u128
-                        / self.ticks_per_sec as u128) as u64;
+                    let event_sample = (u128::from(self.next_event_tick) * u128::from(sample_rate)
+                        / u128::from(self.ticks_per_sec))
+                        as u64;
 
                     if event_sample >= sample_count_end {
                         LoopAction::Break
@@ -677,13 +677,7 @@ impl MidiPlayer {
     /// The old mapping overwrote TL outright (63 − eff/2), discarding the
     /// GENMIDI patch's own level — every instrument played at the same
     /// velocity-dictated loudness regardless of its authored balance.
-    fn carrier_level_byte(
-        &self,
-        opl_ch: u8,
-        base_tl: u8,
-        velocity: u8,
-        mus_channel: u8,
-    ) -> u8 {
+    fn carrier_level_byte(&self, opl_ch: u8, base_tl: u8, velocity: u8, mus_channel: u8) -> u8 {
         let chan_vol = self.channel_volume[mus_channel as usize & 0x0F];
         let eff = u16::from(velocity) * u16::from(chan_vol) / 127;
         let atten = (127 - eff) * 32 / 127;
@@ -695,13 +689,7 @@ impl MidiPlayer {
 
     /// Write the carrier level for `opl_ch` from the voice's base TL,
     /// velocity, and its channel's current volume.
-    fn apply_carrier_level(
-        &mut self,
-        opl_ch: u8,
-        base_tl: u8,
-        velocity: u8,
-        mus_channel: u8,
-    ) {
+    fn apply_carrier_level(&mut self, opl_ch: u8, base_tl: u8, velocity: u8, mus_channel: u8) {
         let byte = self.carrier_level_byte(opl_ch, base_tl, velocity, mus_channel);
         let car_reg = opl2_car_reg(opl_ch);
         self.opl.write(0x40 + car_reg, byte);
@@ -712,7 +700,7 @@ impl MidiPlayer {
     /// Preference order: retrigger the voice already playing that exact
     /// channel+note, then the first free voice, then steal the oldest
     /// sounding voice.  Returns the OPL channel index.
-    fn alloc_voice(&mut self, mus_channel: u8, note: u8) -> u8 {
+    fn alloc_voice(&self, mus_channel: u8, note: u8) -> u8 {
         // 1. Same channel+note already sounding: retrigger in place.
         if let Some(idx) = self
             .voices
@@ -829,9 +817,11 @@ impl MidiPlayer {
                 let mus_ch = *channel & 0x0F;
                 // Release only the voice playing this exact channel+note;
                 // other notes on the same MUS channel keep sounding.
-                if let Some(idx) = self.voices.iter().position(|v| {
-                    v.active && v.mus_channel == mus_ch && v.note == *note
-                }) {
+                if let Some(idx) = self
+                    .voices
+                    .iter()
+                    .position(|v| v.active && v.mus_channel == mus_ch && v.note == *note)
+                {
                     self.voices[idx].active = false;
                     self.key_off(idx as u8);
                 }
@@ -885,7 +875,6 @@ impl MidiPlayer {
         }
         score.events.len()
     }
-
 }
 
 // ---------------------------------------------------------------------------
@@ -1446,7 +1435,7 @@ mod tests {
         // Instrument 0 starts at offset 8; voice[0] at offset 8+4 = 12.
         // Voice layout (14 bytes): [mod_tv, mod_ad, mod_sr, mod_ws, mod_ksl,
         //                           feedback, car_tv, car_ad, car_sr, car_ws,
-        //                           car_ksl, _unused, base_lo, base_hi]
+        //                           car_ksl, padding, base_lo, base_hi]
         let v_offset = 8 + 4; // = 12
         buf[v_offset] = 0x01; // mod_trem_vibrato
         buf[v_offset + 1] = 0xF0; // mod_attack_decay
@@ -1459,7 +1448,7 @@ mod tests {
         buf[v_offset + 8] = 0x01; // car_sustain_release
         buf[v_offset + 9] = 0x01; // car_wave_select
         buf[v_offset + 10] = 0x00; // car_ksl_output
-        // bytes 11–13 stay 0 (_unused and base_note_offset = 0)
+        // bytes 11–13 stay 0 (padding and base_note_offset = 0)
 
         let bank = GenmidiBank::parse(&buf).expect("valid GENMIDI must parse");
         let mut opl = OplChip::new();

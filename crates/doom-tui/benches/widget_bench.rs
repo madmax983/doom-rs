@@ -3,7 +3,7 @@
 //! Criterion benchmarks for the half-block `▀` framebuffer widget.
 //!
 //! Run with:
-//!   cargo bench -p doom-tui --bench widget_bench
+//!   cargo bench -p doom-tui --bench `widget_bench`
 //!
 //! Three terminal sizes mirror real usage:
 //!   - small:   80×25  (narrow window)

@@ -37,12 +37,13 @@ const STRENGTH_TICS: u32 = u32::MAX;
 // DoomEd type -> MobjKind mapping
 // ---------------------------------------------------------------------------
 
-/// Map a DoomEd thing type number to a `MobjKind`.
+/// Map a `DoomEd` thing type number to a `MobjKind`.
 ///
 /// Returns `None` for unknown or unimplemented thing types.  This covers
 /// all standard Doom pickups, monsters, decorations, and player starts
 /// that have corresponding `MobjKind` variants.
-pub fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
+#[must_use]
+pub const fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
     match doomed_type {
         // Player starts (only player 1 has a MobjKind variant)
         1 => Some(MobjKind::Player),
@@ -125,12 +126,13 @@ pub fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
     }
 }
 
-/// Reverse of [`doomed_type_to_kind`]: map a `MobjKind` back to its DoomEd
+/// Reverse of [`doomed_type_to_kind`]: map a `MobjKind` back to its `DoomEd`
 /// type number so live mobjs can be passed to the sprite renderer.
 ///
 /// Returns `None` for internal kinds that have no WAD thing type (projectiles,
 /// visual effects, etc.).
-pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
+#[must_use]
+pub const fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
     Some(match kind {
         MobjKind::Player => 1,
         // Monsters
@@ -208,7 +210,7 @@ pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Check every MF_SPECIAL actor in the slab.
+/// Check every `MF_SPECIAL` actor in the slab.
 ///
 /// If the player's AABB overlaps it, attempt to pick it up.
 /// Items that are successfully picked up are freed (consumed).
@@ -524,7 +526,7 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
             }
             #[cfg(feature = "telemetry")]
             {
-                let name = format!("{:?}", kind);
+                let name = format!("{kind:?}");
                 gs.telemetry.record(
                     gs.tic_num,
                     mo.x.to_int(),
@@ -585,7 +587,11 @@ fn give_weapon(
     // Vanilla `P_GiveWeapon`: a spawned weapon gives two clips of ammo, a
     // dropped one (from a slain monster) gives a single clip. `ammo_amount` is
     // the two-clip amount, so a dropped pickup gives exactly half.
-    let amount = if dropped { ammo_amount / 2 } else { ammo_amount };
+    let amount = if dropped {
+        ammo_amount / 2
+    } else {
+        ammo_amount
+    };
     player.give_ammo(ammo_type, amount);
     if !had_weapon {
         player.pending_weapon = Some(weapon);
@@ -622,7 +628,7 @@ mod tests {
         gs
     }
 
-    /// Spawn a MF_SPECIAL item at (x, y) with radius 20.
+    /// Spawn a `MF_SPECIAL` item at (x, y) with radius 20.
     fn spawn_item(gs: &mut GameState, kind: MobjKind, x: i32, y: i32) -> MobjHandle {
         let mut mo = Mobj::new(
             kind,
@@ -1143,10 +1149,7 @@ mod tests {
         let mut gs = make_game_state();
         gs.player.apply_damage(50);
         let item = spawn_item(&mut gs, MobjKind::HealthBonus, 0, 0);
-        gs.mobjslab
-            .get_mut(item)
-            .expect("item exists")
-            .z = Fixed16_16::from_int(-16); // delta = -16 < -8
+        gs.mobjslab.get_mut(item).expect("item exists").z = Fixed16_16::from_int(-16); // delta = -16 < -8
         assert!(
             !p_touch_special_thing(&mut gs, item),
             "item 16u below the player is out of Z-reach"
@@ -1160,10 +1163,7 @@ mod tests {
         let mut gs = make_game_state();
         gs.player.apply_damage(50);
         let item = spawn_item(&mut gs, MobjKind::HealthBonus, 0, 0);
-        gs.mobjslab
-            .get_mut(item)
-            .expect("item exists")
-            .z = Fixed16_16::from_int(57); // delta = 57 > height 56
+        gs.mobjslab.get_mut(item).expect("item exists").z = Fixed16_16::from_int(57); // delta = 57 > height 56
         assert!(
             !p_touch_special_thing(&mut gs, item),
             "item above the player's head is out of Z-reach"
@@ -1177,10 +1177,7 @@ mod tests {
         let mut gs = make_game_state();
         gs.player.apply_damage(50);
         let item = spawn_item(&mut gs, MobjKind::HealthBonus, 0, 0);
-        gs.mobjslab
-            .get_mut(item)
-            .expect("item exists")
-            .z = Fixed16_16::from_int(-8); // delta = -8, not < -8
+        gs.mobjslab.get_mut(item).expect("item exists").z = Fixed16_16::from_int(-8); // delta = -8, not < -8
         assert!(
             p_touch_special_thing(&mut gs, item),
             "item exactly 8u below is still reachable"
@@ -1196,10 +1193,7 @@ mod tests {
         gs.player.apply_damage(50);
         assert_eq!(gs.player.item_count, 0);
         let item = spawn_item(&mut gs, MobjKind::HealthBonus, 0, 0);
-        gs.mobjslab
-            .get_mut(item)
-            .expect("item exists")
-            .flags |= flags::MF_COUNTITEM;
+        gs.mobjslab.get_mut(item).expect("item exists").flags |= flags::MF_COUNTITEM;
         assert!(p_touch_special_thing(&mut gs, item));
         assert_eq!(
             gs.player.item_count, 1,

@@ -25,7 +25,7 @@ use super::visibility::{SectorVisibility, VisibilityMap};
 /// them only when the level changes.
 #[doc(alias = "cogmind")]
 #[doc(alias = "roguelike")]
-pub(crate) struct CogmindState {
+pub struct CogmindState {
     /// Tile grid for the current level (lazily built).
     #[doc(hidden)]
     pub(crate) tile_grid: Option<TileGrid>,
@@ -101,7 +101,7 @@ impl CogmindState {
         }
         self.tile_grid = Some(TileGrid::from_level(level));
         self.visibility = Some(VisibilityMap::new(level.sectors.len()));
-        self.cached_level_name = level.name.clone();
+        self.cached_level_name.clone_from(&level.name);
         self.effects = EffectLayer::new();
     }
 
@@ -201,13 +201,11 @@ impl CogmindState {
     ) -> CogmindFrame {
         let mut frame = CogmindFrame::new(term_w, term_h);
 
-        let grid = match self.tile_grid.as_ref() {
-            Some(g) => g,
-            None => return frame,
+        let Some(grid) = self.tile_grid.as_ref() else {
+            return frame;
         };
-        let vis = match self.visibility.as_ref() {
-            Some(v) => v,
-            None => return frame,
+        let Some(vis) = self.visibility.as_ref() else {
+            return frame;
         };
 
         // --- Locate the player ---
@@ -246,27 +244,22 @@ impl CogmindState {
                     continue;
                 }
 
-                let tile = match grid.get(gx as usize, gy as usize) {
-                    Some(t) => t,
-                    None => continue,
+                let Some(tile) = grid.get(gx as usize, gy as usize) else {
+                    continue;
                 };
 
                 // Determine effective tile kind (doors may have opened at runtime).
                 let effective_kind = if tile.kind == TileKind::DoorClosed {
                     // Check live sector heights: if ceiling > floor, door is open.
-                    if let Some(si) = tile.sector_idx {
-                        if let Some(sector) = level.sectors.get(si) {
+                    tile.sector_idx.map_or(tile.kind, |si| {
+                        level.sectors.get(si).map_or(tile.kind, |sector| {
                             if sector.ceil_height > sector.floor_height {
                                 TileKind::DoorOpen
                             } else {
                                 TileKind::DoorClosed
                             }
-                        } else {
-                            tile.kind
-                        }
-                    } else {
-                        tile.kind
-                    }
+                        })
+                    })
                 } else {
                     tile.kind
                 };
@@ -286,12 +279,9 @@ impl CogmindState {
                 };
 
                 // Apply visibility/lighting.
-                let sector_idx = match tile.sector_idx {
-                    Some(si) => si,
-                    None => {
-                        // No sector => treat as void.
-                        continue;
-                    }
+                let Some(sector_idx) = tile.sector_idx else {
+                    // No sector => treat as void.
+                    continue;
                 };
 
                 let cell = match vis.get(sector_idx) {
@@ -534,7 +524,7 @@ mod tests {
         }
     }
 
-    /// Build a GameState with a player mobj at the origin.
+    /// Build a `GameState` with a player mobj at the origin.
     fn make_test_game_state() -> GameState {
         let mut gs = GameState::new("TEST");
         let mut mo = Mobj::new(
@@ -557,7 +547,7 @@ mod tests {
         let state = CogmindState::new();
         assert!(state.tile_grid.is_none());
         assert!(state.visibility.is_none());
-        assert!(state.cached_level_name.is_empty());
+        assert_eq!(state.cached_level_name, "");
         assert!(state.effects.effects.is_empty());
     }
 
@@ -578,13 +568,15 @@ mod tests {
         let level = make_bsp_test_level();
 
         state.ensure_grid(&level);
-        let grid_ptr =
-            state.tile_grid.as_ref().expect("value must exist in test") as *const TileGrid;
+        let grid_ptr = std::ptr::from_ref::<TileGrid>(
+            state.tile_grid.as_ref().expect("value must exist in test"),
+        );
 
         // Second call with same level name should not rebuild.
         state.ensure_grid(&level);
-        let grid_ptr2 =
-            state.tile_grid.as_ref().expect("value must exist in test") as *const TileGrid;
+        let grid_ptr2 = std::ptr::from_ref::<TileGrid>(
+            state.tile_grid.as_ref().expect("value must exist in test"),
+        );
         assert_eq!(grid_ptr, grid_ptr2, "grid should be cached, not rebuilt");
     }
 

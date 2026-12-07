@@ -50,7 +50,8 @@ pub const HALF_W: f32 = 160.0;
 /// `0` means full-bright, `31` means pitch-dark.  The conversion simply
 /// inverts and scales: brighter sectors yield lower indices.
 #[inline]
-pub fn light_to_colormap_index(light_level: u8) -> u8 {
+#[must_use]
+pub const fn light_to_colormap_index(light_level: u8) -> u8 {
     (255u8.wrapping_sub(light_level)) >> 3
 }
 
@@ -60,6 +61,7 @@ pub fn light_to_colormap_index(light_level: u8) -> u8 {
 /// The `base_cm_index` is the sector's base index from
 /// [`light_to_colormap_index`].
 #[inline]
+#[must_use]
 pub fn compute_wall_light(base_cm_index: u8, distance: f32) -> u8 {
     let d = if distance < MIN_DISTANCE {
         MIN_DISTANCE
@@ -76,6 +78,7 @@ pub fn compute_wall_light(base_cm_index: u8, distance: f32) -> u8 {
 ///
 /// Uses the same formula as wall light.
 #[inline]
+#[must_use]
 pub fn compute_flat_light(base_cm_index: u8, distance: f32) -> u8 {
     compute_wall_light(base_cm_index, distance)
 }
@@ -86,6 +89,7 @@ pub fn compute_flat_light(base_cm_index: u8, distance: f32) -> u8 {
 /// brightness, while columns near the edges are penalised (darker).  This
 /// simulates the angular falloff inherent in perspective projection.
 #[inline]
+#[must_use]
 pub fn compute_wall_light_with_falloff(base_cm_index: u8, distance: f32, screen_x: usize) -> u8 {
     let base_lit = compute_wall_light(base_cm_index, distance);
     // Angular penalty: how far this column is from screen centre, scaled
@@ -97,7 +101,8 @@ pub fn compute_wall_light_with_falloff(base_cm_index: u8, distance: f32, screen_
 
 /// Look up a single pixel through a 256-byte colormap.
 #[inline]
-pub fn shade_pixel(colormap: &[u8; 256], raw_pixel: u8) -> u8 {
+#[must_use]
+pub const fn shade_pixel(colormap: &[u8; 256], raw_pixel: u8) -> u8 {
     colormap[raw_pixel as usize]
 }
 
@@ -117,11 +122,7 @@ pub fn shade_column(
     if fb_width == 0 || x >= fb_width {
         return;
     }
-    let fb_height = if fb_width == 0 {
-        0
-    } else {
-        fb_data.len() / fb_width
-    };
+    let fb_height = fb_data.len() / fb_width;
     let top = y_top.min(fb_height.saturating_sub(1));
     let bot = y_bot.min(fb_height.saturating_sub(1));
     if top > bot {
@@ -199,7 +200,8 @@ impl LightParams {
     /// If `is_fullbright` is `true` (or `sector_light` is 255), every pixel
     /// will use colormap index 0 regardless of distance.
     #[inline]
-    pub fn new(sector_light: u8, is_fullbright: bool) -> Self {
+    #[must_use]
+    pub const fn new(sector_light: u8, is_fullbright: bool) -> Self {
         let fb = is_fullbright || sector_light == 255;
         Self {
             base: if fb {
@@ -213,13 +215,15 @@ impl LightParams {
 
     /// The base colormap index for this sector (before distance falloff).
     #[inline]
-    pub fn base_index(&self) -> u8 {
+    #[must_use]
+    pub const fn base_index(&self) -> u8 {
         self.base
     }
 
     /// Whether this sector is fullbright (no distance attenuation).
     #[inline]
-    pub fn is_fullbright(&self) -> bool {
+    #[must_use]
+    pub const fn is_fullbright(&self) -> bool {
         self.fullbright
     }
 
@@ -228,6 +232,7 @@ impl LightParams {
     /// Returns `0` for fullbright sectors, otherwise applies distance
     /// falloff via [`compute_wall_light`].
     #[inline]
+    #[must_use]
     pub fn colormap_for_distance(&self, distance: f32) -> usize {
         if self.fullbright {
             0
@@ -238,6 +243,7 @@ impl LightParams {
 
     /// Colormap index for a wall column at `distance` and screen column `screen_x`.
     #[inline]
+    #[must_use]
     pub fn colormap_for_wall(&self, distance: f32, screen_x: usize) -> usize {
         if self.fullbright {
             0
@@ -248,6 +254,7 @@ impl LightParams {
 
     /// Colormap index for a floor/ceiling span at `distance`.
     #[inline]
+    #[must_use]
     pub fn colormap_for_flat(&self, distance: f32) -> usize {
         if self.fullbright {
             0
@@ -258,6 +265,7 @@ impl LightParams {
 
     /// Obtain the 256-byte colormap row for a general distance lookup.
     #[inline]
+    #[must_use]
     pub fn get_colormap<'a>(&self, distance: f32, cache: &'a ColormapCache) -> &'a [u8; 256] {
         let idx = self.colormap_for_distance(distance);
         cache.get(idx as u8)
@@ -265,6 +273,7 @@ impl LightParams {
 
     /// Obtain the 256-byte colormap row for a wall column.
     #[inline]
+    #[must_use]
     pub fn get_wall_colormap<'a>(
         &self,
         distance: f32,
@@ -277,6 +286,7 @@ impl LightParams {
 
     /// Obtain the 256-byte colormap row for a floor/ceiling span.
     #[inline]
+    #[must_use]
     pub fn get_flat_colormap<'a>(&self, distance: f32, cache: &'a ColormapCache) -> &'a [u8; 256] {
         let idx = self.colormap_for_flat(distance);
         cache.get(idx as u8)

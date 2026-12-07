@@ -21,9 +21,9 @@
 //! # Two-sided linedef handling
 //! For two-sided linedefs (portals, doors, windows), the wall is split into
 //! three bands:
-//! - Upper band: `w_top .. screen_back_ceil`   — upper texture (if front_ceil > back_ceil)
+//! - Upper band: `w_top .. screen_back_ceil`   — upper texture (if `front_ceil` > `back_ceil`)
 //! - Portal opening: `screen_back_ceil .. screen_back_floor` — transparent, not drawn
-//! - Lower band: `screen_back_floor .. w_bot`  — lower texture (if back_floor > front_floor)
+//! - Lower band: `screen_back_floor .. w_bot`  — lower texture (if `back_floor` > `front_floor`)
 //!
 //! The z-buffer is NOT updated for two-sided segs so geometry behind can show
 //! through.  `wall_top[x]`/`wall_bot[x]` are set to the portal opening bounds
@@ -64,7 +64,7 @@ const FOCAL_LEN: i32 = 160; // = HALF_W, 90° horizontal FOV
 pub const PLAYER_HEIGHT: i32 = 41;
 
 #[inline]
-fn is_no_texture(name: &[u8; 8]) -> bool {
+fn is_no_texture(name: [u8; 8]) -> bool {
     name[0] == b'-' || name.iter().all(|&b| b == 0 || b == b' ')
 }
 
@@ -148,12 +148,12 @@ fn player_sector_index(level: &Level, player_x: i32, player_y: i32) -> Option<us
                 continue;
             };
 
-            let v1_dx = i64::from(v1.x as i32 - player_x);
-            let v1_dy = i64::from(v1.y as i32 - player_y);
-            let v2_dx = i64::from(v2.x as i32 - player_x);
-            let v2_dy = i64::from(v2.y as i32 - player_y);
-            let mid_dx = i64::from(v1.x as i32 + v2.x as i32 - 2 * player_x);
-            let mid_dy = i64::from(v1.y as i32 + v2.y as i32 - 2 * player_y);
+            let v1_dx = i64::from(i32::from(v1.x) - player_x);
+            let v1_dy = i64::from(i32::from(v1.y) - player_y);
+            let v2_dx = i64::from(i32::from(v2.x) - player_x);
+            let v2_dy = i64::from(i32::from(v2.y) - player_y);
+            let mid_dx = i64::from(i32::from(v1.x) + i32::from(v2.x) - 2 * player_x);
+            let mid_dy = i64::from(i32::from(v1.y) + i32::from(v2.y) - 2 * player_y);
             let key = (v1_dx * v1_dx + v1_dy * v1_dy)
                 .min(v2_dx * v2_dx + v2_dy * v2_dy)
                 .min(mid_dx * mid_dx + mid_dy * mid_dy);
@@ -361,7 +361,7 @@ pub fn render_level<'a>(
     player_y: i32,
     player_angle: Bam,
     fb: &mut Framebuffer,
-    _palette: &PaletteLut,
+    palette: &PaletteLut,
     flat_cache: Option<&FlatCache>,
     tex_cache: Option<&'a TextureCache>,
     colormap: Option<&ColormapCache>,
@@ -375,7 +375,7 @@ pub fn render_level<'a>(
         player_angle,
         PLAYER_HEIGHT,
         fb,
-        _palette,
+        palette,
         flat_cache,
         tex_cache,
         colormap,
@@ -393,7 +393,7 @@ pub fn render_level_with_view_height<'a>(
     player_angle: Bam,
     player_view_height: i32,
     fb: &mut Framebuffer,
-    _palette: &PaletteLut,
+    palette: &PaletteLut,
     flat_cache: Option<&FlatCache>,
     tex_cache: Option<&'a TextureCache>,
     colormap: Option<&ColormapCache>,
@@ -407,7 +407,7 @@ pub fn render_level_with_view_height<'a>(
         player_angle,
         player_view_height,
         fb,
-        _palette,
+        palette,
         flat_cache,
         tex_cache,
         colormap,
@@ -426,7 +426,7 @@ pub fn render_level_with_view_height_and_extra_light<'a>(
     player_angle: Bam,
     player_view_height: i32,
     fb: &mut Framebuffer,
-    _palette: &PaletteLut,
+    palette: &PaletteLut,
     flat_cache: Option<&FlatCache>,
     tex_cache: Option<&'a TextureCache>,
     colormap: Option<&ColormapCache>,
@@ -441,7 +441,7 @@ pub fn render_level_with_view_height_and_extra_light<'a>(
         player_angle,
         player_view_height,
         fb,
-        _palette,
+        palette,
         flat_cache,
         tex_cache,
         colormap,
@@ -545,8 +545,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     // ------------------------------------------------------------------
     let cos_a = player_angle.cos();
     let sin_a = player_angle.sin();
-    let cos_i = cos_a.0 as i64;
-    let sin_i = sin_a.0 as i64;
+    let cos_i = i64::from(cos_a.0);
+    let sin_i = i64::from(sin_a.0);
 
     // BSP gives a coarse front-to-back order by subsector.
     let seg_order = collect_front_to_back_seg_indices(level, player_x, player_y);
@@ -559,22 +559,20 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
             continue;
         };
         // Get vertex world positions.
-        let v1 = match level.vertexes.get(seg.from_vertex as usize) {
-            Some(v) => v,
-            None => continue,
+        let Some(v1) = level.vertexes.get(seg.from_vertex as usize) else {
+            continue;
         };
-        let v2 = match level.vertexes.get(seg.to_vertex as usize) {
-            Some(v) => v,
-            None => continue,
+        let Some(v2) = level.vertexes.get(seg.to_vertex as usize) else {
+            continue;
         };
-        let (wx1, wy1) = (v1.x as i32, v1.y as i32);
-        let (wx2, wy2) = (v2.x as i32, v2.y as i32);
+        let (wx1, wy1) = (i32::from(v1.x), i32::from(v1.y));
+        let (wx2, wy2) = (i32::from(v2.x), i32::from(v2.y));
 
         // Translate to player-relative coordinates.
-        let dx1 = (wx1 - player_x) as i64;
-        let dy1 = (wy1 - player_y) as i64;
-        let dx2 = (wx2 - player_x) as i64;
-        let dy2 = (wy2 - player_y) as i64;
+        let dx1 = i64::from(wx1 - player_x);
+        let dy1 = i64::from(wy1 - player_y);
+        let dx2 = i64::from(wx2 - player_x);
+        let dy2 = i64::from(wy2 - player_y);
 
         // Rotate into view space.  vx = depth (forward), vy = lateral.
         let vx1 = (dx1 * cos_i + dy1 * sin_i) >> 16;
@@ -590,9 +588,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         }
 
         // Resolve sidedef → sector.
-        let linedef = match level.linedefs.get(seg.linedef as usize) {
-            Some(ld) => ld,
-            None => continue,
+        let Some(linedef) = level.linedefs.get(seg.linedef as usize) else {
+            continue;
         };
         let sidedef = if linedef.is_two_sided() {
             // For true portals, seg direction selects front/back sidedef.
@@ -623,21 +620,21 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
             } else {
                 linedef.right_sidedef
             };
-            let preferred_sd = if preferred != 0xFFFF {
+            let preferred_sd = if preferred == 0xFFFF {
+                None
+            } else {
                 level.sidedefs.get(preferred as usize)
-            } else {
-                None
             };
-            let opposite_sd = if opposite != 0xFFFF {
-                level.sidedefs.get(opposite as usize)
-            } else {
+            let opposite_sd = if opposite == 0xFFFF {
                 None
+            } else {
+                level.sidedefs.get(opposite as usize)
             };
 
             match (preferred_sd, opposite_sd) {
                 (Some(psd), Some(osd)) => {
-                    let preferred_drawable = !is_no_texture(&psd.middle_texture);
-                    let opposite_drawable = !is_no_texture(&osd.middle_texture);
+                    let preferred_drawable = !is_no_texture(psd.middle_texture);
+                    let opposite_drawable = !is_no_texture(osd.middle_texture);
                     if preferred_drawable || !opposite_drawable {
                         psd
                     } else {
@@ -649,9 +646,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 (None, None) => continue,
             }
         };
-        let sector = match level.sectors.get(sidedef.sector as usize) {
-            Some(s) => s,
-            None => continue,
+        let Some(sector) = level.sectors.get(sidedef.sector as usize) else {
+            continue;
         };
 
         let floor_h = sector.floor_height.to_int();
@@ -671,13 +667,13 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
             } else {
                 linedef.right_sidedef
             };
-            if back_sidedef_idx != 0xFFFF {
+            if back_sidedef_idx == 0xFFFF {
+                None
+            } else {
                 level
                     .sidedefs
                     .get(back_sidedef_idx as usize)
                     .and_then(|sd| level.sectors.get(sd.sector as usize))
-            } else {
-                None
             }
         } else {
             None
@@ -688,17 +684,16 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         // Clip to full view frustum (near + left/right FOV planes).
         // This bounds span_w to ≤ SCREEN_W, preventing texture warp when
         // a wall vertex passes close to or behind the near plane.
-        let clipped = match clip_seg_to_view_frustum(vx1, vy1, vx2, vy2) {
-            Some(c) => c,
-            None => continue,
+        let Some(clipped) = clip_seg_to_view_frustum(vx1, vy1, vx2, vy2) else {
+            continue;
         };
         let (vx1, vy1, vx2, vy2) = clipped;
 
         // Project to screen columns.
         // vy is the right-lateral component (positive = to the player's right),
         // so sx = HALF_W + FOCAL_LEN * vy / vx maps right-side geometry to right columns.
-        let sx1 = HALF_W as i64 + (FOCAL_LEN as i64 * vy1) / vx1.max(1);
-        let sx2 = HALF_W as i64 + (FOCAL_LEN as i64 * vy2) / vx2.max(1);
+        let sx1 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy1) / vx1.max(1);
+        let sx2 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy2) / vx2.max(1);
 
         let (sx_left, vx_left, sx_right, vx_right) = if sx1 <= sx2 {
             (sx1, vx1, sx2, vx2)
@@ -719,8 +714,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         // Precompute seg world length for texture UV (hoisted outside column loop).
         let v1_pos = &level.vertexes[seg.from_vertex as usize];
         let v2_pos = &level.vertexes[seg.to_vertex as usize];
-        let seg_dx = (v2_pos.x as f32) - (v1_pos.x as f32);
-        let seg_dy = (v2_pos.y as f32) - (v1_pos.y as f32);
+        let seg_dx = f32::from(v2_pos.x) - f32::from(v1_pos.x);
+        let seg_dy = f32::from(v2_pos.y) - f32::from(v1_pos.y);
         let seg_world_len = (seg_dx * seg_dx + seg_dy * seg_dy).sqrt();
 
         for x in col_start..=col_end {
@@ -741,7 +736,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                             .max(1.0);
                         t_screen * (vx_right as f32) / denom
                     });
-            let u_world = seg.offset as f32 + sidedef.x_offset as f32 + wall_s * seg_world_len;
+            let u_world =
+                f32::from(seg.offset) + f32::from(sidedef.x_offset) + wall_s * seg_world_len;
 
             if clip_top > clip_bot {
                 continue;
@@ -774,19 +770,17 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 }
                 // Compute screen-space positions of the back sector's ceiling/floor
                 // directly against camera height, then clamp to the front wall span.
-                let (screen_back_ceil, screen_back_floor) = if let Some(bs) = back_sector {
-                    let bc = bs.ceil_height.to_int();
-                    let bf = bs.floor_height.to_int();
-                    let mut sb_ceil = project_wall_y(bc - view_z, scale);
-                    let mut sb_floor = project_wall_y(bf - view_z, scale);
-                    if sb_ceil > sb_floor {
-                        core::mem::swap(&mut sb_ceil, &mut sb_floor);
-                    }
-                    (sb_ceil.clamp(w_top, w_bot), sb_floor.clamp(w_top, w_bot))
-                } else {
-                    // No back sector — treat as fully closed (no portal opening).
-                    (w_top, w_bot)
-                };
+                let (screen_back_ceil, screen_back_floor) =
+                    back_sector.map_or((w_top, w_bot), |bs| {
+                        let bc = bs.ceil_height.to_int();
+                        let bf = bs.floor_height.to_int();
+                        let mut sb_ceil = project_wall_y(bc - view_z, scale);
+                        let mut sb_floor = project_wall_y(bf - view_z, scale);
+                        if sb_ceil > sb_floor {
+                            core::mem::swap(&mut sb_ceil, &mut sb_floor);
+                        }
+                        (sb_ceil.clamp(w_top, w_bot), sb_floor.clamp(w_top, w_bot))
+                    });
 
                 // Narrow the wall drawing window for farther geometry to this
                 // portal opening so solid walls behind do not leak outside it.
@@ -952,17 +946,18 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 if has_upper
                     && upper_draw_top <= upper_draw_bot
                     && !skip_upper_for_sky
-                    && !is_no_texture(&sidedef.upper_texture)
+                    && !is_no_texture(sidedef.upper_texture)
                 {
                     // Per-column colormap: front sector light + distance attenuation.
                     let col_dist = depth_i32 as f32;
-                    let wall_cm: &[u8; 256] = if let Some(override_cm) = fixed_colormap {
-                        override_cm
-                    } else {
-                        colormap
-                            .map(|c| light_params.get_wall_colormap(col_dist, x, c))
-                            .unwrap_or(&IDENTITY_COLORMAP)
-                    };
+                    let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
+                        || {
+                            colormap.map_or(&IDENTITY_COLORMAP, |c| {
+                                light_params.get_wall_colormap(col_dist, x, c)
+                            })
+                        },
+                        |override_cm| override_cm,
+                    );
 
                     if let Some(cache) = tex_cache {
                         let upper_name = anim.map_or(sidedef.upper_texture, |a| {
@@ -1023,17 +1018,18 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 let lower_draw_bot = w_bot.min(clip_bot);
                 if has_lower
                     && lower_draw_top <= lower_draw_bot
-                    && !is_no_texture(&sidedef.lower_texture)
+                    && !is_no_texture(sidedef.lower_texture)
                 {
                     // Per-column colormap: front sector light + distance attenuation.
                     let col_dist = depth_i32 as f32;
-                    let wall_cm: &[u8; 256] = if let Some(override_cm) = fixed_colormap {
-                        override_cm
-                    } else {
-                        colormap
-                            .map(|c| light_params.get_wall_colormap(col_dist, x, c))
-                            .unwrap_or(&IDENTITY_COLORMAP)
-                    };
+                    let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
+                        || {
+                            colormap.map_or(&IDENTITY_COLORMAP, |c| {
+                                light_params.get_wall_colormap(col_dist, x, c)
+                            })
+                        },
+                        |override_cm| override_cm,
+                    );
 
                     if let Some(cache) = tex_cache {
                         let lower_name = anim.map_or(sidedef.lower_texture, |a| {
@@ -1079,13 +1075,14 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     } else {
                         // No tex_cache — flat-shade fallback.
                         let base_color = 32u8;
-                        let wall_cm: &[u8; 256] = if let Some(override_cm) = fixed_colormap {
-                            override_cm
-                        } else {
-                            colormap
-                                .map(|c| light_params.get_wall_colormap(col_dist, x, c))
-                                .unwrap_or(&IDENTITY_COLORMAP)
-                        };
+                        let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
+                            || {
+                                colormap.map_or(&IDENTITY_COLORMAP, |c| {
+                                    light_params.get_wall_colormap(col_dist, x, c)
+                                })
+                            },
+                            |override_cm| override_cm,
+                        );
                         let shaded = wall_cm[base_color as usize];
                         fb.draw_column(x, lower_draw_top as usize, lower_draw_bot as usize, shaded);
                     }
@@ -1097,15 +1094,16 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 });
                 let mid_draw_top = w_top.max(clip_top);
                 let mid_draw_bot = w_bot.min(clip_bot);
-                if !is_no_texture(&mid_name) && mid_draw_top <= mid_draw_bot {
+                if !is_no_texture(mid_name) && mid_draw_top <= mid_draw_bot {
                     let col_dist = depth_i32 as f32;
-                    let wall_cm: &[u8; 256] = if let Some(override_cm) = fixed_colormap {
-                        override_cm
-                    } else {
-                        colormap
-                            .map(|c| light_params.get_wall_colormap(col_dist, x, c))
-                            .unwrap_or(&IDENTITY_COLORMAP)
-                    };
+                    let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
+                        || {
+                            colormap.map_or(&IDENTITY_COLORMAP, |c| {
+                                light_params.get_wall_colormap(col_dist, x, c)
+                            })
+                        },
+                        |override_cm| override_cm,
+                    );
                     if let Some(cache) = tex_cache
                         && let Some(tex) = cache.get(&mid_name)
                     {
@@ -1225,13 +1223,14 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
 
                 // Per-column colormap: distance-attenuated from sector light.
                 let col_dist = depth_f32;
-                let wall_cm: &[u8; 256] = if let Some(override_cm) = fixed_colormap {
-                    override_cm
-                } else {
-                    colormap
-                        .map(|c| light_params.get_wall_colormap(col_dist, x, c))
-                        .unwrap_or(&IDENTITY_COLORMAP)
-                };
+                let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
+                    || {
+                        colormap.map_or(&IDENTITY_COLORMAP, |c| {
+                            light_params.get_wall_colormap(col_dist, x, c)
+                        })
+                    },
+                    |override_cm| override_cm,
+                );
 
                 // Draw the wall column — textured if a TextureCache is available.
                 let mut drew_textured = false;
@@ -1338,7 +1337,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     // Visplanes were built inline during the wall pass (Steps 3-4).
     // Each visplane already has correct per-column top/bottom bounds,
     // so no additional clip_plane_span_runs pass is needed.
-    if flat_cache.is_none() {
+    let Some(cache) = flat_cache else {
         return RenderOut {
             z_buf,
             clip_top: wall_clip_top,
@@ -1349,8 +1348,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
             clip_bot_history: wall_clip_bot_history,
             masked_columns,
         };
-    }
-    let cache = flat_cache.unwrap();
+    };
 
     for plane in visplanes.planes() {
         let resolved = anim.map_or(plane.flat_name, |a| a.resolve_flat(&plane.flat_name));
@@ -1366,18 +1364,18 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
             }
 
             let abs_dy = dy.abs();
-            let plane_h = (plane.height - view_z).unsigned_abs() as i64;
-            let dist = (plane_h * FOCAL_LEN as i64) / abs_dy as i64;
+            let plane_h = i64::from((plane.height - view_z).unsigned_abs());
+            let dist = (plane_h * i64::from(FOCAL_LEN)) / i64::from(abs_dy);
             if dist <= 0 {
                 continue;
             }
 
-            let xstep = ((sin_i * dist) / FOCAL_LEN as i64) as i32;
-            let ystep = ((-cos_i * dist) / FOCAL_LEN as i64) as i32;
+            let xstep = ((sin_i * dist) / i64::from(FOCAL_LEN)) as i32;
+            let ystep = ((-cos_i * dist) / i64::from(FOCAL_LEN)) as i32;
 
-            let world_x_centre = (player_x as i64) * 65536 + (cos_i * dist);
-            let world_y_centre = (player_y as i64) * 65536 + (sin_i * dist);
-            let offset = (-(HALF_W as i64) * dist) / FOCAL_LEN as i64;
+            let world_x_centre = i64::from(player_x) * 65536 + (cos_i * dist);
+            let world_y_centre = i64::from(player_y) * 65536 + (sin_i * dist);
+            let offset = (-i64::from(HALF_W) * dist) / i64::from(FOCAL_LEN);
             let world_x_left_fp = world_x_centre + sin_i * offset;
             let world_y_left_fp = world_y_centre - cos_i * offset;
 
@@ -1390,13 +1388,14 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
             let base_xfrac = init_xfrac.wrapping_add(xstep_u.wrapping_mul(steps));
             let base_yfrac = init_yfrac.wrapping_add(ystep_u.wrapping_mul(steps));
 
-            let span_cm: &[u8; 256] = if let Some(override_cm) = fixed_colormap {
-                override_cm
-            } else {
-                colormap
-                    .map(|c| flat_lp.get_flat_colormap(dist as f32, c))
-                    .unwrap_or(&IDENTITY_COLORMAP)
-            };
+            let span_cm: &[u8; 256] = fixed_colormap.map_or_else(
+                || {
+                    colormap.map_or(&IDENTITY_COLORMAP, |c| {
+                        flat_lp.get_flat_colormap(dist as f32, c)
+                    })
+                },
+                |override_cm| override_cm,
+            );
 
             let params = DrawSpanParams {
                 y: span.y,
@@ -3488,7 +3487,7 @@ mod tests {
             // table. At a texel boundary the two legitimately pick adjacent
             // columns, so allow a ±1 texture-column difference (mod 64) — this
             // is what vanilla Doom itself renders.
-            let actual_index = (actual as i32 - 1).rem_euclid(64);
+            let actual_index = (i32::from(actual) - 1).rem_euclid(64);
             let exp_index = expected_index as i32;
             let delta = (actual_index - exp_index).rem_euclid(64);
             let within_one = delta <= 1 || delta >= 63;
@@ -3621,7 +3620,7 @@ mod tests {
         );
     }
 
-    /// Passing a FlatCache with a known flat renders textured pixels into
+    /// Passing a `FlatCache` with a known flat renders textured pixels into
     /// the floor region without panicking.
     #[test]
     fn test_render_level_with_flat_cache_smoke() {
@@ -3709,8 +3708,8 @@ mod tests {
         doom_types::Bam::init_trig_tables();
     }
 
-    /// A two-sided seg with front_ceil > back_ceil produces pixels in the
-    /// upper band (w_top .. screen_back_ceil).
+    /// A two-sided seg with `front_ceil` > `back_ceil` produces pixels in the
+    /// upper band (`w_top` .. `screen_back_ceil`).
     ///
     /// Setup:
     ///   front sector: floor=0, ceil=128
@@ -3718,8 +3717,8 @@ mod tests {
     ///
     /// Player at (0, 0), wall at y=128.  ANG90 = North (+Y) so the player
     /// faces the wall at y=128.
-    /// The center column (x=160) should have some opaque pixels between w_top
-    /// and the projected back_ceil position.
+    /// The center column (x=160) should have some opaque pixels between `w_top`
+    /// and the projected `back_ceil` position.
     #[test]
     fn test_two_sided_seg_draws_upper_band() {
         use doom_types::ANG90;
@@ -3754,15 +3753,15 @@ mod tests {
         );
     }
 
-    /// The portal opening for a two-sided seg causes wall_top[x] and wall_bot[x]
+    /// The portal opening for a two-sided seg causes `wall_top`[x] and `wall_bot`[x]
     /// to be set to the portal opening bounds — not the full front-sector span.
     ///
     /// This means the floor/ceiling spans can fill through the portal.
     ///
-    /// We verify this by checking that wall_top < HALF_H and wall_bot > HALF_H
+    /// We verify this by checking that `wall_top` < `HALF_H` and `wall_bot` > `HALF_H`
     /// does NOT hold for the portal center column when the back sector is inset
     /// (which would mean the column is fully blocked by the wall).  Instead,
-    /// wall_top and wall_bot should reflect only the opaque bands.
+    /// `wall_top` and `wall_bot` should reflect only the opaque bands.
     ///
     /// Concretely: with front floor=0/ceil=128 and back floor=32/ceil=96,
     /// the portal opening occupies the middle of the view.  After render,
@@ -4042,13 +4041,13 @@ mod tests {
         let angle = ANG90;
         let cos_a = angle.cos();
         let sin_a = angle.sin();
-        let cos_i = cos_a.0 as i64;
-        let sin_i = sin_a.0 as i64;
+        let cos_i = i64::from(cos_a.0);
+        let sin_i = i64::from(sin_a.0);
 
-        let dx1 = v1.x as i64;
-        let dy1 = v1.y as i64;
-        let dx2 = v2.x as i64;
-        let dy2 = v2.y as i64;
+        let dx1 = i64::from(v1.x);
+        let dy1 = i64::from(v1.y);
+        let dx2 = i64::from(v2.x);
+        let dy2 = i64::from(v2.y);
         let vx1 = (dx1 * cos_i + dy1 * sin_i) >> 16;
         let vy1 = (dx1 * sin_i - dy1 * cos_i) >> 16;
         let vx2 = (dx2 * cos_i + dy2 * sin_i) >> 16;
@@ -4056,8 +4055,8 @@ mod tests {
         let (vx1, vy1, vx2, vy2) =
             crate::clip::clip_seg_to_view_frustum(vx1, vy1, vx2, vy2).expect("wall visible");
 
-        let sx1 = HALF_W as i64 + (FOCAL_LEN as i64 * vy1) / vx1.max(1);
-        let sx2 = HALF_W as i64 + (FOCAL_LEN as i64 * vy2) / vx2.max(1);
+        let sx1 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy1) / vx1.max(1);
+        let sx2 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy2) / vx2.max(1);
         let (sx_left, sx_right) = if sx1 <= sx2 { (sx1, sx2) } else { (sx2, sx1) };
         let col_start = sx_left.max(0).min((SCREEN_W - 1) as i64) as usize;
         let col_end = sx_right.max(0).min((SCREEN_W - 1) as i64) as usize;
@@ -4129,12 +4128,12 @@ mod tests {
         let angle = ANG90;
         let cos_a = angle.cos();
         let sin_a = angle.sin();
-        let cos_i = cos_a.0 as i64;
-        let sin_i = sin_a.0 as i64;
-        let dx1 = v1.x as i64;
-        let dy1 = v1.y as i64;
-        let dx2 = v2.x as i64;
-        let dy2 = v2.y as i64;
+        let cos_i = i64::from(cos_a.0);
+        let sin_i = i64::from(sin_a.0);
+        let dx1 = i64::from(v1.x);
+        let dy1 = i64::from(v1.y);
+        let dx2 = i64::from(v2.x);
+        let dy2 = i64::from(v2.y);
         let vx1 = (dx1 * cos_i + dy1 * sin_i) >> 16;
         let vy1 = (dx1 * sin_i - dy1 * cos_i) >> 16;
         let vx2 = (dx2 * cos_i + dy2 * sin_i) >> 16;
@@ -4142,8 +4141,8 @@ mod tests {
         let (vx1, vy1, vx2, vy2) =
             crate::clip::clip_seg_to_view_frustum(vx1, vy1, vx2, vy2).expect("wall visible");
 
-        let sx1 = HALF_W as i64 + (FOCAL_LEN as i64 * vy1) / vx1.max(1);
-        let sx2 = HALF_W as i64 + (FOCAL_LEN as i64 * vy2) / vx2.max(1);
+        let sx1 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy1) / vx1.max(1);
+        let sx2 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy2) / vx2.max(1);
         let (sx_left, sx_right) = if sx1 <= sx2 { (sx1, sx2) } else { (sx2, sx1) };
         let col_start = sx_left.max(0).min((SCREEN_W - 1) as i64) as usize;
         let col_end = sx_right.max(0).min((SCREEN_W - 1) as i64) as usize;
@@ -4448,9 +4447,7 @@ mod tests {
             .find(|&y| y < portal_top || y > portal_bot);
         assert!(
             leaked.is_none(),
-            "far wall leaked outside portal window {:?}; first leaked row: {:?}",
-            wall_rows,
-            leaked
+            "far wall leaked outside portal window {wall_rows:?}; first leaked row: {leaked:?}"
         );
     }
 
@@ -4557,13 +4554,13 @@ mod tests {
         let angle = ANG90 - ANG45;
         let cos_a = angle.cos();
         let sin_a = angle.sin();
-        let cos_i = cos_a.0 as i64;
-        let sin_i = sin_a.0 as i64;
+        let cos_i = i64::from(cos_a.0);
+        let sin_i = i64::from(sin_a.0);
 
-        let dx1 = v1.x as i64;
-        let dy1 = v1.y as i64;
-        let dx2 = v2.x as i64;
-        let dy2 = v2.y as i64;
+        let dx1 = i64::from(v1.x);
+        let dy1 = i64::from(v1.y);
+        let dx2 = i64::from(v2.x);
+        let dy2 = i64::from(v2.y);
 
         let vx1 = (dx1 * cos_i + dy1 * sin_i) >> 16;
         let vy1 = (dx1 * sin_i - dy1 * cos_i) >> 16;
@@ -4572,8 +4569,8 @@ mod tests {
         let (vx1, vy1, vx2, vy2) =
             crate::clip::clip_seg_to_view_frustum(vx1, vy1, vx2, vy2).expect("wall visible");
 
-        let sx1 = HALF_W as i64 + (FOCAL_LEN as i64 * vy1) / vx1.max(1);
-        let sx2 = HALF_W as i64 + (FOCAL_LEN as i64 * vy2) / vx2.max(1);
+        let sx1 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy1) / vx1.max(1);
+        let sx2 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy2) / vx2.max(1);
         let (sx_left, sx_right) = if sx1 <= sx2 { (sx1, sx2) } else { (sx2, sx1) };
         let col_start = sx_left.max(0).min((SCREEN_W - 1) as i64) as usize;
         let col_end = sx_right.max(0).min((SCREEN_W - 1) as i64) as usize;
@@ -4630,13 +4627,13 @@ mod tests {
         let angle = ANG90;
         let cos_a = angle.cos();
         let sin_a = angle.sin();
-        let cos_i = cos_a.0 as i64;
-        let sin_i = sin_a.0 as i64;
+        let cos_i = i64::from(cos_a.0);
+        let sin_i = i64::from(sin_a.0);
 
-        let dx1 = v1.x as i64;
-        let dy1 = v1.y as i64;
-        let dx2 = v2.x as i64;
-        let dy2 = v2.y as i64;
+        let dx1 = i64::from(v1.x);
+        let dy1 = i64::from(v1.y);
+        let dx2 = i64::from(v2.x);
+        let dy2 = i64::from(v2.y);
 
         let vx1 = (dx1 * cos_i + dy1 * sin_i) >> 16;
         let vy1 = (dx1 * sin_i - dy1 * cos_i) >> 16;
@@ -4645,8 +4642,8 @@ mod tests {
         let (vx1, vy1, vx2, vy2) =
             crate::clip::clip_seg_to_view_frustum(vx1, vy1, vx2, vy2).expect("wall visible");
 
-        let sx1 = HALF_W as i64 + (FOCAL_LEN as i64 * vy1) / vx1.max(1);
-        let sx2 = HALF_W as i64 + (FOCAL_LEN as i64 * vy2) / vx2.max(1);
+        let sx1 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy1) / vx1.max(1);
+        let sx2 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy2) / vx2.max(1);
         let (sx_left, sx_right) = if sx1 <= sx2 { (sx1, sx2) } else { (sx2, sx1) };
         let col_start = sx_left.max(0).min((SCREEN_W - 1) as i64) as usize;
         let col_end = sx_right.max(0).min((SCREEN_W - 1) as i64) as usize;
@@ -4803,9 +4800,7 @@ mod tests {
             .find(|&y| y < portal_top || y > portal_bot);
         assert!(
             leaked.is_none(),
-            "reversed subsector seg order leaked far wall outside portal window {:?}; first leaked row: {:?}",
-            wall_rows,
-            leaked
+            "reversed subsector seg order leaked far wall outside portal window {wall_rows:?}; first leaked row: {leaked:?}"
         );
     }
 
@@ -5124,7 +5119,7 @@ mod tests {
         }
     }
 
-    /// Build a ColormapCache where row N maps every pixel to N.
+    /// Build a `ColormapCache` where row N maps every pixel to N.
     /// This lets us detect which colormap row was used.
     fn make_test_colormap() -> ColormapCache {
         use crate::colormap::{COLORMAP_ROWS, COLORMAP_SIZE};
@@ -5148,7 +5143,7 @@ mod tests {
         ColormapCache::from_test_data(data)
     }
 
-    /// Build a ColormapCache where row 0 is identity and row N darkens
+    /// Build a `ColormapCache` where row 0 is identity and row N darkens
     /// (maps value `v` to `v.saturating_sub(N * 4)`).
     fn make_darkening_colormap() -> ColormapCache {
         use crate::colormap::{COLORMAP_ROWS, COLORMAP_SIZE};
@@ -5337,12 +5332,11 @@ mod tests {
         // Background pixels are NOT affected by the colormap (they are drawn before walls).
         // Just verify the wall region (center column) contains 0.
         let cx = HALF_W as usize;
-        let wall_pixels: Vec<u8> = (0..SCREEN_H)
-            .filter_map(|y| fb.get_pixel(cx, y))
-            .filter(|&px| px == 0)
-            .collect();
+
         assert!(
-            !wall_pixels.is_empty(),
+            (0..SCREEN_H)
+                .filter_map(|y| fb.get_pixel(cx, y))
+                .any(|px| px == 0),
             "light=255 should use colormap row 0 (maps all to 0)"
         );
     }
@@ -5584,7 +5578,7 @@ mod tests {
             );
 
             // Sum of all pixel values — brighter scenes should have higher sums.
-            let sum: u64 = fb.data.iter().map(|&px| px as u64).sum();
+            let sum: u64 = fb.data.iter().map(|&px| u64::from(px)).sum();
             if light < 255 {
                 assert!(
                     sum <= prev_sum,
@@ -5951,7 +5945,7 @@ mod tests {
                 None,
                 false,
             );
-            fb.data.iter().map(|&px| px as u64).sum::<u64>()
+            fb.data.iter().map(|&px| u64::from(px)).sum::<u64>()
         };
 
         let mid_sum = {
@@ -5970,7 +5964,7 @@ mod tests {
                 None,
                 false,
             );
-            fb.data.iter().map(|&px| px as u64).sum::<u64>()
+            fb.data.iter().map(|&px| u64::from(px)).sum::<u64>()
         };
 
         let dark_sum = {
@@ -5989,7 +5983,7 @@ mod tests {
                 None,
                 false,
             );
-            fb.data.iter().map(|&px| px as u64).sum::<u64>()
+            fb.data.iter().map(|&px| u64::from(px)).sum::<u64>()
         };
 
         // Mid should be between bright and dark.

@@ -19,6 +19,7 @@ pub struct Framebuffer {
 
 impl Framebuffer {
     /// Create a new framebuffer filled with palette index 0 (black).
+    #[must_use]
     pub fn new() -> Self {
         Self {
             data: Box::new([0u8; FB_SIZE]),
@@ -26,11 +27,13 @@ impl Framebuffer {
     }
 
     /// Width in pixels.
+    #[must_use]
     pub const fn width() -> usize {
         FB_WIDTH
     }
 
     /// Height in pixels.
+    #[must_use]
     pub const fn height() -> usize {
         FB_HEIGHT
     }
@@ -51,6 +54,7 @@ impl Framebuffer {
 
     /// Retrieves the mapped palette color index at the given coordinate. Returns `None` if the requested pixel falls outside the active rendering bounds.
     #[inline]
+    #[must_use]
     pub fn get_pixel(&self, x: usize, y: usize) -> Option<u8> {
         if x < FB_WIDTH && y < FB_HEIGHT {
             Some(self.data[y * FB_WIDTH + x])
@@ -108,8 +112,8 @@ impl Framebuffer {
     /// `V_DrawPatch`.  The actual top-left pixel is `(x - left_offset, y - top_offset)`.
     /// Use this for all WAD-coordinate draws (menus, status bar, overlays).
     pub fn draw_patch_vanilla(&mut self, x: i32, y: i32, patch: &PatchImage) {
-        let ox = x - patch.left_offset as i32;
-        let oy = y - patch.top_offset as i32;
+        let ox = x - i32::from(patch.left_offset);
+        let oy = y - i32::from(patch.top_offset);
         self.draw_patch(ox, oy, patch);
     }
 
@@ -127,7 +131,7 @@ impl Framebuffer {
             let px = px as usize;
             for post in posts {
                 for (row, &color) in post.pixels.iter().enumerate() {
-                    let py = y + post.y_offset as i32 + row as i32;
+                    let py = y + i32::from(post.y_offset) + row as i32;
                     if py >= 0 && py < FB_HEIGHT as i32 {
                         self.data[py as usize * FB_WIDTH + px] = color;
                     }
@@ -139,12 +143,13 @@ impl Framebuffer {
     /// Draw a patch centered horizontally at the given `y` coordinate (vanilla origin).
     pub fn draw_patch_centered(&mut self, y: i32, patch: &PatchImage) {
         // Center visually: origin x = center + left_offset so actual draw = center.
-        let x = (FB_WIDTH as i32 - patch.width as i32) / 2 + patch.left_offset as i32;
+        let x = (FB_WIDTH as i32 - i32::from(patch.width)) / 2 + i32::from(patch.left_offset);
         self.draw_patch_vanilla(x, y, patch);
     }
 
     /// Return an immutable view of the raw pixel data.
     #[inline]
+    #[must_use]
     pub fn as_slice(&self) -> &[u8] {
         self.data.as_slice()
     }
@@ -158,7 +163,7 @@ impl Default for Framebuffer {
 
 impl core::fmt::Debug for Framebuffer {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "Framebuffer({}×{})", FB_WIDTH, FB_HEIGHT)
+        write!(f, "Framebuffer({FB_WIDTH}×{FB_HEIGHT})")
     }
 }
 

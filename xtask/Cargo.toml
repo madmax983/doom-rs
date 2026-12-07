@@ -1,0 +1,14 @@
+[package]
+name = "xtask"
+description = "Repository automation for doom-rs: the CI gates, runnable locally via `cargo xtask`."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+smop = { version = "0.4", default-features = false, features = ["sh", "fs", "path"] }
+
+[lints]
+workspace = true

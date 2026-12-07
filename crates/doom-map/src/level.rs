@@ -13,7 +13,7 @@
 //! - All linedef vertex refs in bounds
 //! - Two-sided flag ↔ both sidedefs valid
 //! - All sidedef sector refs in bounds
-//! - Reject size matches N_SECTORS²
+//! - Reject size matches `N_SECTORS²`
 //!
 //! The right_sidedef-always-valid invariant is logged but not hard-errored
 //! because a handful of commercial PWADs violate it (vanilla does allow it
@@ -327,8 +327,8 @@ impl Level {
                     })?;
                 if udmf.namespace != "doom" {
                     return Err(LevelError::UnsupportedUdmfNamespace {
-                        map: name.clone(),
-                        namespace: udmf.namespace.clone(),
+                        map: name,
+                        namespace: udmf.namespace,
                         detail: unsupported_udmf_namespace_detail(&group),
                     });
                 }
@@ -337,26 +337,40 @@ impl Level {
                     source: e,
                 })?;
 
-                let seg_lump = group.find_lump("SEGS").ok_or(LevelError::MissingLump {
-                    map: name.clone(),
-                    lump: "SEGS",
-                })?;
-                let ssector_lump = group.find_lump("SSECTORS").ok_or(LevelError::MissingLump {
-                    map: name.clone(),
-                    lump: "SSECTORS",
-                })?;
-                let node_lump = group.find_lump("NODES").ok_or(LevelError::MissingLump {
-                    map: name.clone(),
-                    lump: "NODES",
-                })?;
-                let reject_lump = group.find_lump("REJECT").ok_or(LevelError::MissingLump {
-                    map: name.clone(),
-                    lump: "REJECT",
-                })?;
-                let blockmap_lump = group.find_lump("BLOCKMAP").ok_or(LevelError::MissingLump {
-                    map: name.clone(),
-                    lump: "BLOCKMAP",
-                })?;
+                let seg_lump = group
+                    .find_lump("SEGS")
+                    .ok_or_else(|| LevelError::MissingLump {
+                        map: name.clone(),
+                        lump: "SEGS",
+                    })?;
+                let ssector_lump =
+                    group
+                        .find_lump("SSECTORS")
+                        .ok_or_else(|| LevelError::MissingLump {
+                            map: name.clone(),
+                            lump: "SSECTORS",
+                        })?;
+                let node_lump =
+                    group
+                        .find_lump("NODES")
+                        .ok_or_else(|| LevelError::MissingLump {
+                            map: name.clone(),
+                            lump: "NODES",
+                        })?;
+                let reject_lump =
+                    group
+                        .find_lump("REJECT")
+                        .ok_or_else(|| LevelError::MissingLump {
+                            map: name.clone(),
+                            lump: "REJECT",
+                        })?;
+                let blockmap_lump =
+                    group
+                        .find_lump("BLOCKMAP")
+                        .ok_or_else(|| LevelError::MissingLump {
+                            map: name.clone(),
+                            lump: "BLOCKMAP",
+                        })?;
 
                 let segs = Seg::parse_lump(wad.lump_data(seg_lump)).map_err(|e| {
                     LevelError::ParseError {
@@ -431,7 +445,7 @@ impl Level {
             for v in [ld.from_vertex as usize, ld.to_vertex as usize] {
                 if v >= n_verts {
                     return Err(LevelError::LindefVertexOutOfBounds {
-                        map: name.clone(),
+                        map: name,
                         idx: i,
                         v,
                         n: n_verts,
@@ -442,10 +456,7 @@ impl Level {
 
         for (i, ld) in linedefs.iter().enumerate() {
             if ld.is_two_sided() && ld.left_sidedef == SIDEDEF_NONE {
-                return Err(LevelError::TwoSidedMissingLeft {
-                    map: name.clone(),
-                    idx: i,
-                });
+                return Err(LevelError::TwoSidedMissingLeft { map: name, idx: i });
             }
         }
 
@@ -453,7 +464,7 @@ impl Level {
         for (i, sd) in sidedefs.iter().enumerate() {
             if sd.sector as usize >= n_sectors {
                 return Err(LevelError::SidedefSectorOutOfBounds {
-                    map: name.clone(),
+                    map: name,
                     idx: i,
                     s: sd.sector as usize,
                     n: n_sectors,
@@ -482,6 +493,7 @@ impl Level {
     /// Panics if the BSP invariant is violated post-load, which indicates a
     /// memory corruption or bug because it was successfully validated
     /// upon map load.
+    #[must_use]
     pub fn bsp(&self) -> BspTree<'_> {
         // Already validated at load time, so this cannot fail.
         BspTree::validate(&self.nodes, &self.ssectors, self.segs.len())
@@ -620,7 +632,7 @@ mod tests {
     /// - 4 linedefs (one-sided square)
     /// - 4 sidedefs (all facing into the sector)
     /// - 1 thing (player 1 start)
-    /// - 1 ssector covering 1 seg  ← ensures N_SSECTORS(1) == N_NODES(0) + 1
+    /// - 1 ssector covering 1 seg  ← ensures `N_SSECTORS(1)` == `N_NODES(0)` + 1
     /// - 0 nodes (trivial BSP: single subsector)
     /// - 1 seg
     fn build_minimal_wad_bytes() -> Vec<u8> {

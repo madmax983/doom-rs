@@ -15,8 +15,8 @@ use doom_types::limits::{FB_HEIGHT, FB_SIZE, FB_WIDTH};
 /// This mirrors vanilla Doom's `M_Random` — a simple linear congruential
 /// generator that is independent of the game-state deterministic `P_Random`.
 #[inline]
-fn wipe_random(seed: &mut u32) -> u32 {
-    *seed = seed.wrapping_mul(1103515245).wrapping_add(12345);
+const fn wipe_random(seed: &mut u32) -> u32 {
+    *seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
     (*seed >> 16) & 0x7FFF
 }
 
@@ -44,11 +44,13 @@ impl ScreenWipe {
     /// random stagger pattern.  Column 0 gets a random negative offset in
     /// `[-15, 0]`, and each subsequent column is the previous offset plus
     /// a random delta in `{-1, 0, 1}`, clamped to `[-15, 0]`.
+    #[must_use]
     pub fn new(start: &[u8; FB_SIZE], end: &[u8; FB_SIZE]) -> Self {
         Self::with_seed(start, end, 1)
     }
 
     /// Create a new screen wipe with a specific PRNG seed (for determinism in tests).
+    #[must_use]
     pub fn with_seed(start: &[u8; FB_SIZE], end: &[u8; FB_SIZE], seed: u32) -> Self {
         let mut rng_seed = seed;
         let mut y_offsets = [0i32; FB_WIDTH];
@@ -149,12 +151,14 @@ impl ScreenWipe {
     }
 
     /// Whether the wipe transition is complete.
-    pub fn is_done(&self) -> bool {
+    #[must_use]
+    pub const fn is_done(&self) -> bool {
         self.done
     }
 
     /// Read-only access to column offsets (for testing/debugging).
-    pub fn y_offsets(&self) -> &[i32; FB_WIDTH] {
+    #[must_use]
+    pub const fn y_offsets(&self) -> &[i32; FB_WIDTH] {
         &self.y_offsets
     }
 }

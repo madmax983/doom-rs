@@ -11,6 +11,7 @@ use crate::{Level, export_map_to_svg};
 /// This generates a single HTML file containing an interactive visual
 /// representation of the map (using embedded SVG) alongside a dashboard
 /// of statistics about the map's geometry, entities, and environment.
+#[must_use]
 pub fn export_map_to_html(level: &Level) -> String {
     let svg = export_map_to_svg(level);
 
@@ -39,8 +40,8 @@ pub fn export_map_to_html(level: &Level) -> String {
         max_y = max_y.max(v.y);
     }
 
-    let width = (max_x as i32).saturating_sub(min_x as i32);
-    let height = (max_y as i32).saturating_sub(min_y as i32);
+    let width = i32::from(max_x).saturating_sub(i32::from(min_x));
+    let height = i32::from(max_y).saturating_sub(i32::from(min_y));
 
     let dim_str = if level.vertexes.is_empty() {
         "0 x 0".to_string()

@@ -119,7 +119,7 @@ pub struct GameState {
     /// Set `true` once the Boss Brain's see state fires; cubes only
     /// start spawning after this flag is set.
     pub brain_awake: bool,
-    /// Spawn spot positions collected from DoomEd thing type 87.
+    /// Spawn spot positions collected from `DoomEd` thing type 87.
     pub brain_targets: Vec<(Fixed16_16, Fixed16_16)>,
     /// Round-robin index into `brain_targets` for the next cube.
     pub brain_target_index: usize,
@@ -146,6 +146,7 @@ impl GameState {
     /// 1. Spawning the player `Mobj` into `mobjslab`.
     /// 2. Setting `player.handle` to the returned handle.
     /// 3. Spawning all level actors.
+    #[must_use]
     pub fn new(level_name: &str) -> Self {
         Self {
             tic_num: 0,
@@ -176,7 +177,7 @@ impl GameState {
     /// specials have been created and before the first tic, so `tick_world` can
     /// order the sector-light thinker pass like vanilla's unified thinker list
     /// (setup monsters, then setup-time lights, then gameplay spawns).
-    pub fn freeze_thinker_setup_boundary(&mut self) {
+    pub const fn freeze_thinker_setup_boundary(&mut self) {
         self.thinker_setup_boundary = self.mobjslab.next_generation();
     }
 
@@ -239,12 +240,12 @@ impl GameState {
         // Use abs_diff and saturating_add to prevent i32 overflow
         // on extremely large ranges (e.g., i32::MIN to i32::MAX).
         let span = min.abs_diff(max).saturating_add(1);
-        let r = self.p_random() as u32;
+        let r = u32::from(self.p_random());
 
         let offset = r % span;
         // Compute securely in i64 to avoid wrapping the u32 offset into a negative i32.
-        let result = (min as i64) + (offset as i64);
-        result.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+        let result = i64::from(min) + i64::from(offset);
+        result.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
     }
 
     /// Return `p_random() as i32 - p_random() as i32`.
@@ -256,8 +257,8 @@ impl GameState {
     // Verified in proofs.rs::lemma_p_subrandom_range: the result is always in
     // [-255, 255] (both draws are bytes).
     pub fn p_subrandom(&mut self) -> i32 {
-        let a = self.p_random() as i32;
-        let b = self.p_random() as i32;
+        let a = i32::from(self.p_random());
+        let b = i32::from(self.p_random());
         a - b
     }
 
@@ -280,6 +281,7 @@ impl GameState {
     /// Returns `(0, 0)` if no `ScrollingWall` exists for this linedef.
     /// The renderer adds these offsets to the sidedef's `x_offset`/`y_offset`
     /// when drawing the wall texture.
+    #[must_use]
     pub fn get_scroll_offset(&self, linedef_index: usize) -> (i32, i32) {
         for sw in &self.movers.scrolling_walls {
             if sw.linedef_index == linedef_index {

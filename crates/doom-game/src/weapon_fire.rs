@@ -38,7 +38,7 @@ pub const AMMO_PER_SHOT: [(WeaponType, AmmoType, u32); 9] = [
 ];
 
 /// Autoaim probe range for `P_BulletSlope`: `16*64*FRACUNIT` = 1024 units.
-const BULLET_AUTOAIM_RANGE: Fixed16_16 = Fixed16_16(16 * 64 << 16);
+const BULLET_AUTOAIM_RANGE: Fixed16_16 = Fixed16_16((16 * 64) << 16);
 /// Horizontal probe step used by `P_BulletSlope` (`1<<26` BAM).
 const BULLET_AUTOAIM_SIDE_PROBE: u32 = 1 << 26;
 
@@ -49,6 +49,7 @@ const BULLET_AUTOAIM_SIDE_PROBE: u32 = 1 << 26;
 /// Return the ammo cost for `weapon` from the `AMMO_PER_SHOT` table.
 ///
 /// Returns `(AmmoType, cost)`.  Melee weapons return `(AmmoType::None, 0)`.
+#[must_use]
 pub fn weapon_ammo_cost(weapon: WeaponType) -> (AmmoType, u32) {
     for &(w, a, c) in &AMMO_PER_SHOT {
         if w == weapon {
@@ -70,12 +71,13 @@ fn has_ammo(gs: &GameState, weapon: WeaponType) -> bool {
 }
 
 #[inline]
-fn weapon_makes_noise(weapon: WeaponType) -> bool {
+const fn weapon_makes_noise(weapon: WeaponType) -> bool {
     !matches!(weapon, WeaponType::Fist)
 }
 
 /// Return the minimum number of tics before `weapon` may fire again.
-pub fn weapon_refire_tics(weapon: WeaponType) -> u8 {
+#[must_use]
+pub const fn weapon_refire_tics(weapon: WeaponType) -> u8 {
     match weapon {
         WeaponType::Fist => 12,
         WeaponType::Pistol => 14,
@@ -90,7 +92,8 @@ pub fn weapon_refire_tics(weapon: WeaponType) -> u8 {
 }
 
 /// Doom's launcher weapons require a release before the next shot.
-pub fn weapon_allows_hold_fire(weapon: WeaponType) -> bool {
+#[must_use]
+pub const fn weapon_allows_hold_fire(weapon: WeaponType) -> bool {
     !matches!(weapon, WeaponType::RocketLauncher | WeaponType::Bfg)
 }
 
@@ -140,7 +143,7 @@ fn p_gun_shot(
     slope: i32,
     level: Option<&Level>,
 ) {
-    let damage = 5 * ((gs.p_random() as i32) % 3 + 1);
+    let damage = 5 * (i32::from(gs.p_random()) % 3 + 1);
     let Some(base) = gs.mobjslab.get(source).map(|m| m.angle) else {
         return;
     };
@@ -175,10 +178,11 @@ fn face_target_after_melee(gs: &mut GameState, target_handle: MobjHandle) {
 /// Select the best available weapon when the current one runs out of ammo.
 ///
 /// Doom's priority order (highest to lowest):
-/// PlasmaRifle > SuperShotgun > Chaingun > Shotgun > Pistol > Fist/Chainsaw
+/// `PlasmaRifle` > `SuperShotgun` > Chaingun > Shotgun > Pistol > Fist/Chainsaw
 ///
 /// Returns `None` if no weapon switch is needed (current weapon is still
 /// usable).
+#[must_use]
 pub fn select_next_weapon(gs: &GameState) -> Option<WeaponType> {
     // Priority order from highest to lowest.
     const PRIORITY: [WeaponType; 9] = [
@@ -247,7 +251,7 @@ pub fn p_fire_super_shotgun(gs: &mut GameState, level: Option<&Level>) {
         return;
     };
     for _ in 0..20 {
-        let damage = 5 * ((gs.p_random() as i32) % 3 + 1);
+        let damage = 5 * (i32::from(gs.p_random()) % 3 + 1);
         // ANGLETOFINESHIFT == 19.
         let angle = Bam(base.0.wrapping_add((gs.p_subrandom() << 19) as u32));
         let slope = bulletslope.wrapping_add(gs.p_subrandom() << 5);
@@ -281,7 +285,7 @@ pub fn p_fire_fist(gs: &mut GameState, level: Option<&Level>) {
         return;
     };
 
-    let mut damage = ((gs.p_random() as i32) % 10 + 1) << 1;
+    let mut damage = (i32::from(gs.p_random()) % 10 + 1) << 1;
     if gs.player.powers[PW_STRENGTH] > 0 {
         damage *= 10;
     }
@@ -305,13 +309,21 @@ pub fn p_fire_chainsaw(gs: &mut GameState, level: Option<&Level>) {
         return;
     };
 
-    let damage = 2 * ((gs.p_random() as i32) % 10 + 1);
+    let damage = 2 * (i32::from(gs.p_random()) % 10 + 1);
     let angle = Bam(base.0.wrapping_add((gs.p_subrandom() << 18) as u32));
 
     // MELEERANGE + 1 so the puff doesn't skip the flash.
     let chainsaw_range = Fixed16_16(MELEERANGE.0 + (1 << 16));
     let slope = p_aim_line_attack(gs, handle, angle, chainsaw_range, level);
-    p_line_attack(gs, handle, angle, chainsaw_range, slope.slope, damage, level);
+    p_line_attack(
+        gs,
+        handle,
+        angle,
+        chainsaw_range,
+        slope.slope,
+        damage,
+        level,
+    );
 
     let Some(target_handle) = slope.linetarget else {
         return;
@@ -445,7 +457,7 @@ mod tests {
     use doom_types::mobj_kind::MobjKind;
     use doom_types::{Bam, Fixed16_16};
 
-    /// Build a minimal GameState with a live player Mobj at the origin.
+    /// Build a minimal `GameState` with a live player Mobj at the origin.
     fn make_game_state() -> GameState {
         let mut gs = GameState::new("test");
         let mut mo = Mobj::new(
@@ -674,7 +686,7 @@ mod tests {
         let mut min_seen = i32::MAX;
         let mut max_seen = i32::MIN;
         for _ in 0..256 {
-            let dmg = 5 * ((gs.p_random() as i32) % 3 + 1);
+            let dmg = 5 * (i32::from(gs.p_random()) % 3 + 1);
             assert!(matches!(dmg, 5 | 10 | 15), "damage must be 5, 10, or 15");
             min_seen = min_seen.min(dmg);
             max_seen = max_seen.max(dmg);
@@ -721,7 +733,10 @@ mod tests {
         p_fire_pistol(&mut refire, None);
         let refire_draws = refire.rng.index().wrapping_sub(j) & 255;
 
-        assert_eq!(acc_draws, 1, "accurate pistol shot draws only the damage byte");
+        assert_eq!(
+            acc_draws, 1,
+            "accurate pistol shot draws only the damage byte"
+        );
         assert_eq!(
             refire_draws, 3,
             "refire pistol shot also draws P_SubRandom (2 bytes)"
@@ -881,7 +896,10 @@ mod tests {
         p_fire_chaingun(&mut refire, None);
         let refire_draws = refire.rng.index().wrapping_sub(j) & 255;
 
-        assert_eq!(acc_draws, 1, "accurate chaingun shot draws only the damage byte");
+        assert_eq!(
+            acc_draws, 1,
+            "accurate chaingun shot draws only the damage byte"
+        );
         assert_eq!(
             refire_draws, 3,
             "refire chaingun shot also draws P_SubRandom (2 bytes)"
@@ -928,7 +946,7 @@ mod tests {
         let mut min_seen = i32::MAX;
         let mut max_seen = i32::MIN;
         for _ in 0..256 {
-            let dmg = ((gs.p_random() as i32) % 10 + 1) << 1;
+            let dmg = (i32::from(gs.p_random()) % 10 + 1) << 1;
             min_seen = min_seen.min(dmg);
             max_seen = max_seen.max(dmg);
         }
@@ -963,7 +981,7 @@ mod tests {
         let mut min_seen = i32::MAX;
         let mut max_seen = i32::MIN;
         for _ in 0..256 {
-            let dmg = (((gs.p_random() as i32) % 10 + 1) << 1) * 10;
+            let dmg = ((i32::from(gs.p_random()) % 10 + 1) << 1) * 10;
             min_seen = min_seen.min(dmg);
             max_seen = max_seen.max(dmg);
         }

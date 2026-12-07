@@ -38,6 +38,7 @@
 /// Doom lump names are ASCII, uppercase, null-padded to 8 bytes.  This
 /// function treats a null byte as an early terminator: `b"SKY1\0\0\0\0"`
 /// equals `b"SKY1\0XXX"`.
+#[must_use]
 pub fn names_equal(a: &[u8; 8], b: &[u8; 8]) -> bool {
     for i in 0..8 {
         let ca = a[i].to_ascii_uppercase();
@@ -87,6 +88,7 @@ pub struct AnimSequence {
 
 impl AnimSequence {
     /// Create a new animation sequence from raw 8-byte names.
+    #[must_use]
     pub fn new(names: &[[u8; 8]], tics_per_frame: u32) -> Self {
         Self {
             frames: names.to_vec(),
@@ -97,6 +99,7 @@ impl AnimSequence {
     }
 
     /// Create a new animation sequence with an explicit type.
+    #[must_use]
     pub fn with_type(names: &[[u8; 8]], tics_per_frame: u32, anim_type: AnimType) -> Self {
         Self {
             frames: names.to_vec(),
@@ -107,6 +110,7 @@ impl AnimSequence {
     }
 
     /// Returns `true` if `name` is one of the frames in this sequence.
+    #[must_use]
     pub fn contains(&self, name: &[u8; 8]) -> bool {
         self.frames.iter().any(|f| names_equal(f, name))
     }
@@ -140,6 +144,7 @@ impl Default for AnimState {
 
 impl AnimState {
     /// Build a new `AnimState` with all hardcoded Doom animation sequences.
+    #[must_use]
     pub fn new() -> Self {
         // ----- Flat animations (Doom 1 & 2) -----
         let flat_anims = vec![
@@ -326,21 +331,25 @@ impl AnimState {
     }
 
     /// Return the current tic count (for testing/debugging).
-    pub fn tic_count(&self) -> u32 {
+    #[must_use]
+    pub const fn tic_count(&self) -> u32 {
         self.tic_count
     }
 
     /// Return all animation sequences (both flat and wall).
+    #[must_use]
     pub fn sequences(&self) -> &[AnimSequence] {
         &self.sequences
     }
 
     /// Return only the flat animation sequences.
+    #[must_use]
     pub fn flat_sequences(&self) -> &[AnimSequence] {
         &self.flat_anims
     }
 
     /// Return only the wall animation sequences.
+    #[must_use]
     pub fn wall_sequences(&self) -> &[AnimSequence] {
         &self.wall_anims
     }
@@ -352,6 +361,7 @@ impl AnimState {
     /// not part of any animation, it is returned unchanged.
     ///
     /// Returns `[u8; 8]` by value (it is `Copy`) to avoid lifetime complexity.
+    #[must_use]
     pub fn resolve_flat(&self, name: &[u8; 8]) -> [u8; 8] {
         for seq in &self.flat_anims {
             if seq.contains(name) {
@@ -367,6 +377,7 @@ impl AnimState {
     ///
     /// Same logic as [`resolve_flat`](Self::resolve_flat) but searches the
     /// wall texture animation sequences instead.
+    #[must_use]
     pub fn resolve_wall(&self, name: &[u8; 8]) -> [u8; 8] {
         for seq in &self.wall_anims {
             if seq.contains(name) {
@@ -384,6 +395,7 @@ impl AnimState {
     /// This is a convenience alias for [`resolve_flat`](Self::resolve_flat)
     /// that returns a reference to the static frame name stored inside the
     /// sequence (avoiding a copy), or the input if it is not animated.
+    #[must_use]
     pub fn current_flat<'a>(&'a self, name: &'a [u8; 8]) -> &'a [u8; 8] {
         for seq in &self.flat_anims {
             if seq.contains(name) {
@@ -401,6 +413,7 @@ impl AnimState {
     ///
     /// This is a convenience alias for [`resolve_wall`](Self::resolve_wall)
     /// that returns a reference.
+    #[must_use]
     pub fn current_wall<'a>(&'a self, name: &'a [u8; 8]) -> &'a [u8; 8] {
         for seq in &self.wall_anims {
             if seq.contains(name) {
@@ -446,6 +459,7 @@ impl Default for SwitchList {
 
 impl SwitchList {
     /// Build a `SwitchList` with all standard Doom switch texture pairs.
+    #[must_use]
     pub fn new() -> Self {
         let pair_names: &[(&str, &str)] = &[
             ("SW1BRCOM", "SW2BRCOM"),
@@ -492,6 +506,7 @@ impl SwitchList {
     /// - `SW1EXIT` -> `Some(SW2EXIT)`
     /// - `SW2EXIT` -> `Some(SW1EXIT)`
     /// - Unknown   -> `None`
+    #[must_use]
     pub fn get_opposite(&self, name: &[u8; 8]) -> Option<[u8; 8]> {
         for (off, on) in &self.pairs {
             if names_equal(off, name) {
@@ -505,12 +520,14 @@ impl SwitchList {
     }
 
     /// Return the number of switch pairs.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.pairs.len()
     }
 
     /// Returns `true` if there are no switch pairs.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.pairs.is_empty()
     }
 }

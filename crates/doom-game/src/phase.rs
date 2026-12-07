@@ -4,7 +4,7 @@
 //! `TitleScreen` -> `Playing` -> `Intermission` -> `Playing` / `Finale` -> `TitleScreen`.
 //!
 //! `MapId` encodes the current map identifier and knows how to compute the
-//! next map for both Doom 1 (ExMy) and Doom 2 (MAPxx) progression.
+//! next map for both Doom 1 (`ExMy`) and Doom 2 (`MAPxx`) progression.
 
 use crate::intermission::{self, IntermissionStats};
 use crate::state::{ExitRequest, GameState};
@@ -34,8 +34,9 @@ pub struct MapId {
 }
 
 impl MapId {
-    /// Create a new MapId.
-    pub fn new(episode: u8, map: u8) -> Self {
+    /// Create a new `MapId`.
+    #[must_use]
+    pub const fn new(episode: u8, map: u8) -> Self {
         Self {
             episode,
             map,
@@ -43,8 +44,9 @@ impl MapId {
         }
     }
 
-    /// Create a Doom 2 MapId (episode is always 1).
-    pub fn doom2(map: u8) -> Self {
+    /// Create a Doom 2 `MapId` (episode is always 1).
+    #[must_use]
+    pub const fn doom2(map: u8) -> Self {
         Self {
             episode: 1,
             map,
@@ -53,6 +55,7 @@ impl MapId {
     }
 
     /// Parse a canonical map name such as `E1M1` or `MAP01`.
+    #[must_use]
     pub fn from_name(level_name: &str) -> Option<Self> {
         let upper = level_name.trim().to_ascii_uppercase();
         if let Some(rest) = upper.strip_prefix('E') {
@@ -72,7 +75,8 @@ impl MapId {
     }
 
     /// Returns `true` if this is a Doom 2 map.
-    pub fn is_doom2(&self) -> bool {
+    #[must_use]
+    pub const fn is_doom2(&self) -> bool {
         matches!(self.format, MapFormat::Doom2)
     }
 
@@ -96,7 +100,8 @@ impl MapId {
     /// - MAP31 normal -> MAP16
     /// - MAP32 normal -> MAP16
     /// - MAP30 -> None (game end)
-    pub fn next_map(&self, secret_exit: bool) -> Option<MapId> {
+    #[must_use]
+    pub fn next_map(&self, secret_exit: bool) -> Option<Self> {
         if self.is_doom2() {
             return self.next_map_doom2(secret_exit);
         }
@@ -109,19 +114,19 @@ impl MapId {
         None
     }
 
-    /// Next map for Doom 1 (ExMy format).
-    fn next_map_doom1(&self, secret_exit: bool) -> Option<MapId> {
+    /// Next map for Doom 1 (`ExMy` format).
+    fn next_map_doom1(self, secret_exit: bool) -> Option<Self> {
         let ep = self.episode;
         let map = self.map;
 
         // Secret exits: ExM3 -> ExM9
         if secret_exit && map == 3 {
-            return Some(MapId::new(ep, 9));
+            return Some(Self::new(ep, 9));
         }
 
         // ExM9 (secret level) always returns to ExM4
         if map == 9 {
-            return Some(MapId::new(ep, 4));
+            return Some(Self::new(ep, 4));
         }
 
         // ExM8 is the episode finale
@@ -131,14 +136,14 @@ impl MapId {
 
         // Normal linear progression: ExMn -> ExM(n+1)
         if (1..=7).contains(&map) {
-            return Some(MapId::new(ep, map + 1));
+            return Some(Self::new(ep, map + 1));
         }
 
         None
     }
 
-    /// Next map for Doom 2 (MAPxx format).
-    fn next_map_doom2(&self, secret_exit: bool) -> Option<MapId> {
+    /// Next map for Doom 2 (`MAPxx` format).
+    fn next_map_doom2(self, secret_exit: bool) -> Option<Self> {
         let map = self.map;
 
         // MAP30 is the final map
@@ -148,34 +153,35 @@ impl MapId {
 
         // MAP15 + secret -> MAP31
         if map == 15 && secret_exit {
-            return Some(MapId::doom2(31));
+            return Some(Self::doom2(31));
         }
 
         // MAP31 + secret -> MAP32
         if map == 31 && secret_exit {
-            return Some(MapId::doom2(32));
+            return Some(Self::doom2(32));
         }
 
         // MAP31 normal -> MAP16
         if map == 31 {
-            return Some(MapId::doom2(16));
+            return Some(Self::doom2(16));
         }
 
         // MAP32 -> MAP16
         if map == 32 {
-            return Some(MapId::doom2(16));
+            return Some(Self::doom2(16));
         }
 
         // Normal linear progression
         if (1..=29).contains(&map) {
-            return Some(MapId::doom2(map + 1));
+            return Some(Self::doom2(map + 1));
         }
 
         None
     }
 
     /// Returns `true` if this is the final map of the episode (Doom 1) or game (Doom 2).
-    pub fn is_final_map(&self) -> bool {
+    #[must_use]
+    pub const fn is_final_map(&self) -> bool {
         if self.is_doom2() {
             return self.map == 30;
         }
@@ -186,11 +192,13 @@ impl MapId {
     /// Look up the par time for this map (in tics, 35 tics = 1 second).
     ///
     /// Delegates to `intermission::par_time` using the map name.
+    #[must_use]
     pub fn par_time(&self) -> u32 {
         intermission::par_time(&self.map_name())
     }
 
     /// Return the canonical map name string (e.g., "E1M1" or "MAP01").
+    #[must_use]
     pub fn map_name(&self) -> String {
         if self.is_doom2() {
             format!("MAP{:02}", self.map)
@@ -263,7 +271,8 @@ pub struct GamePhaseController {
 
 impl GamePhaseController {
     /// Create a new controller starting in the `Playing` phase on `start_map`.
-    pub fn new(start_map: MapId) -> Self {
+    #[must_use]
+    pub const fn new(start_map: MapId) -> Self {
         Self {
             phase: GamePhase::Playing,
             current_map: start_map,
@@ -274,7 +283,8 @@ impl GamePhaseController {
     }
 
     /// Create a new controller starting at the title screen.
-    pub fn new_at_title() -> Self {
+    #[must_use]
+    pub const fn new_at_title() -> Self {
         Self {
             phase: GamePhase::TitleScreen,
             current_map: MapId::new(1, 1),
@@ -285,17 +295,20 @@ impl GamePhaseController {
     }
 
     /// Return a reference to the current game phase.
-    pub fn phase(&self) -> &GamePhase {
+    #[must_use]
+    pub const fn phase(&self) -> &GamePhase {
         &self.phase
     }
 
     /// Return the current (or most recent) map.
-    pub fn current_map(&self) -> MapId {
+    #[must_use]
+    pub const fn current_map(&self) -> MapId {
         self.current_map
     }
 
     /// Return the phase tic counter.
-    pub fn phase_tic(&self) -> u32 {
+    #[must_use]
+    pub const fn phase_tic(&self) -> u32 {
         self.phase_tic
     }
 
@@ -359,14 +372,14 @@ impl GamePhaseController {
                     text_index: 0,
                     tic: 0,
                 };
-                self.phase_tic = 0;
-                self.skip_requested = false;
             }
+            self.phase_tic = 0;
+            self.skip_requested = false;
         }
     }
 
     /// Handle the `Intermission` phase: auto-advance or skip.
-    fn tick_intermission(&mut self) {
+    const fn tick_intermission(&mut self) {
         if self.skip_requested || self.phase_tic >= INTERMISSION_AUTO_ADVANCE_TICS {
             // Extract next_map before transitioning
             let next_map = match &self.phase {
@@ -382,7 +395,7 @@ impl GamePhaseController {
     }
 
     /// Handle the `Finale` phase: auto-advance or skip.
-    fn tick_finale(&mut self) {
+    const fn tick_finale(&mut self) {
         // Update the finale tic counter inside the enum
         if let GamePhase::Finale { tic, text_index } = &mut self.phase {
             *tic += 1;
@@ -403,7 +416,7 @@ impl GamePhaseController {
     ///
     /// When called from `TitleScreen`, sets `pending_load` to `current_map`
     /// so the caller knows to load that map.
-    pub fn advance_to_playing(&mut self) {
+    pub const fn advance_to_playing(&mut self) {
         match &self.phase {
             GamePhase::TitleScreen => {
                 self.pending_load = Some(self.current_map);
@@ -426,26 +439,27 @@ impl GamePhaseController {
     }
 
     /// Signal that the player pressed Use/Fire during intermission or finale.
-    pub fn request_skip(&mut self) {
+    pub const fn request_skip(&mut self) {
         self.skip_requested = true;
     }
 
     /// Returns `Some(map_id)` when a new map needs to be loaded.
     ///
     /// The caller should load the map and then call `clear_load_request()`.
-    pub fn should_load_map(&self) -> Option<MapId> {
+    #[must_use]
+    pub const fn should_load_map(&self) -> Option<MapId> {
         self.pending_load
     }
 
     /// Clear the pending load request after the map has been loaded.
-    pub fn clear_load_request(&mut self) {
+    pub const fn clear_load_request(&mut self) {
         self.pending_load = None;
     }
 
     /// Start a new game on the given map.
     ///
     /// Resets the controller to `Playing` phase on the given map.
-    pub fn start_new_game(&mut self, map: MapId) {
+    pub const fn start_new_game(&mut self, map: MapId) {
         self.current_map = map;
         self.phase = GamePhase::Playing;
         self.phase_tic = 0;
@@ -748,7 +762,7 @@ mod tests {
     // GamePhaseController tests
     // =======================================================================
 
-    /// Helper: create a GameState with a player for testing.
+    /// Helper: create a `GameState` with a player for testing.
     fn make_test_game_state(level_name: &str) -> GameState {
         let mut gs = GameState::new(level_name);
         let mo = Mobj::new(
@@ -1218,6 +1232,6 @@ mod havoc_tests {
     #[test]
     fn havoc_panic_from_name() {
         let name = "E❤M1";
-        MapId::from_name(name);
+        let _ = MapId::from_name(name);
     }
 }

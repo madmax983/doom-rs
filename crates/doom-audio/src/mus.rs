@@ -46,7 +46,7 @@ pub struct MusHeader {
 ///     volume: Some(127),
 /// };
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MusEvent {
     /// Note-off for `note` on `channel`.
     ReleaseNote {
@@ -303,7 +303,7 @@ impl MusScore {
             }
         }
 
-        Ok(MusScore {
+        Ok(Self {
             header,
             instruments,
             events,
@@ -319,8 +319,8 @@ impl MusScore {
 mod tests {
     use super::*;
 
-    /// Build the 16-byte fixed MUS header with given score_start and
-    /// instrument_count (no instrument list entries).
+    /// Build the 16-byte fixed MUS header with given `score_start` and
+    /// `instrument_count` (no instrument list entries).
     fn make_header(score_start: u16, instrument_count: u16) -> Vec<u8> {
         let mut h = Vec::with_capacity(16);
         h.extend_from_slice(b"MUS\x1a");
@@ -381,8 +381,8 @@ mod tests {
         );
     }
 
-    /// Build a score whose single PlayNote is followed by the given raw
-    /// delta bytes, then ScoreEnd. Returns the delta attached to ScoreEnd.
+    /// Build a score whose single `PlayNote` is followed by the given raw
+    /// delta bytes, then `ScoreEnd`. Returns the delta attached to `ScoreEnd`.
     fn delta_of(bytes: &[u8]) -> u32 {
         let mut data = make_header(16, 0);
         data.push(0x90); // PlayNote ch0, last-in-group

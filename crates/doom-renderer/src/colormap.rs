@@ -43,12 +43,14 @@ impl ColormapCache {
     ///
     /// If the lump is missing or has fewer bytes than expected, the cache
     /// falls back to identity mapping (0, 1, 2, … 255 repeated for each row).
+    #[must_use]
     pub fn load(wad: &WadStack) -> Self {
         Self::load_with_profile(wad, CompatibilityProfile::Extended)
     }
 
     /// Load from the `COLORMAP` lump in the WAD stack with an explicit
     /// compatibility profile.
+    #[must_use]
     pub fn load_with_profile(wad: &WadStack, compat: CompatibilityProfile) -> Self {
         match compat {
             CompatibilityProfile::Extended | CompatibilityProfile::VanillaStrict => {
@@ -58,11 +60,13 @@ impl ColormapCache {
     }
 
     /// Load from a raw `WadFile` (convenience wrapper around `from_bytes`).
+    #[must_use]
     pub fn from_wad_file(wad: &WadFile) -> Self {
         Self::from_wad_file_with_profile(wad, CompatibilityProfile::Extended)
     }
 
     /// Load from a raw `WadFile` with an explicit compatibility profile.
+    #[must_use]
     pub fn from_wad_file_with_profile(wad: &WadFile, compat: CompatibilityProfile) -> Self {
         match compat {
             CompatibilityProfile::Extended | CompatibilityProfile::VanillaStrict => {
@@ -100,17 +104,20 @@ impl ColormapCache {
     ///
     /// `light_index` is clamped to `[0, 31]` automatically so callers may
     /// pass raw sector-light-derived values without range-checking.
+    #[must_use]
     pub fn get(&self, light_index: u8) -> &[u8; 256] {
         self.row((light_index as usize).min(31))
     }
 
     /// Return one of the special COLORMAP rows without clamping it into the
     /// normal 0..31 lighting range.
+    #[must_use]
     pub fn special_row(&self, row: u8) -> &[u8; 256] {
         self.row((row as usize).min(COLORMAP_ROWS - 1))
     }
 
     /// Return the colormap used for invulnerability under the given profile.
+    #[must_use]
     pub fn invulnerability_row(&self, compat: CompatibilityProfile) -> &[u8; 256] {
         match compat {
             CompatibilityProfile::Extended => &INVULN_COLORMAP,
@@ -123,6 +130,7 @@ impl ColormapCache {
     /// `data` must be exactly `COLORMAP_ROWS * COLORMAP_SIZE` bytes.
     /// Panics if the length is wrong.
     #[doc(hidden)]
+    #[must_use]
     pub fn from_test_data(data: Vec<u8>) -> Self {
         assert_eq!(
             data.len(),
@@ -136,6 +144,7 @@ impl ColormapCache {
     /// Build the identity-fallback cache (no WAD needed).
     ///
     /// Every row maps index `i` to `i` (full-bright).
+    #[must_use]
     pub fn identity() -> Self {
         Self {
             data: (0..COLORMAP_ROWS).flat_map(|_| 0u8..=255).collect(),
@@ -160,6 +169,7 @@ impl ColormapCache {
 ///
 /// The result is the distinctive bright/white-washed look of the
 /// invulnerability powerup.
+#[must_use]
 pub fn build_invuln_colormap() -> [u8; 256] {
     let mut map = [0u8; 256];
     for i in 0u16..256 {
@@ -199,7 +209,7 @@ pub const INVULN_COLORMAP: [u8; 256] = {
 
 impl core::fmt::Debug for ColormapCache {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "ColormapCache({} rows)", COLORMAP_ROWS)
+        write!(f, "ColormapCache({COLORMAP_ROWS} rows)")
     }
 }
 

@@ -62,11 +62,12 @@ impl TextureCache {
     /// Reads PNAMES, then TEXTURE1 (and TEXTURE2 if present), blits all
     /// constituent patches together, and stores the result column-major with
     /// height padded to the next power of 2.
+    #[must_use]
     pub fn load(wad: &WadFile) -> Self {
         let pnames = match wad.find_lump_data("PNAMES") {
             Some(d) => parse_pnames(d),
             None => {
-                return TextureCache {
+                return Self {
                     textures: HashMap::new(),
                 };
             }
@@ -94,15 +95,16 @@ impl TextureCache {
             );
         }
 
-        TextureCache { textures }
+        Self { textures }
     }
 
     /// Load and compose all wall textures from a stacked IWAD/PWAD view.
+    #[must_use]
     pub fn load_from_stack(wad: &WadStack) -> Self {
         let pnames = match wad.lump_data("PNAMES") {
             Some(d) => parse_pnames(d),
             None => {
-                return TextureCache {
+                return Self {
                     textures: HashMap::new(),
                 };
             }
@@ -128,13 +130,14 @@ impl TextureCache {
             );
         }
 
-        TextureCache { textures }
+        Self { textures }
     }
 
     /// Look up a texture by its 8-byte WAD name (null-padded, uppercase).
     ///
     /// Returns `None` for the special `-` no-texture marker and for any name
     /// not present in TEXTURE1/TEXTURE2.
+    #[must_use]
     pub fn get(&self, name: &[u8; 8]) -> Option<&WallTexture> {
         // The first byte being b'-' (and rest null) is the "no texture" sentinel.
         if name[0] == b'-' {
@@ -156,11 +159,13 @@ impl TextureCache {
     }
 
     /// Number of textures in the cache.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.textures.len()
     }
 
     /// Returns `true` if the cache is empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.textures.is_empty()
     }
@@ -186,7 +191,7 @@ fn parse_pnames(data: &[u8]) -> Vec<String> {
         let raw = &data[off..off + 8];
         let len = raw.iter().position(|&b| b == 0).unwrap_or(8);
         let name = String::from_utf8_lossy(&raw[..len]).to_uppercase();
-        names.push(name.to_owned());
+        names.push(name);
     }
 
     names
@@ -250,8 +255,14 @@ fn parse_texture_lump<'a, F>(
         name_raw.copy_from_slice(&data[tex_offset..tex_offset + 8]);
         let name = LumpName::from_raw(name_raw);
 
-        let width = u16::from_le_bytes([data[tex_offset + 12], data[tex_offset + 13]]) as u32;
-        let height = u16::from_le_bytes([data[tex_offset + 14], data[tex_offset + 15]]) as u32;
+        let width = u32::from(u16::from_le_bytes([
+            data[tex_offset + 12],
+            data[tex_offset + 13],
+        ]));
+        let height = u32::from(u16::from_le_bytes([
+            data[tex_offset + 14],
+            data[tex_offset + 15],
+        ]));
         // columndir at [tex_offset+16..tex_offset+20] — skipped
         let patch_count =
             u16::from_le_bytes([data[tex_offset + 20], data[tex_offset + 21]]) as usize;
@@ -288,9 +299,8 @@ fn parse_texture_lump<'a, F>(
                 Some(n) => n.clone(),
                 None => continue,
             };
-            let patch_data = match find_patch(&patch_name) {
-                Some(d) => d,
-                None => continue,
+            let Some(patch_data) = find_patch(&patch_name) else {
+                continue;
             };
             blit_patch(
                 patch_data,
@@ -340,8 +350,8 @@ fn blit_patch(patch: &[u8], origin_x: i16, origin_y: i16, tex_w: u32, tex_h: u32
         return;
     }
 
-    let patch_w = u16::from_le_bytes([patch[0], patch[1]]) as i32;
-    let patch_h = u16::from_le_bytes([patch[2], patch[3]]) as i32;
+    let patch_w = i32::from(u16::from_le_bytes([patch[0], patch[1]]));
+    let patch_h = i32::from(u16::from_le_bytes([patch[2], patch[3]]));
     // leftoffset / topoffset at [4..8] — not used here (already factored into
     // the origin in the texture definition)
     let _ = patch_h; // suppress unused warning — used implicitly via topdelta
@@ -352,8 +362,8 @@ fn blit_patch(patch: &[u8], origin_x: i16, origin_y: i16, tex_w: u32, tex_h: u32
         return;
     }
 
-    let ox = origin_x as i32;
-    let oy = origin_y as i32;
+    let ox = i32::from(origin_x);
+    let oy = i32::from(origin_y);
 
     for col in 0..patch_w {
         let dest_x = ox + col;
@@ -384,7 +394,7 @@ fn blit_patch(patch: &[u8], origin_x: i16, origin_y: i16, tex_w: u32, tex_h: u32
             if pos >= patch.len() {
                 break;
             }
-            let length = patch[pos] as i32;
+            let length = i32::from(patch[pos]);
             pos += 1;
 
             // Skip one padding byte before pixels.
@@ -399,7 +409,7 @@ fn blit_patch(patch: &[u8], origin_x: i16, origin_y: i16, tex_w: u32, tex_h: u32
                 let pixel = patch[pos];
                 pos += 1;
 
-                let dest_y = oy + topdelta as i32 + i;
+                let dest_y = oy + i32::from(topdelta) + i;
                 if dest_y >= 0 && dest_y < tex_h as i32 {
                     dest[dest_col_base + dest_y as usize] = pixel;
                 }
@@ -416,7 +426,7 @@ fn blit_patch(patch: &[u8], origin_x: i16, origin_y: i16, tex_w: u32, tex_h: u32
 // ---------------------------------------------------------------------------
 
 /// Return the smallest power of 2 that is >= `n`.
-fn next_pow2(n: u32) -> u32 {
+const fn next_pow2(n: u32) -> u32 {
     if n == 0 {
         return 1;
     }

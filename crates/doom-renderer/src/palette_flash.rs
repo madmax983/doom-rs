@@ -31,7 +31,8 @@ pub struct PaletteFlash {
 
 impl PaletteFlash {
     /// Create a new flash controller starting at palette 0 (no flash).
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             palette_index: 0,
             remaining_tics: 0,
@@ -55,7 +56,7 @@ impl PaletteFlash {
     ///
     /// Decrements the remaining duration. When it reaches zero, the palette
     /// index is reset to 0 (normal).
-    pub fn tick(&mut self) {
+    pub const fn tick(&mut self) {
         if self.remaining_tics > 0 {
             self.remaining_tics -= 1;
             if self.remaining_tics == 0 {
@@ -67,12 +68,14 @@ impl PaletteFlash {
     /// Return the currently active palette index.
     ///
     /// Callers use this to select which PLAYPAL palette to blit with.
-    pub fn active_palette(&self) -> usize {
+    #[must_use]
+    pub const fn active_palette(&self) -> usize {
         self.palette_index
     }
 
     /// Return the remaining duration in tics.
-    pub fn remaining(&self) -> u32 {
+    #[must_use]
+    pub const fn remaining(&self) -> u32 {
         self.remaining_tics
     }
 }
@@ -114,7 +117,8 @@ pub struct PaletteFlashState {
 
 impl PaletteFlashState {
     /// Create a new flash state with no active effects.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             pain_count: 0,
             bonus_count: 0,
@@ -134,25 +138,25 @@ impl PaletteFlashState {
     /// Trigger a pickup (bonus) flash.
     ///
     /// Sets `bonus_count` to the standard pickup flash duration.
-    pub fn add_bonus(&mut self) {
+    pub const fn add_bonus(&mut self) {
         self.bonus_count = BONUS_FLASH_DURATION;
     }
 
     /// Set radiation suit tint duration.
-    pub fn set_rad_suit(&mut self, tics: i32) {
+    pub const fn set_rad_suit(&mut self, tics: i32) {
         self.rad_suit_tics = tics;
     }
 
     /// Set berserk tint duration.
-    pub fn set_berserk(&mut self, tics: i32) {
+    pub const fn set_berserk(&mut self, tics: i32) {
         self.berserk_tics = tics;
     }
 
     /// Advance all counters by one tic.
     ///
-    /// Decrements pain_count, bonus_count, rad_suit_tics, and berserk_tics
+    /// Decrements `pain_count`, `bonus_count`, `rad_suit_tics`, and `berserk_tics`
     /// toward zero.
-    pub fn tick(&mut self) {
+    pub const fn tick(&mut self) {
         if self.pain_count > 0 {
             self.pain_count -= 1;
         }
@@ -172,20 +176,22 @@ impl PaletteFlashState {
     /// Priority: pain (1-8) > bonus (9-12) > radiation suit (13) > normal (0).
     ///
     /// Pain count is mapped linearly to palettes 1-8:
-    ///   palette = clamp(pain_count * 8 / MAX_PAIN_COUNT, 1, 8)
+    ///   palette = `clamp(pain_count` * 8 / `MAX_PAIN_COUNT`, 1, 8)
     ///
     /// Bonus count is mapped linearly to palettes 9-12:
-    ///   palette = 8 + clamp(bonus_count * 4 / BONUS_FLASH_DURATION, 1, 4)
+    ///   palette = 8 + `clamp(bonus_count` * 4 / `BONUS_FLASH_DURATION`, 1, 4)
+    #[must_use]
     pub fn active_palette(&self) -> usize {
         if self.pain_count > 0 {
             // Map pain_count (1..=MAX_PAIN_COUNT) to palette (1..=8).
-            let level = ((self.pain_count as i64 * 8) / MAX_PAIN_COUNT as i64).clamp(1, 8);
+            let level = ((i64::from(self.pain_count) * 8) / i64::from(MAX_PAIN_COUNT)).clamp(1, 8);
             return level as usize;
         }
 
         if self.bonus_count > 0 {
             // Map bonus_count (1..=BONUS_FLASH_DURATION) to palette (9..=12).
-            let level = ((self.bonus_count as i64 * 4) / BONUS_FLASH_DURATION as i64).clamp(1, 4);
+            let level =
+                ((i64::from(self.bonus_count) * 4) / i64::from(BONUS_FLASH_DURATION)).clamp(1, 4);
             return 8 + level as usize;
         }
 
@@ -202,22 +208,26 @@ impl PaletteFlashState {
     }
 
     /// Current pain count.
-    pub fn pain_count(&self) -> i32 {
+    #[must_use]
+    pub const fn pain_count(&self) -> i32 {
         self.pain_count
     }
 
     /// Current bonus count.
-    pub fn bonus_count(&self) -> i32 {
+    #[must_use]
+    pub const fn bonus_count(&self) -> i32 {
         self.bonus_count
     }
 
     /// Current radiation suit tics remaining.
-    pub fn rad_suit_tics(&self) -> i32 {
+    #[must_use]
+    pub const fn rad_suit_tics(&self) -> i32 {
         self.rad_suit_tics
     }
 
     /// Current berserk tics remaining.
-    pub fn berserk_tics(&self) -> i32 {
+    #[must_use]
+    pub const fn berserk_tics(&self) -> i32 {
         self.berserk_tics
     }
 }

@@ -30,26 +30,28 @@ pub enum KeyType {
 
 impl KeyType {
     /// Convert to the player key bitmask constant.
-    pub fn to_bitmask(self) -> u8 {
+    #[must_use]
+    pub const fn to_bitmask(self) -> u8 {
         match self {
-            KeyType::BlueCard => crate::player::KEY_BLUE_CARD,
-            KeyType::RedCard => crate::player::KEY_RED_CARD,
-            KeyType::YellowCard => crate::player::KEY_YELLOW_CARD,
-            KeyType::BlueSkull => crate::player::KEY_BLUE_SKULL,
-            KeyType::RedSkull => crate::player::KEY_RED_SKULL,
-            KeyType::YellowSkull => crate::player::KEY_YELLOW_SKULL,
+            Self::BlueCard => crate::player::KEY_BLUE_CARD,
+            Self::RedCard => crate::player::KEY_RED_CARD,
+            Self::YellowCard => crate::player::KEY_YELLOW_CARD,
+            Self::BlueSkull => crate::player::KEY_BLUE_SKULL,
+            Self::RedSkull => crate::player::KEY_RED_SKULL,
+            Self::YellowSkull => crate::player::KEY_YELLOW_SKULL,
         }
     }
 
     /// Return all six key types.
-    pub fn all() -> [KeyType; 6] {
+    #[must_use]
+    pub const fn all() -> [Self; 6] {
         [
-            KeyType::BlueCard,
-            KeyType::RedCard,
-            KeyType::YellowCard,
-            KeyType::BlueSkull,
-            KeyType::RedSkull,
-            KeyType::YellowSkull,
+            Self::BlueCard,
+            Self::RedCard,
+            Self::YellowCard,
+            Self::BlueSkull,
+            Self::RedSkull,
+            Self::YellowSkull,
         ]
     }
 }
@@ -59,7 +61,8 @@ impl KeyType {
 // ---------------------------------------------------------------------------
 
 /// Check if the player has the required key.
-pub fn player_has_key(gs: &GameState, key: KeyType) -> bool {
+#[must_use]
+pub const fn player_has_key(gs: &GameState, key: KeyType) -> bool {
     gs.player.has_key(key.to_bitmask())
 }
 
@@ -111,6 +114,7 @@ pub const SWITCH_PAIRS: [([u8; 8], [u8; 8]); 29] = [
 /// Checks the provided `texture` against all known switch pairs. If found,
 /// returns `Some(opposite)` with the alternate texture name. Returns `None`
 /// if the texture is not a known switch texture.
+#[must_use]
 pub fn find_switch_opposite(texture: &[u8; 8]) -> Option<[u8; 8]> {
     for (off, on) in &SWITCH_PAIRS {
         if texture == off {
@@ -240,14 +244,12 @@ mod tests {
         for key in KeyType::all() {
             assert!(
                 !player_has_key(&gs, key),
-                "{:?} should not be held initially",
-                key
+                "{key:?} should not be held initially"
             );
             gs.player.give_key(key.to_bitmask());
             assert!(
                 player_has_key(&gs, key),
-                "{:?} should be held after giving",
-                key
+                "{key:?} should be held after giving"
             );
         }
     }

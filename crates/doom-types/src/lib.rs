@@ -6,10 +6,15 @@
 #![cfg_attr(not(feature = "std"), no_std)]
 #![allow(unexpected_cfgs)]
 
+// Unit tests use `format!` and `std::sync` even when the crate is built no_std.
+#[cfg(all(test, not(feature = "std")))]
+#[macro_use]
+extern crate std;
+
 pub mod angle;
 pub mod bbox;
-mod finesine_table;
 pub mod compat;
+mod finesine_table;
 pub mod fixed;
 pub mod limits;
 pub mod primitives;

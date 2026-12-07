@@ -36,7 +36,7 @@ pub fn winit_key_to_crossterm(key: &Key) -> Option<KeyCode> {
 
 /// Map winit's [`NamedKey`] variants doom-rs cares about to crossterm codes.
 #[must_use]
-fn named_key_to_crossterm(named: NamedKey) -> Option<KeyCode> {
+const fn named_key_to_crossterm(named: NamedKey) -> Option<KeyCode> {
     Some(match named {
         NamedKey::ArrowUp => KeyCode::Up,
         NamedKey::ArrowDown => KeyCode::Down,

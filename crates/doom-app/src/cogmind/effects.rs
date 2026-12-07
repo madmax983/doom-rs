@@ -25,7 +25,7 @@ const MAX_DUST: usize = 15;
 // ---------------------------------------------------------------------------
 
 /// A single cosmetic particle (debris, trail, dust).
-pub(crate) struct Effect {
+pub struct Effect {
     /// Map-unit X position.
     pub(crate) x: i32,
     /// Map-unit Y position.
@@ -68,7 +68,7 @@ impl Effect {
 // ---------------------------------------------------------------------------
 
 /// Manages the pool of active particle effects.
-pub(crate) struct EffectLayer {
+pub struct EffectLayer {
     /// Active effects (newest at end).
     pub(crate) effects: Vec<Effect>,
     /// Countdown timer throttling ambient dust spawns.
@@ -92,7 +92,7 @@ impl EffectLayer {
     }
 
     /// Advance the cosmetic PRNG and return the new state.
-    fn rand(&mut self) -> u32 {
+    const fn rand(&mut self) -> u32 {
         self.rng = cosm_rand(self.rng);
         self.rng
     }
@@ -268,12 +268,8 @@ impl EffectLayer {
 
         for ev in events {
             let player_mo = gs.mobjslab.get(gs.player.handle);
-            let player_x = player_mo
-                .map(|mo| mo.x)
-                .unwrap_or(doom_types::Fixed16_16::ZERO);
-            let player_y = player_mo
-                .map(|mo| mo.y)
-                .unwrap_or(doom_types::Fixed16_16::ZERO);
+            let player_x = player_mo.map_or(doom_types::Fixed16_16::ZERO, |mo| mo.x);
+            let player_y = player_mo.map_or(doom_types::Fixed16_16::ZERO, |mo| mo.y);
 
             let Some((origin_x, origin_y)) = ev.emitter(player_x, player_y) else {
                 continue;
@@ -294,7 +290,7 @@ impl EffectLayer {
                 (200, 50, 50)
             };
 
-            for &(dx, dy, glyph) in rings.iter() {
+            for &(dx, dy, glyph) in &rings {
                 let dist = dx.abs() + dy.abs();
                 let lifetime = 6 + (dist * 2) as u8; // Expand outward over time
                 self.push(Effect {

@@ -18,7 +18,7 @@ use crate::DoomGame;
 
 /// Default UDP port for the doom-rs relay server.
 #[cfg(test)]
-pub(crate) const DEFAULT_PORT: u16 = 5029;
+pub const DEFAULT_PORT: u16 = 5029;
 
 // ---------------------------------------------------------------------------
 // Conversion helpers
@@ -27,7 +27,7 @@ pub(crate) const DEFAULT_PORT: u16 = 5029;
 /// Convert a [`TicInput`] (from doom-tui) to a [`TicCmd`] (for doom-game).
 ///
 /// Only the wire-compatible fields are copied; console/UI fields are dropped.
-pub(crate) fn ticinput_to_ticcmd(input: TicInput) -> TicCmd {
+pub fn ticinput_to_ticcmd(input: TicInput) -> TicCmd {
     TicCmd {
         forward_move: input.forward_move,
         side_move: input.side_move,
@@ -49,7 +49,7 @@ pub(crate) fn ticinput_to_ticcmd(input: TicInput) -> TicCmd {
 /// until an I/O error occurs (or the process is terminated).
 ///
 /// No WAD file or game simulation is needed server-side.
-pub(crate) fn run_server(port: u16) -> Result<()> {
+pub fn run_server(port: u16) -> Result<()> {
     use crossterm::{
         event::{self, Event, KeyCode, KeyModifiers},
         execute,
@@ -148,7 +148,7 @@ pub(crate) fn run_server(port: u16) -> Result<()> {
                         .split(size);
 
                     let header = Paragraph::new(Span::styled(
-                        format!("doom-rs Relay Server - Port {}", port),
+                        format!("doom-rs Relay Server - Port {port}"),
                         Style::default()
                             .fg(Color::Green)
                             .add_modifier(Modifier::BOLD),
@@ -165,7 +165,7 @@ pub(crate) fn run_server(port: u16) -> Result<()> {
                         )
                         .gauge_style(Style::default().fg(Color::Yellow))
                         .ratio(ratio.clamp(0.0, 1.0))
-                        .label(format!("{} / {}", count, MAX_PLAYERS));
+                        .label(format!("{count} / {MAX_PLAYERS}"));
                     f.render_widget(gauge, chunks[1]);
 
                     let items: Vec<ListItem> = logs
@@ -202,7 +202,7 @@ pub(crate) fn run_server(port: u16) -> Result<()> {
 ///
 /// Implements [`DoomApp`] so it can be plugged directly into
 /// [`doom_tui::DoomEventLoop`].
-pub(crate) struct NetGameApp {
+pub struct NetGameApp {
     /// The inner single-player game.
     inner: DoomGame,
     /// Network client connected to the relay server.
@@ -214,7 +214,7 @@ pub(crate) struct NetGameApp {
 impl NetGameApp {
     /// Create a new network game wrapper around an existing `DoomGame` and
     /// connected `NetClient`.
-    pub(crate) fn new(inner: DoomGame, client: NetClient) -> Self {
+    pub(crate) const fn new(inner: DoomGame, client: NetClient) -> Self {
         Self {
             inner,
             client,
@@ -224,19 +224,19 @@ impl NetGameApp {
 
     /// Borrow the inner `DoomGame` (for tests).
     #[cfg(test)]
-    pub(crate) fn inner(&self) -> &DoomGame {
+    pub(crate) const fn inner(&self) -> &DoomGame {
         &self.inner
     }
 
     /// Borrow the `NetClient` (for tests).
     #[cfg(test)]
-    pub(crate) fn client(&self) -> &NetClient {
+    pub(crate) const fn client(&self) -> &NetClient {
         &self.client
     }
 
     /// The current tic number.
     #[cfg(test)]
-    pub(crate) fn tic(&self) -> u32 {
+    pub(crate) const fn tic(&self) -> u32 {
         self.tic
     }
 }

@@ -98,7 +98,7 @@ pub struct Thing {
     pub y: i16,
     /// Facing angle in degrees (0–360, NOT BAM).
     pub angle: u16,
-    /// DoomEd thing type number.
+    /// `DoomEd` thing type number.
     pub kind: u16,
     /// Bit flags (skill levels, deaf, etc.).
     pub flags: u16,
@@ -107,7 +107,7 @@ pub struct Thing {
 impl Thing {
     const BYTE_SIZE: usize = 10;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             x: i16::from_le_bytes([b[0], b[1]]),
             y: i16::from_le_bytes([b[2], b[3]]),
@@ -118,6 +118,10 @@ impl Thing {
     }
 
     /// Parse a THINGS lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "THINGS", Self::from_bytes)
     }
@@ -160,7 +164,7 @@ pub struct Linedef {
 impl Linedef {
     const BYTE_SIZE: usize = 14;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             from_vertex: u16::from_le_bytes([b[0], b[1]]),
             to_vertex: u16::from_le_bytes([b[2], b[3]]),
@@ -173,13 +177,18 @@ impl Linedef {
     }
 
     /// Parse a LINEDEFS lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "LINEDEFS", Self::from_bytes)
     }
 
     /// Returns `true` if the two-sided flag is set.
     #[inline]
-    pub fn is_two_sided(&self) -> bool {
+    #[must_use]
+    pub const fn is_two_sided(&self) -> bool {
         self.flags & FLAG_TWO_SIDED != 0
     }
 }
@@ -234,6 +243,10 @@ impl Sidedef {
     }
 
     /// Parse a SIDEDEFS lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "SIDEDEFS", Self::from_bytes)
     }
@@ -263,7 +276,7 @@ pub struct Vertex {
 impl Vertex {
     const BYTE_SIZE: usize = 4;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             x: i16::from_le_bytes([b[0], b[1]]),
             y: i16::from_le_bytes([b[2], b[3]]),
@@ -271,6 +284,10 @@ impl Vertex {
     }
 
     /// Parse a VERTEXES lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "VERTEXES", Self::from_bytes)
     }
@@ -310,7 +327,7 @@ pub struct Seg {
 impl Seg {
     const BYTE_SIZE: usize = 12;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             from_vertex: u16::from_le_bytes([b[0], b[1]]),
             to_vertex: u16::from_le_bytes([b[2], b[3]]),
@@ -322,6 +339,10 @@ impl Seg {
     }
 
     /// Parse a SEGS lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "SEGS", Self::from_bytes)
     }
@@ -353,7 +374,7 @@ pub struct Ssector {
 impl Ssector {
     const BYTE_SIZE: usize = 4;
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             seg_count: u16::from_le_bytes([b[0], b[1]]),
             first_seg: u16::from_le_bytes([b[2], b[3]]),
@@ -361,13 +382,18 @@ impl Ssector {
     }
 
     /// Parse a SSECTORS lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "SSECTORS", Self::from_bytes)
     }
 
     /// Exclusive end index into SEGS: `first_seg + seg_count`.
     #[inline]
-    pub fn seg_end(self) -> usize {
+    #[must_use]
+    pub const fn seg_end(self) -> usize {
         self.first_seg as usize + self.seg_count as usize
     }
 }
@@ -408,11 +434,12 @@ pub struct NodeBBox {
 impl NodeBBox {
     /// Returns `true` if the invariant holds: ymax ≥ ymin ∧ xmax ≥ xmin.
     #[inline]
-    pub fn is_valid(self) -> bool {
+    #[must_use]
+    pub const fn is_valid(self) -> bool {
         self.ymax >= self.ymin && self.xmax >= self.xmin
     }
 
-    fn from_bytes(b: &[u8]) -> Self {
+    const fn from_bytes(b: &[u8]) -> Self {
         Self {
             ymax: i16::from_le_bytes([b[0], b[1]]),
             ymin: i16::from_le_bytes([b[2], b[3]]),
@@ -474,6 +501,10 @@ impl Node {
     }
 
     /// Parse a NODES lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "NODES", Self::from_bytes)
     }
@@ -522,8 +553,8 @@ impl Sector {
 
     fn from_bytes(b: &[u8]) -> Self {
         Self {
-            floor_height: Fixed16_16::from_int(i16::from_le_bytes([b[0], b[1]]) as i32),
-            ceil_height: Fixed16_16::from_int(i16::from_le_bytes([b[2], b[3]]) as i32),
+            floor_height: Fixed16_16::from_int(i32::from(i16::from_le_bytes([b[0], b[1]]))),
+            ceil_height: Fixed16_16::from_int(i32::from(i16::from_le_bytes([b[2], b[3]]))),
             floor_flat: b[4..12].try_into().unwrap(),
             ceil_flat: b[12..20].try_into().unwrap(),
             light_level: i16::from_le_bytes([b[20], b[21]]),
@@ -533,6 +564,10 @@ impl Sector {
     }
 
     /// Parse a SECTORS lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BadLength`] if the lump size is not a whole number of records.
     pub fn parse_lump(data: &[u8]) -> Result<Vec<Self>, LumpParseError> {
         parse_fixed_records(data, Self::BYTE_SIZE, "SECTORS", Self::from_bytes)
     }
@@ -593,6 +628,7 @@ impl Reject {
 
     /// Returns `true` if sectors `a` and `b` might be mutually visible
     /// (i.e., the reject bit is NOT set).
+    #[must_use]
     pub fn visible(&self, a: usize, b: usize) -> bool {
         if a >= self.n_sectors || b >= self.n_sectors {
             return false;
@@ -604,7 +640,8 @@ impl Reject {
     }
 
     /// Number of sectors this reject was built for.
-    pub fn n_sectors(&self) -> usize {
+    #[must_use]
+    pub const fn n_sectors(&self) -> usize {
         self.n_sectors
     }
 }
@@ -656,6 +693,10 @@ impl Blockmap {
     const HEADER_BYTES: usize = 8;
 
     /// Parse a BLOCKMAP lump.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`LumpParseError::BlockmapTooShort`] if the lump is shorter than its header.
     pub fn parse_lump(data: &[u8]) -> Result<Self, LumpParseError> {
         if data.len() < Self::HEADER_BYTES {
             return Err(LumpParseError::BlockmapTooShort(data.len()));
@@ -698,10 +739,11 @@ impl Blockmap {
         let idx = row * self.x_count as usize + col;
         let data = &self.raw;
 
-        let mut pos = match self.offsets.get(idx).copied() {
-            Some(o) => (o as usize) * 2,
-            None => data.len(), // out of bounds, start at EOF
-        };
+        let mut pos = self
+            .offsets
+            .get(idx)
+            .copied()
+            .map_or(data.len(), |o| (o as usize) * 2);
 
         // Vanilla `P_BlockLinesIterator` reads the block list starting at
         // `blockmaplump + offset` with no adjustment, iterating linedef indices

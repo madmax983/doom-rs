@@ -40,7 +40,7 @@ pub const COLOR_TWO_SIDED: u8 = 64;
 pub const COLOR_HEIGHT_CHANGE: u8 = 231;
 /// Secret linedef (flag bit 5): purple.
 pub const COLOR_SECRET: u8 = 252;
-/// Unseen line (drawn when show_all_lines is active for previously unseen): gray.
+/// Unseen line (drawn when `show_all_lines` is active for previously unseen): gray.
 pub const COLOR_UNSEEN: u8 = 96;
 /// Player marker: white.
 pub const COLOR_PLAYER_MARKER: u8 = 4;
@@ -102,7 +102,8 @@ impl AutomapState {
     ///
     /// Starts inactive, zoom 0.5, follow-player enabled, center at origin,
     /// cheat reveal flags off.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             active: false,
             zoom: 0.5,
@@ -115,7 +116,7 @@ impl AutomapState {
     }
 
     /// Toggle the automap on/off.
-    pub fn toggle(&mut self) {
+    pub const fn toggle(&mut self) {
         self.active = !self.active;
     }
 
@@ -154,7 +155,7 @@ impl AutomapState {
     /// Update the center to follow the player position (if `follow_player` is enabled).
     ///
     /// `player_x` and `player_y` are in map units (not fixed-point).
-    pub fn update_center(&mut self, player_x: i32, player_y: i32) {
+    pub const fn update_center(&mut self, player_x: i32, player_y: i32) {
         if self.follow_player {
             self.center_x = player_x as f32;
             self.center_y = player_y as f32;
@@ -212,6 +213,7 @@ pub struct TestCanvas {
 
 impl TestCanvas {
     /// Create a new canvas of the given dimensions, filled with zeros.
+    #[must_use]
     pub fn new(w: i32, h: i32) -> Self {
         Self {
             data: vec![0u8; (w * h) as usize],
@@ -221,11 +223,13 @@ impl TestCanvas {
     }
 
     /// Count non-zero pixels.
+    #[must_use]
     pub fn count_nonzero(&self) -> usize {
         self.data.iter().filter(|&&b| b != 0).count()
     }
 
     /// Count pixels of a specific color.
+    #[must_use]
     pub fn count_color(&self, color: u8) -> usize {
         self.data.iter().filter(|&&b| b == color).count()
     }
@@ -278,7 +282,7 @@ pub enum ThingCategory {
     Other,
 }
 
-/// Classify a DoomEd thing type number into a marker category.
+/// Classify a `DoomEd` thing type number into a marker category.
 ///
 /// Uses the standard Doom thing type ranges:
 /// - 1-4: Player starts
@@ -290,7 +294,8 @@ pub enum ThingCategory {
 /// - 2001-2049: Pickups/items
 /// - Health (2011-2014), Ammo (2007-2048), Armor (2015-2019), Weapons (2001-2006)
 /// - Powerups (2022-2026), Backpack (8), etc.
-pub fn classify_thing(doomed_type: u16) -> ThingCategory {
+#[must_use]
+pub const fn classify_thing(doomed_type: u16) -> ThingCategory {
     match doomed_type {
         // Player starts
         1..=4 | 11 => ThingCategory::Player,
@@ -357,7 +362,8 @@ pub fn classify_thing(doomed_type: u16) -> ThingCategory {
 }
 
 /// Return the automap marker color for a thing category.
-pub fn thing_marker_color(category: ThingCategory) -> u8 {
+#[must_use]
+pub const fn thing_marker_color(category: ThingCategory) -> u8 {
     match category {
         ThingCategory::Player => COLOR_PLAYER_MARKER,
         ThingCategory::Monster => COLOR_MONSTER,
@@ -376,6 +382,7 @@ pub fn thing_marker_color(category: ThingCategory) -> u8 {
 /// Doom Y increases upward; screen Y increases downward. The transform
 /// flips Y so north remains up on the automap.
 #[inline]
+#[must_use]
 pub fn world_to_screen(wx: f32, wy: f32, center_x: f32, center_y: f32, zoom: f32) -> (i32, i32) {
     let sx = HALF_W + ((wx - center_x) * zoom) as i32;
     let sy = HALF_H - ((wy - center_y) * zoom) as i32;
@@ -507,6 +514,7 @@ pub fn draw_grid(canvas: &mut dyn AutomapCanvas, center_x: f32, center_y: f32, z
 /// 2. **One-sided** (no left sidedef): red
 /// 3. **Two-sided with height change** (floor or ceiling differs): yellow
 /// 4. **Two-sided normal**: brown
+#[must_use]
 pub fn line_color(ld: &doom_map::Linedef, level: &Level) -> u8 {
     if ld.flags & FLAG_SECRET != 0 {
         return COLOR_SECRET;
@@ -553,6 +561,7 @@ fn has_height_change(ld: &doom_map::Linedef, level: &Level) -> bool {
 // ---------------------------------------------------------------------------
 
 /// Initialize the `seen_lines` vector to `false` for every linedef.
+#[must_use]
 pub fn init_seen_lines(level: &Level) -> Vec<bool> {
     vec![false; level.linedefs.len()]
 }
@@ -593,15 +602,15 @@ pub fn mark_subsector_lines_seen(seen_lines: &mut [bool], subsector_idx: usize, 
 /// Draw order (back to front):
 /// 1. Background clear
 /// 2. Grid overlay
-/// 3. Map linedefs (filtered by visibility or show_all_lines)
-/// 4. Thing markers (filtered by show_all_things)
+/// 3. Map linedefs (filtered by visibility or `show_all_lines`)
+/// 4. Thing markers (filtered by `show_all_things`)
 /// 5. Player arrow
 ///
 /// # Parameters
 /// - `canvas`: pixel target
 /// - `level`: the current level geometry
 /// - `state`: automap state (zoom, center, cheat flags)
-/// - `seen_lines`: per-linedef visibility (from GameState)
+/// - `seen_lines`: per-linedef visibility (from `GameState`)
 /// - `player_x`, `player_y`: player position in map units
 /// - `player_angle_rad`: player facing angle in radians
 /// - `player_thing_indices`: indices of things to always show (player starts)
@@ -650,8 +659,8 @@ pub fn draw_automap_full(
             continue;
         };
 
-        let (x0, y0) = world_to_screen(v1.x as f32, v1.y as f32, cx, cy, zoom);
-        let (x1, y1) = world_to_screen(v2.x as f32, v2.y as f32, cx, cy, zoom);
+        let (x0, y0) = world_to_screen(f32::from(v1.x), f32::from(v1.y), cx, cy, zoom);
+        let (x1, y1) = world_to_screen(f32::from(v2.x), f32::from(v2.y), cx, cy, zoom);
 
         draw_line(canvas, x0, y0, x1, y1, color);
     }
@@ -685,7 +694,13 @@ fn draw_things(
         }
 
         let color = thing_marker_color(cat);
-        let (sx, sy) = world_to_screen(thing.x as f32, thing.y as f32, center_x, center_y, zoom);
+        let (sx, sy) = world_to_screen(
+            f32::from(thing.x),
+            f32::from(thing.y),
+            center_x,
+            center_y,
+            zoom,
+        );
         draw_thing_marker(canvas, sx, sy, color);
     }
 }

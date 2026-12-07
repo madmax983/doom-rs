@@ -24,19 +24,22 @@ pub enum ScalingMode {
 
 /// Map terminal column `cx` to framebuffer X pixel, given `term_w` and `fb_w`.
 #[inline]
-pub fn cell_to_fb_x(cx: usize, term_w: usize, fb_w: usize) -> usize {
+#[must_use]
+pub const fn cell_to_fb_x(cx: usize, term_w: usize, fb_w: usize) -> usize {
     (cx * fb_w) / term_w
 }
 
 /// Map terminal row `cy` (top sub-pixel) to framebuffer Y, given `term_h` and `fb_h`.
 #[inline]
-pub fn cell_to_fb_y_top(cy: usize, term_h: usize, fb_h: usize) -> usize {
+#[must_use]
+pub const fn cell_to_fb_y_top(cy: usize, term_h: usize, fb_h: usize) -> usize {
     (cy * 2 * fb_h) / (term_h * 2)
 }
 
 /// Map terminal row `cy` (bottom sub-pixel) to framebuffer Y.
 #[inline]
-pub fn cell_to_fb_y_bot(cy: usize, term_h: usize, fb_h: usize) -> usize {
+#[must_use]
+pub const fn cell_to_fb_y_bot(cy: usize, term_h: usize, fb_h: usize) -> usize {
     ((cy * 2 + 1) * fb_h) / (term_h * 2)
 }
 
@@ -52,6 +55,7 @@ pub fn cell_to_fb_y_bot(cy: usize, term_h: usize, fb_h: usize) -> usize {
 /// # Bounds safety
 /// All array accesses are clamped to `[0, 319] × [0, 199]` before indexing,
 /// so this function never panics regardless of input values.
+#[must_use]
 pub fn sample_bilinear(
     fb_data: &[u8], // 320*200 palette indices
     palette: &PaletteLut,
@@ -110,12 +114,13 @@ fn lookup(fb: &[u8], palette: &PaletteLut, pal: usize, x: usize, y: usize) -> (u
 /// the `1` sample.  The denominator is 256, so `wx=0` produces the exact `c00`
 /// value without rounding error.
 #[inline]
-pub fn bilerp(c00: u8, c10: u8, c01: u8, c11: u8, wx: u32, wy: u32) -> u8 {
+#[must_use]
+pub const fn bilerp(c00: u8, c10: u8, c01: u8, c11: u8, wx: u32, wy: u32) -> u8 {
     // Use 256 as denominator: (a*(256-w) + b*w) >> 8.
     // At wx=0: top = c00*(256>>8) = c00 exactly.
     // At wx=255: top ≈ c10 (within 1 LSB due to 255/256 instead of 1.0).
-    let top = (c00 as u32 * (256 - wx) + c10 as u32 * wx) >> 8;
-    let bottom = (c01 as u32 * (256 - wx) + c11 as u32 * wx) >> 8;
+    let top = ((c00 as u32) * (256 - wx) + (c10 as u32) * wx) >> 8;
+    let bottom = ((c01 as u32) * (256 - wx) + (c11 as u32) * wx) >> 8;
     ((top * (256 - wy) + bottom * wy) >> 8) as u8
 }
 

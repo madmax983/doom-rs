@@ -404,12 +404,18 @@ impl UdmfMap {
                     y: required_i16(block, index, "vertex", "y")?,
                 }),
                 "sector" => sectors.push(Sector {
-                    floor_height: Fixed16_16::from_int(
-                        required_i16(block, index, "sector", "heightfloor")? as i32,
-                    ),
-                    ceil_height: Fixed16_16::from_int(
-                        required_i16(block, index, "sector", "heightceiling")? as i32,
-                    ),
+                    floor_height: Fixed16_16::from_int(i32::from(required_i16(
+                        block,
+                        index,
+                        "sector",
+                        "heightfloor",
+                    )?)),
+                    ceil_height: Fixed16_16::from_int(i32::from(required_i16(
+                        block,
+                        index,
+                        "sector",
+                        "heightceiling",
+                    )?)),
                     floor_flat: required_name(block, index, "sector", "texturefloor")?,
                     ceil_flat: required_name(block, index, "sector", "textureceiling")?,
                     light_level: optional_i16(block, index, "sector", "lightlevel", 160)?,
@@ -494,15 +500,15 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
-    fn new(input: &'a str) -> Self {
+    const fn new(input: &'a str) -> Self {
         Self { input, offset: 0 }
     }
 
-    fn is_eof(&self) -> bool {
+    const fn is_eof(&self) -> bool {
         self.offset >= self.input.len()
     }
 
-    fn offset(&self) -> usize {
+    const fn offset(&self) -> usize {
         self.offset
     }
 
@@ -598,7 +604,7 @@ impl<'a> Parser<'a> {
     fn parse_value(&mut self) -> Result<UdmfValue, UdmfError> {
         match self.peek_char() {
             Some('"') => self.parse_string().map(UdmfValue::Str),
-            Some('+') | Some('-') | Some('0'..='9') => self.parse_number(),
+            Some('+' | '-' | '0'..='9') => self.parse_number(),
             Some(ch) if ch == '_' || ch.is_ascii_alphabetic() => {
                 let ident = self.parse_ident()?;
                 match ident.as_str() {
@@ -656,7 +662,7 @@ impl<'a> Parser<'a> {
     fn parse_number(&mut self) -> Result<UdmfValue, UdmfError> {
         let start = self.offset;
 
-        if matches!(self.peek_char(), Some('+') | Some('-')) {
+        if matches!(self.peek_char(), Some('+' | '-')) {
             self.bump_char();
         }
 
@@ -675,10 +681,10 @@ impl<'a> Parser<'a> {
             }
         }
 
-        if matches!(self.peek_char(), Some('e') | Some('E')) {
+        if matches!(self.peek_char(), Some('e' | 'E')) {
             is_float = true;
             self.bump_char();
-            if matches!(self.peek_char(), Some('+') | Some('-')) {
+            if matches!(self.peek_char(), Some('+' | '-')) {
                 self.bump_char();
             }
             let mut exponent_digits = 0usize;
@@ -921,10 +927,9 @@ fn optional_name(
     block_name: &'static str,
     field: &'static str,
 ) -> Result<[u8; 8], UdmfError> {
-    match block_field(block, field) {
-        None => Ok([0; 8]),
-        Some(value) => name_value(value, block_name, index, field),
-    }
+    block_field(block, field).map_or(Ok([0; 8]), |value| {
+        name_value(value, block_name, index, field)
+    })
 }
 
 fn name_value(

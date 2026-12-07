@@ -28,3 +28,6 @@ harness = false
 [[bench]]
 name    = "widget_bench"
 harness = false
+
+[lints]
+workspace = true

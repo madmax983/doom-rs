@@ -50,6 +50,7 @@ impl BBox {
     /// assert!(bbox.is_valid());
     /// ```
     #[inline]
+    #[must_use]
     pub fn from_corners(a: Vec2Fixed, b: Vec2Fixed) -> Self {
         Self {
             ymax: if a.y > b.y { a.y } else { b.y },
@@ -72,6 +73,7 @@ impl BBox {
     /// assert!(bbox.is_valid());
     /// ```
     #[inline]
+    #[must_use]
     pub const fn new(
         ymax: Fixed16_16,
         ymin: Fixed16_16,
@@ -101,6 +103,7 @@ impl BBox {
     /// assert!(!bbox.is_valid());
     /// ```
     #[inline]
+    #[must_use]
     pub fn is_valid(self) -> bool {
         self.ymax >= self.ymin && self.xmax >= self.xmin
     }
@@ -118,6 +121,7 @@ impl BBox {
     /// assert!(!bbox.contains(Vec2Fixed::from_ints(15, 5)));
     /// ```
     #[inline]
+    #[must_use]
     pub fn contains(self, point: Vec2Fixed) -> bool {
         point.x >= self.xmin && point.x <= self.xmax && point.y >= self.ymin && point.y <= self.ymax
     }
@@ -135,6 +139,7 @@ impl BBox {
     /// assert!(a.overlaps(b));
     /// ```
     #[inline]
+    #[must_use]
     pub fn overlaps(self, other: Self) -> bool {
         self.xmin <= other.xmax
             && self.xmax >= other.xmin
@@ -153,6 +158,7 @@ impl BBox {
     /// assert_eq!(bbox.width(), int(6));
     /// ```
     #[inline]
+    #[must_use]
     pub fn width(self) -> Fixed16_16 {
         self.xmax - self.xmin
     }
@@ -168,6 +174,7 @@ impl BBox {
     /// assert_eq!(bbox.height(), int(10));
     /// ```
     #[inline]
+    #[must_use]
     pub fn height(self) -> Fixed16_16 {
         self.ymax - self.ymin
     }
@@ -187,6 +194,7 @@ impl BBox {
     /// assert_eq!(u.xmax, int(8));
     /// ```
     #[inline]
+    #[must_use]
     pub fn union(self, other: Self) -> Self {
         Self {
             ymax: if self.ymax > other.ymax {

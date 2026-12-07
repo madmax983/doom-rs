@@ -25,7 +25,8 @@ pub struct Snapshot(GameState);
 
 impl Snapshot {
     /// Inspect the tic number this snapshot was taken at.
-    pub fn tic_num(&self) -> u32 {
+    #[must_use]
+    pub const fn tic_num(&self) -> u32 {
         self.0.tic_num
     }
 }
@@ -35,6 +36,7 @@ impl GameState {
     ///
     /// This is `O(n)` in the number of live actors.  For netcode,
     /// `SnapshotRing` (Phase 7) manages a circular buffer of these.
+    #[must_use]
     pub fn save_snapshot(&self) -> Snapshot {
         Snapshot(self.clone())
     }

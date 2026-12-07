@@ -42,6 +42,7 @@ impl Vec2Fixed {
     /// assert_eq!(v.y.to_int(), 2);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn new(x: Fixed16_16, y: Fixed16_16) -> Self {
         Self { x, y }
     }
@@ -59,7 +60,8 @@ impl Vec2Fixed {
     /// assert_eq!(v.y, Fixed16_16::from_int(20));
     /// ```
     #[inline]
-    pub fn from_ints(x: i32, y: i32) -> Self {
+    #[must_use]
+    pub const fn from_ints(x: i32, y: i32) -> Self {
         Self {
             x: Fixed16_16::from_int(x),
             y: Fixed16_16::from_int(y),
@@ -79,6 +81,7 @@ impl Vec2Fixed {
     /// assert_eq!(v.length_sq(), Fixed16_16::from_int(25));
     /// ```
     #[inline]
+    #[must_use]
     pub fn length_sq(self) -> Fixed16_16 {
         self.x.fixed_mul(self.x) + self.y.fixed_mul(self.y)
     }
@@ -99,6 +102,7 @@ impl Vec2Fixed {
     /// assert_eq!(a.dot(b), Fixed16_16::ZERO);
     /// ```
     #[inline]
+    #[must_use]
     pub fn dot(self, rhs: Self) -> Fixed16_16 {
         self.x.fixed_mul(rhs.x) + self.y.fixed_mul(rhs.y)
     }
@@ -117,7 +121,8 @@ impl Vec2Fixed {
     /// assert_eq!(scaled.y, Fixed16_16::from_int(6));
     /// ```
     #[inline]
-    pub fn scale(self, s: Fixed16_16) -> Self {
+    #[must_use]
+    pub const fn scale(self, s: Fixed16_16) -> Self {
         Self {
             x: self.x.fixed_mul(s),
             y: self.y.fixed_mul(s),

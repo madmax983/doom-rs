@@ -50,7 +50,7 @@ pub enum CeilingType {
     CrushAndRaise,
     /// Lower to floor+8 and stop.
     LowerAndCrush,
-    /// Like CrushAndRaise but faster.
+    /// Like `CrushAndRaise` but faster.
     FastCrushAndRaise,
     /// Crush without sound flag.
     SilentCrush,
@@ -349,9 +349,9 @@ pub struct SectorLightEffect {
     pub max_light: i16,
     /// Dark light level (vanilla `minlight`).
     pub min_light: i16,
-    /// LightFlash `maxtime` (mask for the dark->bright reload).
+    /// `LightFlash` `maxtime` (mask for the dark->bright reload).
     pub max_time: i32,
-    /// LightFlash `mintime` (mask for the bright->dark reload).
+    /// `LightFlash` `mintime` (mask for the bright->dark reload).
     pub min_time: i32,
     /// Strobe `darktime`.
     pub dark_time: i32,
@@ -371,8 +371,8 @@ pub struct SectorLightEffect {
 /// `specials::init_scrolling_walls`. Ticked each tic by
 /// `specials::tick_scrollers`.
 ///
-/// Line type 48: scroll left (speed_x = 1, speed_y = 0).
-/// Line type 85: scroll right (speed_x = -1, speed_y = 0).
+/// Line type 48: scroll left (`speed_x` = 1, `speed_y` = 0).
+/// Line type 85: scroll right (`speed_x` = -1, `speed_y` = 0).
 #[derive(Clone, Debug)]
 pub struct ScrollingWall {
     /// Index into `level.linedefs` for the scrolling linedef.

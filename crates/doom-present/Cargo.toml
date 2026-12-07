@@ -25,3 +25,6 @@ softbuffer = "0.4"
 # The input adapter targets the crossterm KeyCode/KeyModifiers types that
 # doom-tui's InputState consumes.
 crossterm = { workspace = true }
+
+[lints]
+workspace = true

@@ -34,12 +34,12 @@ use doom_wad::WadStack;
 /// Commands the game loop sends to the audio background thread.
 // StopMusic and try_open_null are public API; silence dead_code warnings.
 #[allow(dead_code)]
-pub(crate) enum AudioEvent {
+pub enum AudioEvent {
     /// Play a sound effect with the given priority.
     /// `sfx_id` is the sequential DS* lump index from `populate_sfx_cache`.
     /// Higher-priority sounds steal channels from lower-priority ones when
     /// all 8 channels are occupied — matching Doom's original behaviour.
-    /// Fields: (sfx_id, priority, volume 0‥1, pan -1‥1)
+    /// Fields: (`sfx_id`, priority, volume 0‥1, pan -1‥1)
     PlaySfx(u16, SfxPriority, f32, f32, Option<doom_game::MobjHandle>),
     /// Start playing a MUS track.  `data` is the raw MUS lump bytes.
     StartMusic(std::sync::Arc<[u8]>),
@@ -63,7 +63,7 @@ pub(crate) enum AudioEvent {
 ///
 /// Holds the cpal stream alive via `AudioDriver` and sends events to the
 /// background audio thread via an mpsc channel.
-pub(crate) struct AudioSystem {
+pub struct AudioSystem {
     sender: std::sync::mpsc::Sender<AudioEvent>,
     /// Keeps the cpal stream alive.  Must stay on the same thread that called
     /// `AudioDriver::open` (the main thread).
@@ -169,6 +169,10 @@ impl AudioSystem {
     ///
     /// Uses `AudioDriver::null()` which requires no real audio device.
     #[must_use]
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "mirrors try_open, which can fail; callers treat both alike"
+    )]
     pub(crate) fn try_open_null() -> Option<Self> {
         let driver = AudioDriver::null();
         let mixer_arc = driver.mixer.clone();
@@ -264,13 +268,10 @@ fn populate_sfx_cache(wad: &WadStack, cache: &mut SfxCache) {
     for (idx, name) in sfx_candidate_names(wad).enumerate() {
         let id = (idx + 1) as u16;
         if let Some(data) = wad.lump_data(name.as_str()) {
-            match PcmSample::parse_sfx_lump(data) {
-                Ok(sample) => {
-                    cache.insert(id, Arc::new(sample));
-                }
-                Err(_) => {
-                    // Silently skip malformed lumps; non-fatal.
-                }
+            if let Ok(sample) = PcmSample::parse_sfx_lump(data) {
+                cache.insert(id, Arc::new(sample));
+            } else {
+                // Silently skip malformed lumps; non-fatal.
             }
         }
     }
@@ -290,6 +291,10 @@ fn populate_sfx_cache(wad: &WadStack, cache: &mut SfxCache) {
 /// - `StopMusic` — calls `MidiPlayer::stop` to silence the OPL chip.
 ///
 /// Exits when the sender side of the channel is dropped (game shutdown).
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "the thread owns its receiver for its whole lifetime"
+)]
 fn audio_cmd_thread(
     rx: std::sync::mpsc::Receiver<AudioEvent>,
     mixer_arc: &doom_audio::driver::SharedSfxMixer,
@@ -417,7 +422,7 @@ fn audio_cmd_thread(
 /// Returns the canonical lump name so the caller can resolve it via
 /// `sfx_lookup` — the same map used for monster sounds.  This avoids the
 /// fragile hardcoded-integer approach that assumed a specific WAD lump order.
-pub(crate) fn weapon_fire_sfx_lump(weapon: doom_types::weapons::WeaponType) -> &'static str {
+pub const fn weapon_fire_sfx_lump(weapon: doom_types::weapons::WeaponType) -> &'static str {
     use doom_types::weapons::WeaponType;
     match weapon {
         WeaponType::Fist => "DSPUNCH",
@@ -431,7 +436,11 @@ pub(crate) fn weapon_fire_sfx_lump(weapon: doom_types::weapons::WeaponType) -> &
 }
 
 /// Map a game sound request to its Doom DS* lump name and priority.
-pub(crate) fn sound_request_sfx(
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "callers treat None as no sound; new requests may have no lump"
+)]
+pub const fn sound_request_sfx(
     req: doom_game::SoundRequest,
 ) -> Option<(&'static str, SfxPriority)> {
     match req {
@@ -486,7 +495,7 @@ pub(crate) fn sound_request_sfx(
 ///
 /// Uses the same candidate-lump strategy as [`populate_sfx_cache`] so that
 /// `sfx_lookup["DSPISTOL"]` always returns the same ID the mixer uses.
-pub(crate) fn build_sfx_lookup(
+pub fn build_sfx_lookup(
     wad: &WadStack,
 ) -> std::collections::HashMap<doom_wad::lump::LumpName, u16> {
     let mut map = std::collections::HashMap::new();
@@ -502,11 +511,9 @@ pub(crate) fn build_sfx_lookup(
 /// have non-zero size.  Both `build_sfx_lookup` and `populate_sfx_cache`
 /// must call this function to guarantee that name→ID assignments match.
 ///
-/// Namespace markers (DS_START/DS_END) are intentionally ignored: they
+/// Namespace markers (`DS_START/DS_END`) are intentionally ignored: they
 /// do not reliably contain all DS-prefixed SFX lumps in every WAD variant.
-fn sfx_candidate_names<'a>(
-    wad: &'a WadStack,
-) -> impl Iterator<Item = doom_wad::lump::LumpName> + 'a {
+fn sfx_candidate_names(wad: &WadStack) -> impl Iterator<Item = doom_wad::lump::LumpName> + '_ {
     wad.all_lumps()
         .filter(|(_, l)| l.size > 0 && l.name.as_str().starts_with("DS"))
         .map(|(_, l)| doom_wad::lump::LumpName::from_str(&l.name.as_str().to_ascii_uppercase()))
@@ -515,7 +522,7 @@ fn sfx_candidate_names<'a>(
 /// Return the Doom DS* lump name for a monster's wake (see) sound.
 ///
 /// Returns `""` for kinds that have no wake sound (projectiles, pickups, etc.).
-pub(crate) fn monster_wake_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
+pub const fn monster_wake_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
     use doom_types::mobj_kind::MobjKind;
     match kind {
         MobjKind::Trooper => "DSPOSSIT",
@@ -541,7 +548,7 @@ pub(crate) fn monster_wake_lump(kind: doom_types::mobj_kind::MobjKind) -> &'stat
 /// Return the Doom DS* lump name for a monster's attack sound.
 ///
 /// Returns `""` for kinds that have no dedicated attack sound.
-pub(crate) fn monster_attack_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
+pub const fn monster_attack_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
     use doom_types::mobj_kind::MobjKind;
     match kind {
         MobjKind::Trooper | MobjKind::WolfSS => "DSPISTOL",
@@ -563,7 +570,7 @@ pub(crate) fn monster_attack_lump(kind: doom_types::mobj_kind::MobjKind) -> &'st
 /// Return the Doom DS* lump name for a monster's death sound.
 ///
 /// Returns `""` for kinds that have no death sound.
-pub(crate) fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
+pub const fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
     use doom_types::mobj_kind::MobjKind;
     match kind {
         MobjKind::Trooper | MobjKind::WolfSS => "DSPODTH1",
@@ -607,7 +614,7 @@ pub(crate) fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'sta
 /// assert_eq!(music_lump_for_map("MAP01"), Some("D_MAP01".to_string()));
 /// assert_eq!(music_lump_for_map("INVALID"), None);
 /// ```
-pub(crate) fn music_lump_for_map(map: &str) -> Option<String> {
+pub fn music_lump_for_map(map: &str) -> Option<String> {
     Some(format!(
         "D_{}",
         doom_game::MapId::from_name(map)?.map_name()

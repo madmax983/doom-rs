@@ -73,6 +73,7 @@ pub enum TraceHit {
 /// - `u = ((v1 - r) x d1) / (d1 x d2)` (parametric along segment, must be in [0, 1])
 ///
 /// where `x` is the 2D cross product.
+#[must_use]
 pub fn ray_linedef_intersection(
     rx: f32,
     ry: f32,
@@ -121,6 +122,7 @@ pub fn ray_linedef_intersection(
 /// - `open_top` = min of front and back sector ceiling heights
 ///
 /// Returns `None` for one-sided lines (left sidedef is `0xFFFF`).
+#[must_use]
 pub fn line_opening(
     level: &Level,
     linedef: &doom_map::Linedef,
@@ -283,6 +285,7 @@ pub enum ActorCheck<'a> {
 /// // Trace a 1000-unit ray straight East, ignoring actors.
 /// let hit = trace_ray(&level, 0, 0, 1.0, 0.0, 1000.0, ActorCheck::Ignore);
 /// ```
+#[must_use]
 pub fn trace_ray(
     level: &Level,
     x1: i32,
@@ -312,10 +315,10 @@ pub fn trace_ray(
         };
     }
 
-    let origin_x = level.blockmap.x_origin as i32;
-    let origin_y = level.blockmap.y_origin as i32;
-    let cols = level.blockmap.x_count as i32;
-    let rows = level.blockmap.y_count as i32;
+    let origin_x = i32::from(level.blockmap.x_origin);
+    let origin_y = i32::from(level.blockmap.y_origin);
+    let cols = i32::from(level.blockmap.x_count);
+    let rows = i32::from(level.blockmap.y_count);
 
     // Starting cell in blockmap coordinates.
     let fx1 = x1 as f32;
@@ -424,10 +427,10 @@ pub fn trace_ray(
                     fy1,
                     rdx,
                     rdy,
-                    v1.x as f32,
-                    v1.y as f32,
-                    v2.x as f32,
-                    v2.y as f32,
+                    f32::from(v1.x),
+                    f32::from(v1.y),
+                    f32::from(v2.x),
+                    f32::from(v2.y),
                 ) else {
                     continue;
                 };
@@ -438,10 +441,7 @@ pub fn trace_ray(
                 }
 
                 // Check if this line blocks the ray.
-                let blocks = if !ld.is_two_sided() {
-                    // One-sided: always blocks.
-                    true
-                } else {
+                let blocks = if ld.is_two_sided() {
                     // Two-sided: check the opening.
                     match line_opening(level, ld) {
                         Some((open_bottom, open_top)) => {
@@ -450,6 +450,9 @@ pub fn trace_ray(
                         }
                         None => true, // shouldn't happen for two-sided, but safety
                     }
+                } else {
+                    // One-sided: always blocks.
+                    true
                 };
 
                 if blocks {
@@ -570,6 +573,10 @@ mod tests {
     /// Build a minimal level with specified linedefs, vertices, sectors, and sidedefs.
     ///
     /// The blockmap is built to cover the given geometry.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "test helper; call sites build the vec inline"
+    )]
     fn make_test_level(
         vertexes: Vec<doom_map::Vertex>,
         linedefs: Vec<doom_map::Linedef>,
@@ -857,8 +864,16 @@ mod tests {
         let opening = line_opening(&level, &ld);
         assert!(opening.is_some());
         let (bottom, top) = opening.expect("value must exist in test");
-        assert_eq!(bottom, doom_types::Fixed16_16::from_int(0), "same floor heights -> bottom = 0");
-        assert_eq!(top, doom_types::Fixed16_16::from_int(128), "same ceil heights -> top = 128");
+        assert_eq!(
+            bottom,
+            doom_types::Fixed16_16::from_int(0),
+            "same floor heights -> bottom = 0"
+        );
+        assert_eq!(
+            top,
+            doom_types::Fixed16_16::from_int(128),
+            "same ceil heights -> top = 128"
+        );
     }
 
     #[test]
@@ -885,8 +900,16 @@ mod tests {
         let opening = line_opening(&level, &ld);
         assert!(opening.is_some());
         let (bottom, top) = opening.expect("value must exist in test");
-        assert_eq!(bottom, doom_types::Fixed16_16::from_int(32), "open_bottom = max(0, 32) = 32");
-        assert_eq!(top, doom_types::Fixed16_16::from_int(128), "open_top = min(128, 128) = 128");
+        assert_eq!(
+            bottom,
+            doom_types::Fixed16_16::from_int(32),
+            "open_bottom = max(0, 32) = 32"
+        );
+        assert_eq!(
+            top,
+            doom_types::Fixed16_16::from_int(128),
+            "open_top = min(128, 128) = 128"
+        );
     }
 
     #[test]

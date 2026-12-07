@@ -20,3 +20,6 @@ harness = false
 [[bench]]
 name    = "renderer_bench"
 harness = false
+
+[lints]
+workspace = true

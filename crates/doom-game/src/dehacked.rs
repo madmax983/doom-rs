@@ -1,6 +1,6 @@
-//! DeHackEd `.deh` patch parser and applicator.
+//! `DeHackEd` `.deh` patch parser and applicator.
 //!
-//! Supports DeHackEd v3 (vanilla Doom format).  Parses Thing, Frame, Weapon,
+//! Supports `DeHackEd` v3 (vanilla Doom format).  Parses Thing, Frame, Weapon,
 //! Ammo, Misc, Text, `[CODEPTR]`, and `[STRINGS]` sections.
 //!
 //! # Usage
@@ -209,18 +209,17 @@ impl DehPatch {
 
         loop {
             // Peel off one line.
-            let (line, rest) = match remaining.find('\n') {
-                Some(pos) => (&remaining[..pos], &remaining[pos + 1..]),
-                None => {
-                    // Last line (possibly empty).
-                    let line = remaining;
-                    // Process the last line, then break.
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() && !trimmed.starts_with('#') {
-                        Self::process_line(trimmed, &mut section, &mut patch)?;
-                    }
-                    break;
+            let (line, rest) = if let Some(pos) = remaining.find('\n') {
+                (&remaining[..pos], &remaining[pos + 1..])
+            } else {
+                // Last line (possibly empty).
+                let line = remaining;
+                // Process the last line, then break.
+                let trimmed = line.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    Self::process_line(trimmed, &mut section, &mut patch)?;
                 }
+                break;
             };
             remaining = rest;
 
@@ -303,7 +302,7 @@ impl DehPatch {
     fn process_line(
         trimmed: &str,
         section: &mut Section,
-        patch: &mut DehPatch,
+        patch: &mut Self,
     ) -> Result<(), DehError> {
         // --- Early return for sections whose field lines look like headers ---
         if Self::try_parse_codeptr_or_misc(trimmed, section, patch)? {
@@ -320,7 +319,7 @@ impl DehPatch {
     }
 
     /// Push a finished section into the appropriate `patch` vec.
-    fn finalise_section(section: Section, patch: &mut DehPatch) {
+    fn finalise_section(section: Section, patch: &mut Self) {
         match section {
             Section::None | Section::Strings | Section::CodePtr | Section::Misc => {}
             Section::Thing(tp) => patch.things.push(tp),
@@ -345,13 +344,17 @@ impl DehPatch {
             || trimmed.starts_with("Text ")
     }
 
-    /// Tries to parse a line as a CodePtr or Misc field.
+    /// Tries to parse a line as a `CodePtr` or Misc field.
     /// Returns `Ok(true)` if it handled the line, or `Ok(false)` if it should
     /// fall through to regular section header detection.
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "keeps the line-handler signatures uniform"
+    )]
     fn try_parse_codeptr_or_misc(
         trimmed: &str,
         section: &Section,
-        patch: &mut DehPatch,
+        patch: &mut Self,
     ) -> Result<bool, DehError> {
         match section {
             Section::CodePtr => {
@@ -395,10 +398,14 @@ impl DehPatch {
     }
     /// Checks for a section header or preamble line.
     /// Returns `Ok(true)` if it successfully matched and processed a header.
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "keeps the line-handler signatures uniform"
+    )]
     fn try_parse_preamble_or_header(
         trimmed: &str,
         section: &mut Section,
-        patch: &mut DehPatch,
+        patch: &mut Self,
     ) -> Result<bool, DehError> {
         // [STRINGS] section
         if trimmed.eq_ignore_ascii_case("[STRINGS]") {
@@ -513,11 +520,7 @@ impl DehPatch {
         Ok(false)
     }
     /// Parses a "key = value" field line for the currently active section.
-    fn parse_field(
-        trimmed: &str,
-        section: &mut Section,
-        patch: &mut DehPatch,
-    ) -> Result<(), DehError> {
+    fn parse_field(trimmed: &str, section: &mut Section, patch: &mut Self) -> Result<(), DehError> {
         match section {
             Section::None | Section::CodePtr | Section::Misc => {
                 // Outside a recognised section (or CodePtr/Misc already handled
@@ -563,7 +566,7 @@ impl DehPatch {
                     "Select frame" => wp.select_state = Some(Self::parse_u16(val)?),
                     "Bobbing frame" | "Fire frame" => wp.fire_state = Some(Self::parse_u16(val)?),
                     "Shooting frame" | "Flash frame" => {
-                        wp.flash_state = Some(Self::parse_u16(val)?)
+                        wp.flash_state = Some(Self::parse_u16(val)?);
                     }
                     _ => {}
                 }
@@ -618,10 +621,10 @@ impl DehPatch {
                         Ok(i32::MIN)
                     }
                 } else {
-                    Ok(v.clamp(i32::MIN as f64, i32::MAX as f64) as i32)
+                    Ok(v.clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32)
                 }
             })
-            .map_err(|_: ()| DehError::BadField(format!("expected i32, got {s:?}")))
+            .map_err(|(): ()| DehError::BadField(format!("expected i32, got {s:?}")))
     }
 
     fn parse_u32(s: &str) -> Result<u32, DehError> {
@@ -635,10 +638,10 @@ impl DehPatch {
                         Ok(0)
                     }
                 } else {
-                    Ok(v.clamp(0.0, u32::MAX as f64) as u32)
+                    Ok(v.clamp(0.0, f64::from(u32::MAX)) as u32)
                 }
             })
-            .map_err(|_: ()| DehError::BadField(format!("expected u32, got {s:?}")))
+            .map_err(|(): ()| DehError::BadField(format!("expected u32, got {s:?}")))
     }
 
     fn parse_u16(s: &str) -> Result<u16, DehError> {
@@ -652,10 +655,10 @@ impl DehPatch {
                         Ok(0)
                     }
                 } else {
-                    Ok(v.clamp(0.0, u16::MAX as f64) as u16)
+                    Ok(v.clamp(0.0, f64::from(u16::MAX)) as u16)
                 }
             })
-            .map_err(|_: ()| DehError::BadField(format!("expected u16, got {s:?}")))
+            .map_err(|(): ()| DehError::BadField(format!("expected u16, got {s:?}")))
     }
 
     fn parse_u8(s: &str) -> Result<u8, DehError> {
@@ -669,10 +672,10 @@ impl DehPatch {
                         Ok(0)
                     }
                 } else {
-                    Ok(v.clamp(0.0, u8::MAX as f64) as u8)
+                    Ok(v.clamp(0.0, f64::from(u8::MAX)) as u8)
                 }
             })
-            .map_err(|_: ()| DehError::BadField(format!("expected u8, got {s:?}")))
+            .map_err(|(): ()| DehError::BadField(format!("expected u8, got {s:?}")))
     }
 
     fn parse_usize(s: &str) -> Result<usize, DehError> {
@@ -693,7 +696,7 @@ impl DehPatch {
                     Ok(v as usize)
                 }
             })
-            .map_err(|_: ()| DehError::BadField(format!("expected usize, got {s:?}")))
+            .map_err(|(): ()| DehError::BadField(format!("expected usize, got {s:?}")))
     }
 
     // -----------------------------------------------------------------------
@@ -795,7 +798,7 @@ impl DehPatch {
 
             if let Some(d) = patch.duration {
                 // MobjStateEntry::tics is i16.
-                state.tics = d.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+                state.tics = d.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
                 count += 1;
             }
             if let Some(nf) = patch.next_frame {
@@ -803,7 +806,7 @@ impl DehPatch {
                 count += 1;
             }
             if let Some(sn) = patch.sprite_number {
-                state.sprite = sn as u16;
+                state.sprite = u16::from(sn);
                 count += 1;
             }
             if let Some(sf) = patch.sprite_subnumber {

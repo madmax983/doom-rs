@@ -134,7 +134,7 @@ impl SfxMixer {
 
     /// Set the master SFX gain (clamped to 0.0–1.0), applied to the mixed
     /// output in [`SfxMixer::mix`].
-    pub fn set_volume(&mut self, gain: f32) {
+    pub const fn set_volume(&mut self, gain: f32) {
         self.gain = gain.clamp(0.0, 1.0);
     }
 
@@ -271,7 +271,7 @@ impl SfxMixer {
     ///     mixer.update_spatial(channel, 1.0, -1.0);
     /// }
     /// ```
-    pub fn update_spatial(&mut self, channel: usize, volume: f32, pan: f32) {
+    pub const fn update_spatial(&mut self, channel: usize, volume: f32, pan: f32) {
         if channel < MAX_CHANNELS {
             if let Some(ch) = &mut self.channels[channel] {
                 if ch.active {
@@ -318,14 +318,14 @@ impl SfxMixer {
             // Fixed-point 16.16 step: how many source samples to advance per
             // output frame, from this channel's own lump rate.
             // e.g. at 48000 Hz output, 11025 Hz source: step ≈ 15052.
-            let step_fp = ((ch.source_rate as u64) << 16) / (output_rate as u64).max(1);
+            let step_fp = (u64::from(ch.source_rate) << 16) / u64::from(output_rate).max(1);
 
             // Pan gains are constant for this channel across the whole buffer.
             // pan = -1.0 => left_gain = 1.0, right_gain = 0.0
             // pan =  0.0 => left_gain = 0.5, right_gain = 0.5
             // pan =  1.0 => left_gain = 0.0, right_gain = 1.0
             let left_gain = (1.0 - ch.pan) * 0.5;
-            let right_gain = (1.0 + ch.pan) * 0.5;
+            let right_gain = f32::midpoint(1.0, ch.pan);
 
             // Process stereo frame pairs.
             for i in (0..output.len()).step_by(2) {
@@ -340,9 +340,9 @@ impl SfxMixer {
                 // fixed-point fraction (nearest-neighbour aliasing was the
                 // old behaviour).
                 let frac = ((ch.position_fp & 0xFFFF) as f32) / 65536.0;
-                let a = (ch.data[src_idx] as f32 - 128.0) / 128.0;
+                let a = (f32::from(ch.data[src_idx]) - 128.0) / 128.0;
                 let b = if src_idx + 1 < ch.length {
-                    (ch.data[src_idx + 1] as f32 - 128.0) / 128.0
+                    (f32::from(ch.data[src_idx + 1]) - 128.0) / 128.0
                 } else {
                     a
                 };
@@ -367,9 +367,7 @@ impl SfxMixer {
 
     /// Stop all sounds immediately.
     pub fn stop_all(&mut self) {
-        for slot in &mut self.channels {
-            *slot = None;
-        }
+        self.channels.fill(None);
     }
 
     /// Number of currently active channels.
@@ -537,7 +535,7 @@ mod tests {
     fn mixer_mix_applies_left_panning() {
         let mut mixer = SfxMixer::new();
         let data: std::sync::Arc<[u8]> = vec![200u8; 100].into();
-        mixer.play(1, data.clone(), 11_025, 1.0, -1.0, SfxPriority::Medium); // full left
+        mixer.play(1, data, 11_025, 1.0, -1.0, SfxPriority::Medium); // full left
         let mut output = vec![0.0f32; 200];
         mixer.mix(&mut output, 11025);
         let left_energy: f32 = output.iter().step_by(2).map(|s| s * s).sum();
@@ -552,7 +550,7 @@ mod tests {
     fn mixer_channel_finishes_when_data_exhausted() {
         let mut mixer = SfxMixer::new();
         let data: std::sync::Arc<[u8]> = vec![128u8; 10].into(); // very short sound
-        mixer.play(1, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+        mixer.play(1, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
         let mut output = vec![0.0f32; 200]; // more than enough
         mixer.mix(&mut output, 11025);
         assert_eq!(
@@ -593,7 +591,15 @@ mod tests {
             )
             .expect("should allocate a channel");
 
-        let replaced = mixer.play_on_channel(ch, 2, vec![220u8; 1000].into(), 11_025, 0.4, -0.5, SfxPriority::High, );
+        let replaced = mixer.play_on_channel(
+            ch,
+            2,
+            vec![220u8; 1000].into(),
+            11_025,
+            0.4,
+            -0.5,
+            SfxPriority::High,
+        );
 
         assert_eq!(replaced, ch);
         assert_eq!(mixer.active_count(), 1);
@@ -622,7 +628,7 @@ mod tests {
         let mut mixer = SfxMixer::new();
         // Play a short sound that will finish quickly.
         let data: std::sync::Arc<[u8]> = vec![200u8; 5].into();
-        mixer.play(1, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+        mixer.play(1, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
 
         // Exhaust it.
         let mut output = vec![0.0f32; 100];
@@ -631,7 +637,7 @@ mod tests {
 
         // Now play another sound -- should reuse the inactive channel.
         let data2: std::sync::Arc<[u8]> = vec![200u8; 100].into();
-        let ch = mixer.play(2, data2.clone(), 11_025, 1.0, 0.0, SfxPriority::Low);
+        let ch = mixer.play(2, data2, 11_025, 1.0, 0.0, SfxPriority::Low);
         assert!(ch.is_some());
         assert_eq!(mixer.active_count(), 1);
     }
@@ -642,11 +648,11 @@ mod tests {
         // Fill all channels with Medium priority.
         for i in 0..MAX_CHANNELS {
             let data: std::sync::Arc<[u8]> = vec![128u8; 1000].into();
-            mixer.play(i as u16, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+            mixer.play(i as u16, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
         }
         // Another Medium priority should be able to steal.
         let data: std::sync::Arc<[u8]> = vec![128u8; 100].into();
-        let ch = mixer.play(99, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+        let ch = mixer.play(99, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
         assert!(
             ch.is_some(),
             "equal priority should steal lowest-priority channel"
@@ -657,7 +663,7 @@ mod tests {
     fn mixer_volume_zero_produces_silence() {
         let mut mixer = SfxMixer::new();
         let data: std::sync::Arc<[u8]> = vec![255u8; 100].into(); // loud sound
-        mixer.play(1, data.clone(), 11_025, 0.0, 0.0, SfxPriority::Medium); // zero volume
+        mixer.play(1, data, 11_025, 0.0, 0.0, SfxPriority::Medium); // zero volume
         let mut output = vec![0.0f32; 200];
         mixer.mix(&mut output, 11025);
         assert!(
@@ -678,11 +684,25 @@ mod tests {
     fn weapon_sound_survives_monster_attack_flood() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::Medium, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Medium,
+            );
         }
         assert_eq!(mixer.active_count(), MAX_CHANNELS);
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::Weapon,
+        );
         assert!(
             ch.is_some(),
             "weapon sound must steal a channel from Medium-priority monster sounds"
@@ -695,11 +715,25 @@ mod tests {
     fn weapon_sound_survives_monster_wake_flood() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::High, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::High,
+            );
         }
         assert_eq!(mixer.active_count(), MAX_CHANNELS);
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::Weapon,
+        );
         assert!(
             ch.is_some(),
             "weapon sound must steal a channel from High-priority monster sounds"
@@ -712,11 +746,25 @@ mod tests {
     fn monster_attack_cannot_steal_weapon_channel() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Weapon,
+            );
         }
         assert_eq!(mixer.active_count(), MAX_CHANNELS);
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::Medium,
+        );
         assert!(
             ch.is_none(),
             "monster attack sound must not steal a Weapon-priority channel"
@@ -728,10 +776,24 @@ mod tests {
     fn monster_wake_cannot_steal_weapon_channel() {
         let mut mixer = SfxMixer::new();
         for i in 0..MAX_CHANNELS {
-            mixer.play(i as u16, vec![128u8; 1000].into(), 11_025, 1.0, 0.0, SfxPriority::Weapon, );
+            mixer.play(
+                i as u16,
+                vec![128u8; 1000].into(),
+                11_025,
+                1.0,
+                0.0,
+                SfxPriority::Weapon,
+            );
         }
 
-        let ch = mixer.play(99, vec![128u8; 100].into(), 11_025, 1.0, 0.0, SfxPriority::High);
+        let ch = mixer.play(
+            99,
+            vec![128u8; 100].into(),
+            11_025,
+            1.0,
+            0.0,
+            SfxPriority::High,
+        );
         assert!(
             ch.is_none(),
             "monster wake/die sound must not steal a Weapon-priority channel"
@@ -744,7 +806,7 @@ mod tests {
         // Play multiple loud sounds on different channels to try to exceed [-1, 1].
         for i in 0..MAX_CHANNELS {
             let data: std::sync::Arc<[u8]> = vec![255u8; 100].into(); // max positive signal
-            mixer.play(i as u16, data.clone(), 11_025, 1.0, 0.0, SfxPriority::Medium);
+            mixer.play(i as u16, data, 11_025, 1.0, 0.0, SfxPriority::Medium);
         }
         let mut output = vec![0.0f32; 200];
         mixer.mix(&mut output, 11025);

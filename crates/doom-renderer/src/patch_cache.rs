@@ -18,6 +18,7 @@ pub struct PatchCache {
 
 impl PatchCache {
     /// Create an empty cache.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             patches: HashMap::new(),

@@ -36,8 +36,7 @@ pub struct Bam(pub u32);
 /// The exact table is a compile-time constant ([`crate::finesine_table::FINESINE`]),
 /// so no data has to be computed at init. This flag only preserves the historical
 /// contract that `sin`/`cos` return 0 until `init_trig_tables()` is called.
-static FINESINE_READY: core::sync::atomic::AtomicBool =
-    core::sync::atomic::AtomicBool::new(false);
+static FINESINE_READY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// Shift to convert a `Bam` to a fine-angle index (0..8191).
 pub const BAM_TO_FINE_SHIFT: u32 = 32 - 13; // >> 19 gives index in 0..8191
@@ -64,6 +63,7 @@ impl Bam {
     /// assert_eq!(a.raw(), 0x4000_0000);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn from_raw(raw: u32) -> Self {
         Self(raw)
     }
@@ -77,6 +77,7 @@ impl Bam {
     /// assert_eq!(a.raw(), 0x8000_0000);
     /// ```
     #[inline]
+    #[must_use]
     pub const fn raw(self) -> u32 {
         self.0
     }
@@ -94,7 +95,8 @@ impl Bam {
     // Verified in proofs.rs::lemma_bam_add_modular: wrapping_add then
     // wrapping_sub of the same offset is the identity (modular group law).
     #[inline]
-    pub fn wrapping_add(self, rhs: Self) -> Self {
+    #[must_use]
+    pub const fn wrapping_add(self, rhs: Self) -> Self {
         Self(self.0.wrapping_add(rhs.0))
     }
 
@@ -108,7 +110,8 @@ impl Bam {
     /// assert_eq!(Bam::ZERO.wrapping_sub(ANG90), ANG270);
     /// ```
     #[inline]
-    pub fn wrapping_sub(self, rhs: Self) -> Self {
+    #[must_use]
+    pub const fn wrapping_sub(self, rhs: Self) -> Self {
         Self(self.0.wrapping_sub(rhs.0))
     }
 
@@ -122,7 +125,8 @@ impl Bam {
     /// assert_eq!(ANG90.negate(), ANG270);
     /// ```
     #[inline]
-    pub fn negate(self) -> Self {
+    #[must_use]
+    pub const fn negate(self) -> Self {
         Self(self.0.wrapping_neg())
     }
 
@@ -140,6 +144,7 @@ impl Bam {
     // in [0, 8191], so `sin`'s `FINESINE[fine]` and `cos`'s `FINESINE[fine +
     // 2048]` (≤ 10239) never index past the 10240-entry table.
     #[inline]
+    #[must_use]
     pub const fn fine_angle(self) -> usize {
         (self.0 >> BAM_TO_FINE_SHIFT) as usize
     }
@@ -229,7 +234,7 @@ impl core::ops::Neg for Bam {
 
 impl core::fmt::Display for Bam {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let degrees = (self.0 as f64) * 360.0 / (u32::MAX as f64 + 1.0);
+        let degrees = f64::from(self.0) * 360.0 / (f64::from(u32::MAX) + 1.0);
         write!(f, "{degrees:.2}°")
     }
 }
@@ -276,7 +281,7 @@ mod tests {
     #[test]
     fn display_format() {
         let a = Bam::from_raw(0x4000_0000);
-        assert_eq!(format!("{}", a), "90.00°");
+        assert_eq!(format!("{a}"), "90.00°");
     }
 
     #[test]

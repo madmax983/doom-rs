@@ -17,12 +17,12 @@ fn seg_sort_key(level: &Level, seg_idx: usize, player_x: i32, player_y: i32) -> 
         return i64::MAX;
     };
 
-    let v1_dx = i64::from(v1.x as i32 - player_x);
-    let v1_dy = i64::from(v1.y as i32 - player_y);
-    let v2_dx = i64::from(v2.x as i32 - player_x);
-    let v2_dy = i64::from(v2.y as i32 - player_y);
-    let mid_dx = i64::from(v1.x as i32 + v2.x as i32 - 2 * player_x);
-    let mid_dy = i64::from(v1.y as i32 + v2.y as i32 - 2 * player_y);
+    let v1_dx = i64::from(i32::from(v1.x) - player_x);
+    let v1_dy = i64::from(i32::from(v1.y) - player_y);
+    let v2_dx = i64::from(i32::from(v2.x) - player_x);
+    let v2_dy = i64::from(i32::from(v2.y) - player_y);
+    let mid_dx = i64::from(i32::from(v1.x) + i32::from(v2.x) - 2 * player_x);
+    let mid_dy = i64::from(i32::from(v1.y) + i32::from(v2.y) - 2 * player_y);
 
     let d1 = v1_dx * v1_dx + v1_dy * v1_dy;
     let d2 = v2_dx * v2_dx + v2_dy * v2_dy;
@@ -89,10 +89,10 @@ pub fn collect_front_to_back_seg_indices(
                 };
 
                 // Same side test convention as doom_map::bsp::point_in_subsector.
-                let dx = node.dx as i32;
-                let dy = node.dy as i32;
-                let nx = node.x as i32;
-                let ny = node.y as i32;
+                let dx = i32::from(node.dx);
+                let dy = i32::from(node.dy);
+                let nx = i32::from(node.x);
+                let ny = i32::from(node.y);
                 let cross = dx * (player_y - ny) - dy * (player_x - nx);
                 let (near_raw, far_raw) = if cross > 0 {
                     (node.left_child, node.right_child)

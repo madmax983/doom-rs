@@ -1,4 +1,4 @@
-//! Sound propagation through sectors (P_NoiseAlert).
+//! Sound propagation through sectors (`P_NoiseAlert`).
 //!
 //! When the player fires a weapon, sound flood-fills through connected sectors
 //! via two-sided linedefs.  Monsters in reached sectors may wake up depending
@@ -28,7 +28,7 @@ use crate::state::GameState;
 /// Linedef flag: blocks sound propagation.
 ///
 /// In vanilla Doom, this is bit 6 (0x0040) of the linedef flags field.
-/// Sound can pass through one ML_SOUNDBLOCK line but not two consecutive ones.
+/// Sound can pass through one `ML_SOUNDBLOCK` line but not two consecutive ones.
 pub const ML_SOUNDBLOCK: u16 = 0x0040;
 
 // ---------------------------------------------------------------------------
@@ -58,6 +58,7 @@ pub fn init_sound_state(gs: &mut GameState, num_sectors: usize) {
 ///
 /// Returns `None` if no noise has reached this sector, or if the sector index
 /// is out of range.
+#[must_use]
 pub fn get_sound_target(gs: &GameState, sector_index: usize) -> Option<MobjHandle> {
     gs.sound.sound_targets.get(sector_index).copied().flatten()
 }
@@ -83,6 +84,7 @@ pub fn clear_sound_targets(gs: &mut GameState) {
 ///
 /// ⚡ Bolt Optimization:
 /// Uses `SmallVec` to avoid heap allocations on this frequently called hot path.
+#[must_use]
 pub fn adjacent_sectors(level: &Level, sector_index: usize) -> smallvec::SmallVec<[usize; 8]> {
     let mut result = smallvec::SmallVec::new();
 
@@ -168,8 +170,8 @@ pub fn p_noise_alert(gs: &mut GameState, level: &Level, target: MobjHandle, emit
 /// Faithful port of vanilla `P_RecursiveSound`.  `soundblocks` is the number of
 /// `ML_SOUNDBLOCK` lines already crossed to reach `sector_idx` (0 or 1).  A
 /// sector is (re)processed whenever it has not yet been stamped this pass, OR it
-/// was stamped at a strictly-greater block depth (`soundtraversed > soundblocks
-/// + 1`) — the latter lets sound that arrives via a shallower path continue
+/// was stamped at a strictly-greater block depth
+/// (`soundtraversed > soundblocks + 1`) — the latter lets sound that arrives via a shallower path continue
 /// propagating deeper than an earlier, more-blocked visit allowed.
 fn recursive_sound(
     gs: &mut GameState,
@@ -267,6 +269,7 @@ fn recursive_sound(
 ///
 /// This helper is intended to be called from `A_Look` or similar monster AI
 /// functions.
+#[must_use]
 pub fn monster_should_wake(gs: &GameState, level: &Level, actor_handle: MobjHandle) -> bool {
     let Some(mo) = gs.mobjslab.get(actor_handle) else {
         return false;
@@ -435,7 +438,7 @@ mod tests {
         }
     }
 
-    /// Create a GameState with sound state initialized for `n_sectors` and
+    /// Create a `GameState` with sound state initialized for `n_sectors` and
     /// a player mobj at `(0, 0)` in subsector 0.
     fn make_game_state_with_sound(n_sectors: usize) -> GameState {
         let mut gs = GameState::new("TEST");
@@ -673,8 +676,7 @@ mod tests {
             assert_eq!(
                 get_sound_target(&gs, i),
                 Some(player),
-                "sector {} must have sound target",
-                i
+                "sector {i} must have sound target"
             );
         }
         // Generation counter should show only one alert.
@@ -738,8 +740,14 @@ mod tests {
 
         p_noise_alert(&mut gs, &level, player, player);
 
-        assert_eq!(gs.sound.sound_traversed[0], 1, "emitter sector: soundblocks 0 -> depth 1");
-        assert_eq!(gs.sound.sound_traversed[1], 2, "one soundblock crossed: depth 2");
+        assert_eq!(
+            gs.sound.sound_traversed[0], 1,
+            "emitter sector: soundblocks 0 -> depth 1"
+        );
+        assert_eq!(
+            gs.sound.sound_traversed[1], 2,
+            "one soundblock crossed: depth 2"
+        );
         assert_eq!(
             get_sound_target(&gs, 2),
             None,
@@ -1045,8 +1053,7 @@ mod tests {
             assert_eq!(
                 get_sound_target(&gs, i),
                 Some(player),
-                "sector {} must receive sound through chain",
-                i
+                "sector {i} must receive sound through chain"
             );
         }
     }
@@ -1074,7 +1081,7 @@ mod tests {
             right_sidedef: 0,
             left_sidedef: 1,
         };
-        assert!(ld_no_sb.flags & ML_SOUNDBLOCK == 0);
+        assert_eq!(ld_no_sb.flags & ML_SOUNDBLOCK, 0);
     }
 
     #[test]
@@ -1095,8 +1102,7 @@ mod tests {
             assert_eq!(
                 get_sound_target(&gs2, i),
                 Some(player),
-                "cloned state sector {} must have sound target",
-                i
+                "cloned state sector {i} must have sound target"
             );
         }
 
@@ -1195,8 +1201,7 @@ mod tests {
             assert_eq!(
                 get_sound_target(&gs, i),
                 Some(player),
-                "sector {} should be reached with mixed topology",
-                i
+                "sector {i} should be reached with mixed topology"
             );
         }
         assert_eq!(

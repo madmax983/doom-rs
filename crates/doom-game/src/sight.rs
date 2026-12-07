@@ -1,4 +1,4 @@
-//! Line-of-sight checking (P_CheckSight) and monster player-seeking (P_LookForPlayers).
+//! Line-of-sight checking (`P_CheckSight`) and monster player-seeking (`P_LookForPlayers`).
 //!
 //! Port of Doom's `p_sight.c` and portions of `p_enemy.c`.
 //!
@@ -28,6 +28,7 @@ use crate::state::GameState;
 ///
 /// Path: `ssectors[sub]` -> first seg -> linedef -> sidedef -> sector.
 /// Returns `None` if any index is out of range.
+#[must_use]
 pub fn sector_from_subsector(level: &Level, subsector: usize) -> Option<usize> {
     let ss = level.ssectors.get(subsector)?;
     let seg = level.segs.get(ss.first_seg as usize)?;
@@ -44,6 +45,7 @@ pub fn sector_from_subsector(level: &Level, subsector: usize) -> Option<usize> {
 /// Resolve an actor's sector from its current position, falling back to the
 /// stored subsector when test geometry or synthetic levels cannot answer the
 /// BSP query.
+#[must_use]
 pub fn sector_from_position_or_subsector(
     level: &Level,
     x: Fixed16_16,
@@ -66,20 +68,21 @@ pub fn sector_from_position_or_subsector(
 ///
 /// Uses the cross-product sign of `(linedef_direction) x (point - linedef_start)`.
 /// All arithmetic uses `i64` to prevent overflow.
+#[must_use]
 pub fn point_on_side(x: Fixed16_16, y: Fixed16_16, linedef_idx: usize, level: &Level) -> i32 {
     let ld = &level.linedefs[linedef_idx];
     let v1 = &level.vertexes[ld.from_vertex as usize];
     let v2 = &level.vertexes[ld.to_vertex as usize];
 
-    let dx = v2.x as i64 - v1.x as i64;
-    let dy = v2.y as i64 - v1.y as i64;
-    let px = x.to_int() as i64 - v1.x as i64;
-    let py = y.to_int() as i64 - v1.y as i64;
+    let dx = i64::from(v2.x) - i64::from(v1.x);
+    let dy = i64::from(v2.y) - i64::from(v1.y);
+    let px = i64::from(x.to_int()) - i64::from(v1.x);
+    let py = i64::from(y.to_int()) - i64::from(v1.y);
 
     // Cross product: dx * py - dy * px
     // Positive = left side (back), negative or zero = right side (front).
     let cross = dx * py - dy * px;
-    if cross > 0 { 1 } else { 0 }
+    i32::from(cross > 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -93,6 +96,7 @@ pub fn point_on_side(x: Fixed16_16, y: Fixed16_16, linedef_idx: usize, level: &L
 /// endpoints are on opposite sides of the ray.
 ///
 /// All arithmetic is `i64` to avoid overflow.
+#[must_use]
 pub fn ray_crosses_linedef(
     x1: Fixed16_16,
     y1: Fixed16_16,
@@ -105,15 +109,15 @@ pub fn ray_crosses_linedef(
     let v1 = &level.vertexes[ld.from_vertex as usize];
     let v2 = &level.vertexes[ld.to_vertex as usize];
 
-    let lx1 = v1.x as i64;
-    let ly1 = v1.y as i64;
-    let lx2 = v2.x as i64;
-    let ly2 = v2.y as i64;
+    let lx1 = i64::from(v1.x);
+    let ly1 = i64::from(v1.y);
+    let lx2 = i64::from(v2.x);
+    let ly2 = i64::from(v2.y);
 
-    let rx1 = x1.to_int() as i64;
-    let ry1 = y1.to_int() as i64;
-    let rx2 = x2.to_int() as i64;
-    let ry2 = y2.to_int() as i64;
+    let rx1 = i64::from(x1.to_int());
+    let ry1 = i64::from(y1.to_int());
+    let rx2 = i64::from(x2.to_int());
+    let ry2 = i64::from(y2.to_int());
 
     // Test 1: Are the ray endpoints on opposite sides of the linedef?
     let ldx = lx2 - lx1;
@@ -261,7 +265,7 @@ impl SightState<'_> {
     #[inline]
     fn vertex_fixed(&self, v: u16) -> (i32, i32) {
         let vx = &self.level.vertexes[v as usize];
-        ((vx.x as i32) << 16, (vx.y as i32) << 16)
+        (i32::from(vx.x) << 16, i32::from(vx.y) << 16)
     }
 
     /// Port of `P_CrossSubsector`: returns `true` if `strace` crosses the
@@ -396,13 +400,13 @@ impl SightState<'_> {
             return true;
         };
         let node = Divline {
-            x: (bsp.x as i32) << 16,
-            y: (bsp.y as i32) << 16,
-            dx: (bsp.dx as i32) << 16,
-            dy: (bsp.dy as i32) << 16,
+            x: i32::from(bsp.x) << 16,
+            y: i32::from(bsp.y) << 16,
+            dx: i32::from(bsp.dx) << 16,
+            dy: i32::from(bsp.dy) << 16,
         };
-        let right_child = bsp.right_child as i32;
-        let left_child = bsp.left_child as i32;
+        let right_child = i32::from(bsp.right_child);
+        let left_child = i32::from(bsp.left_child);
 
         // Decide which side the start point is on.
         let mut side = divline_side(self.strace.x, self.strace.y, &node);
@@ -442,6 +446,7 @@ impl SightState<'_> {
 ///      (with Z heights) passes through.
 ///
 /// Returns `true` if source can see target.
+#[must_use]
 pub fn p_check_sight(
     gs: &GameState,
     level: &Level,
@@ -522,6 +527,7 @@ pub fn p_check_sight(
 /// (positive = aiming up, negative = aiming down).
 ///
 /// Returns `0` if the horizontal distance is zero (actors at same position).
+#[must_use]
 pub fn p_aim_line_slope(gs: &GameState, source: MobjHandle, target: MobjHandle) -> Fixed16_16 {
     let Some(mo) = gs.mobjslab.get(source) else {
         return Fixed16_16::ZERO;
@@ -570,6 +576,7 @@ pub fn p_aim_line_slope(gs: &GameState, source: MobjHandle, target: MobjHandle) 
 ///
 /// Returns `Some(player_handle)` if the player is alive and visible to
 /// the actor, `None` otherwise.
+#[must_use]
 pub fn p_look_for_players(gs: &GameState, level: &Level, actor: MobjHandle) -> Option<MobjHandle> {
     let player_handle = gs.player.handle;
 
@@ -609,9 +616,9 @@ fn bam_from_delta(dx: i32, dy: i32) -> Bam {
         return Bam::ZERO;
     }
 
-    let angle_rad = (dy as f64).atan2(dx as f64);
+    let angle_rad = f64::from(dy).atan2(f64::from(dx));
     let turns = angle_rad / std::f64::consts::TAU;
-    Bam((turns * (u32::MAX as f64 + 1.0)) as u32)
+    Bam((turns * (f64::from(u32::MAX) + 1.0)) as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -1702,12 +1709,12 @@ mod tests {
     fn sight_stale_source_returns_false() {
         let level = make_open_level();
         let (mut gs, player_h) = make_gs_with_player(32, 32);
-        let _monster = spawn_actor(&mut gs, 64, 32, 0, 20);
+        let monster = spawn_actor(&mut gs, 64, 32, 0, 20);
         // Free the player -> stale handle.
         gs.mobjslab.free(player_h);
 
         assert!(
-            !p_check_sight(&gs, &level, player_h, _monster),
+            !p_check_sight(&gs, &level, player_h, monster),
             "stale source handle must return false"
         );
     }

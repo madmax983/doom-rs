@@ -9,8 +9,11 @@
 //! - `dispatch_linedef()` — route a linedef activation to the appropriate handler.
 //! - `check_cross_lines()` — detect walk-trigger lines crossed during movement.
 
+// The dispatch tables read as vanilla's bare special names (`DoorOpen`, ...).
+#![allow(clippy::enum_glob_use)]
+
 use doom_map::Level;
-use doom_types::{Fixed16_16, FIXED_ONE};
+use doom_types::{FIXED_ONE, Fixed16_16};
 
 use crate::mobj::MobjHandle;
 use crate::state::{ExitRequest, GameState, LockedDoorColor, SoundRequest};
@@ -46,7 +49,8 @@ pub enum TriggerType {
 ///
 /// Returns `None` for unknown specials or passive specials (like type 48
 /// scrolling texture) that have no player trigger.
-pub fn classify_trigger(special: u16) -> Option<TriggerType> {
+#[must_use]
+pub const fn classify_trigger(special: u16) -> Option<TriggerType> {
     use TriggerType::*;
     match special {
         // --- W1: Walk once ---
@@ -212,7 +216,8 @@ pub enum LinedefEffect {
 /// Classify a linedef special number into its effect.
 ///
 /// Returns `None` for unknown or passive specials.
-pub fn linedef_effect(special: u16) -> Option<LinedefEffect> {
+#[must_use]
+pub const fn linedef_effect(special: u16) -> Option<LinedefEffect> {
     use LinedefEffect::*;
     match special {
         // Doors
@@ -316,11 +321,7 @@ pub fn dispatch_linedef(
     };
     let effect = e;
 
-    let tag = level
-        .linedefs
-        .get(linedef_index)
-        .map(|ld| ld.tag)
-        .unwrap_or(0);
+    let tag = level.linedefs.get(linedef_index).map_or(0, |ld| ld.tag);
 
     let executed = dispatch_effect(gs, level, linedef_index, tag, effect, activator);
 
@@ -433,7 +434,7 @@ pub enum DoorSpeed {
 
 fn dispatch_doors(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     linedef_index: usize,
     tag: u16,
     effect: LinedefEffect,
@@ -546,7 +547,7 @@ fn check_locked_door_keys(
 
 fn dispatch_locked_doors(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     linedef_index: usize,
     tag: u16,
     effect: LinedefEffect,
@@ -719,11 +720,23 @@ fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: Line
             true
         }
         FloorLowerToHighest => {
-            crate::specials::ev_floor_lower_to_highest(gs, level, tag, Fixed16_16::from_int(1), false);
+            crate::specials::ev_floor_lower_to_highest(
+                gs,
+                level,
+                tag,
+                Fixed16_16::from_int(1),
+                false,
+            );
             true
         }
         FloorLowerToHighestMinus8 => {
-            crate::specials::ev_floor_lower_to_highest(gs, level, tag, Fixed16_16::from_int(4), true);
+            crate::specials::ev_floor_lower_to_highest(
+                gs,
+                level,
+                tag,
+                Fixed16_16::from_int(4),
+                true,
+            );
             true
         }
         FloorLowerAndChange => {
@@ -792,7 +805,7 @@ fn dispatch_lifts(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEf
     }
 }
 
-fn dispatch_stairs(gs: &mut GameState, level: &mut Level, tag: u16, effect: LinedefEffect) -> bool {
+fn dispatch_stairs(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEffect) -> bool {
     use LinedefEffect::*;
     match effect {
         StairsBuild8 => {
@@ -858,7 +871,7 @@ fn dispatch_lights(
 
 fn dispatch_specials(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     _linedef_index: usize,
     tag: u16,
     effect: LinedefEffect,
@@ -890,8 +903,7 @@ fn dispatch_specials(
             let is_monster = gs
                 .mobjslab
                 .get(activator)
-                .map(|m| m.flags & crate::mobj::flags::MF_COUNTKILL != 0)
-                .unwrap_or(false);
+                .is_some_and(|m| m.flags & crate::mobj::flags::MF_COUNTKILL != 0);
             if is_monster {
                 crate::specials::ev_teleport(gs, level, tag, activator);
             }
@@ -919,7 +931,7 @@ fn queue_locked_door_feedback(gs: &mut GameState, activator: MobjHandle, color: 
 /// If `tag` is non-zero, find all sectors with that tag.
 fn door_by_tag_or_back(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     linedef_index: usize,
     tag: u16,
     behavior: DoorBehavior,
@@ -956,7 +968,7 @@ fn door_by_tag_or_back(
 /// Close a door on the back sector of a linedef, or by tag.
 fn close_door_by_tag_or_back(
     gs: &mut GameState,
-    level: &mut Level,
+    level: &Level,
     linedef_index: usize,
     tag: u16,
     speed: DoorSpeed,
@@ -1086,7 +1098,8 @@ fn close_wait_open_helper(gs: &mut GameState, level: &Level, sector_idx: usize) 
     {
         return;
     }
-    let reopen_h = crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
+    let reopen_h =
+        crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
     gs.movers.active_doors.push(crate::state::DoorMover {
         sector: sector_idx,
         target_height: sector.floor_height,
@@ -1111,7 +1124,8 @@ fn open_blazing_door_helper(
         return;
     };
     let sector = s;
-    let target = crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
+    let target =
+        crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
     if gs
         .movers
         .active_doors
@@ -1192,13 +1206,13 @@ fn max_neighbor_light(level: &Level, tag: u16) -> i16 {
                 .sidedefs
                 .get(ld.right_sidedef as usize)
                 .map(|sd| sd.sector as usize);
-            let left_sector = if ld.left_sidedef != doom_map::SIDEDEF_NONE {
+            let left_sector = if ld.left_sidedef == doom_map::SIDEDEF_NONE {
+                None
+            } else {
                 level
                     .sidedefs
                     .get(ld.left_sidedef as usize)
                     .map(|sd| sd.sector as usize)
-            } else {
-                None
             };
             let other = if right_sector == Some(i) {
                 left_sector
@@ -1231,13 +1245,13 @@ fn min_neighbor_light(level: &Level, tag: u16) -> i16 {
                 .sidedefs
                 .get(ld.right_sidedef as usize)
                 .map(|sd| sd.sector as usize);
-            let left_sector = if ld.left_sidedef != doom_map::SIDEDEF_NONE {
+            let left_sector = if ld.left_sidedef == doom_map::SIDEDEF_NONE {
+                None
+            } else {
                 level
                     .sidedefs
                     .get(ld.left_sidedef as usize)
                     .map(|sd| sd.sector as usize)
-            } else {
-                None
             };
             let other = if right_sector == Some(i) {
                 left_sector
@@ -1286,7 +1300,8 @@ fn sectors_by_tag(level: &Level, tag: u16) -> Vec<usize> {
 /// Whether a non-player actor (monster) may activate `special` by walking over
 /// it, matching the `!thing->player` whitelist in vanilla `P_CrossSpecialLine`
 /// (`p_spec.c`): teleports, a raise-door, and lower-wait-raise lifts.
-pub fn monster_can_cross_special(special: u16) -> bool {
+#[must_use]
+pub const fn monster_can_cross_special(special: u16) -> bool {
     matches!(
         special,
         4    // W1 Door raise
@@ -1347,13 +1362,12 @@ pub fn queue_monster_crossings(
         }
         let v1 = &level.vertexes[ld.from_vertex as usize];
         let v2 = &level.vertexes[ld.to_vertex as usize];
-        let v1x = (v1.x as i32) << 16;
-        let v1y = (v1.y as i32) << 16;
-        let dx = ((v2.x as i32) << 16) - v1x;
-        let dy = ((v2.y as i32) << 16) - v1y;
+        let v1x = i32::from(v1.x) << 16;
+        let v1y = i32::from(v1.y) << 16;
+        let dx = (i32::from(v2.x) << 16) - v1x;
+        let dy = (i32::from(v2.y) << 16) - v1y;
         let side = crate::geom::p_point_on_line_side(new_x.raw(), new_y.raw(), v1x, v1y, dx, dy);
-        let oldside =
-            crate::geom::p_point_on_line_side(old_x.raw(), old_y.raw(), v1x, v1y, dx, dy);
+        let oldside = crate::geom::p_point_on_line_side(old_x.raw(), old_y.raw(), v1x, v1y, dx, dy);
         if side != oldside {
             gs.pending_monster_crossings.push((ld_idx, actor));
         }
@@ -1405,11 +1419,10 @@ pub fn dispatch_player_crossings(
         if special == 0 {
             continue;
         }
-        match classify_trigger(special) {
-            Some(trigger @ (TriggerType::WalkOnce | TriggerType::WalkRepeat)) => {
-                dispatch_linedef(gs, level, ld_idx, special, trigger, actor, 0);
-            }
-            _ => {}
+        if let Some(trigger @ (TriggerType::WalkOnce | TriggerType::WalkRepeat)) =
+            classify_trigger(special)
+        {
+            dispatch_linedef(gs, level, ld_idx, special, trigger, actor, 0);
         }
     }
 }
@@ -1441,8 +1454,7 @@ pub fn check_cross_lines(
     let radius = gs
         .mobjslab
         .get(actor)
-        .map(|mo| mo.radius)
-        .unwrap_or(Fixed16_16::from_int(16));
+        .map_or(Fixed16_16::from_int(16), |mo| mo.radius);
 
     let nx = Fixed16_16::from_int(new_x);
     let ny = Fixed16_16::from_int(new_y);
@@ -1461,10 +1473,10 @@ pub fn check_cross_lines(
         }
         let v1 = &level.vertexes[ld.from_vertex as usize];
         let v2 = &level.vertexes[ld.to_vertex as usize];
-        let lx1 = Fixed16_16::from_int(v1.x as i32);
-        let ly1 = Fixed16_16::from_int(v1.y as i32);
-        let lx2 = Fixed16_16::from_int(v2.x as i32);
-        let ly2 = Fixed16_16::from_int(v2.y as i32);
+        let lx1 = Fixed16_16::from_int(i32::from(v1.x));
+        let ly1 = Fixed16_16::from_int(i32::from(v1.y));
+        let lx2 = Fixed16_16::from_int(i32::from(v2.x));
+        let ly2 = Fixed16_16::from_int(i32::from(v2.y));
 
         // Line bbox rejection (vanilla PIT_CheckLine first test).
         let lx_min = lx1.min(lx2);
@@ -1479,10 +1491,10 @@ pub fn check_cross_lines(
             continue;
         }
         // Centre must change the line's infinite-side (vanilla side != oldside).
-        let g_v1x = (v1.x as i32) << 16;
-        let g_v1y = (v1.y as i32) << 16;
-        let g_dx = ((v2.x as i32) << 16) - g_v1x;
-        let g_dy = ((v2.y as i32) << 16) - g_v1y;
+        let g_v1x = i32::from(v1.x) << 16;
+        let g_v1y = i32::from(v1.y) << 16;
+        let g_dx = (i32::from(v2.x) << 16) - g_v1x;
+        let g_dy = (i32::from(v2.y) << 16) - g_v1y;
         let side = crate::geom::p_point_on_line_side(nx.raw(), ny.raw(), g_v1x, g_v1y, g_dx, g_dy);
         let oldside =
             crate::geom::p_point_on_line_side(ox.raw(), oy.raw(), g_v1x, g_v1y, g_dx, g_dy);
@@ -1540,7 +1552,7 @@ fn segment_intersection_frac(
 /// Uses the cross-product straddling test: both segments must straddle each
 /// other's infinite line.
 #[cfg(test)]
-fn segments_intersect(
+const fn segments_intersect(
     ax: i32,
     ay: i32,
     bx: i32,
@@ -1555,8 +1567,8 @@ fn segments_intersect(
     let cdy = (dy - cy) as i64;
 
     // Cross products: does AB straddle line CD?
-    let c1 = cdx * (ay - cy) as i64 - cdy * (ax - cx) as i64;
-    let c2 = cdx * (by - cy) as i64 - cdy * (bx - cx) as i64;
+    let c1 = cdx * ((ay - cy) as i64) - cdy * ((ax - cx) as i64);
+    let c2 = cdx * ((by - cy) as i64) - cdy * ((bx - cx) as i64);
     if (c1 ^ c2) >= 0 {
         return false; // A and B on same side of CD.
     }
@@ -1566,8 +1578,8 @@ fn segments_intersect(
     let aby = (by - ay) as i64;
 
     // Cross products: does CD straddle line AB?
-    let c3 = abx * (cy - ay) as i64 - aby * (cx - ax) as i64;
-    let c4 = abx * (dy - ay) as i64 - aby * (dx - ax) as i64;
+    let c3 = abx * ((cy - ay) as i64) - aby * ((cx - ax) as i64);
+    let c4 = abx * ((dy - ay) as i64) - aby * ((dx - ax) as i64);
     if (c3 ^ c4) >= 0 {
         return false; // C and D on same side of AB.
     }
@@ -1758,9 +1770,7 @@ mod tests {
             assert_eq!(
                 classify_trigger(special),
                 expected,
-                "classify_trigger({}) should be {:?}",
-                special,
-                expected
+                "classify_trigger({special}) should be {expected:?}"
             );
         }
     }
@@ -1848,8 +1858,7 @@ mod tests {
             assert_eq!(
                 linedef_effect(special),
                 Some(LinedefEffect::DoorOpen),
-                "special {} should map to DoorOpen",
-                special
+                "special {special} should map to DoorOpen"
             );
         }
     }

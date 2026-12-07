@@ -44,6 +44,7 @@ impl RawLumpEntry {
     /// let invalid = RawLumpEntry { filepos: -1, size: 50, name: [0; 8] };
     /// assert_eq!(invalid.byte_range(), None);
     /// ```
+    #[must_use]
     pub fn byte_range(self) -> Option<(usize, usize)> {
         if self.filepos < 0 || self.size < 0 {
             return None;
@@ -75,6 +76,7 @@ impl LumpName {
     /// let name = LumpName::from_raw(raw);
     /// assert_eq!(name.as_str(), "PLAYPAL");
     /// ```
+    #[must_use]
     pub fn from_raw(raw: [u8; 8]) -> Self {
         let mut buf = raw;
         let mut seen_null = false;
@@ -107,6 +109,7 @@ impl LumpName {
     /// assert_eq!(long_name.as_str(), "TOOLONGN");
     /// ```
     #[allow(clippy::should_implement_trait)]
+    #[must_use]
     pub fn from_str(s: &str) -> Self {
         let mut buf = [0u8; 8];
         for (i, ch) in s.bytes().take(8).enumerate() {
@@ -116,6 +119,7 @@ impl LumpName {
     }
 
     /// Returns the name as a `&str`, trimming trailing null bytes.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         let len = self.0.iter().position(|&b| b == 0).unwrap_or(8);
         // SAFETY: we only store ASCII uppercase; valid UTF-8.
@@ -123,7 +127,8 @@ impl LumpName {
     }
 
     /// Raw bytes.
-    pub fn raw(&self) -> &[u8; 8] {
+    #[must_use]
+    pub const fn raw(&self) -> &[u8; 8] {
         &self.0
     }
 }
@@ -156,7 +161,8 @@ pub struct LumpDef {
 impl LumpDef {
     /// Exclusive end byte: `offset + size`.
     #[inline]
-    pub fn end(&self) -> usize {
+    #[must_use]
+    pub const fn end(&self) -> usize {
         self.offset + self.size
     }
 
@@ -181,7 +187,8 @@ impl LumpDef {
     /// assert!(!data_lump.is_marker());
     /// ```
     #[inline]
-    pub fn is_marker(&self) -> bool {
+    #[must_use]
+    pub const fn is_marker(&self) -> bool {
         self.size == 0
     }
 }
@@ -266,12 +273,12 @@ mod tests {
     #[test]
     fn lump_name_debug() {
         let name = LumpName::from_str("TEST");
-        assert_eq!(format!("{:?}", name), "LumpName(\"TEST\")");
+        assert_eq!(format!("{name:?}"), "LumpName(\"TEST\")");
     }
 
     #[test]
     fn lump_name_display() {
         let name = LumpName::from_str("TEST");
-        assert_eq!(format!("{}", name), "TEST");
+        assert_eq!(format!("{name}"), "TEST");
     }
 }

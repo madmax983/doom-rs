@@ -65,13 +65,13 @@ pub struct HitscanIntercept {
 
 /// `FixedMul` on raw `i32` fixed-point values.
 #[inline]
-fn fixed_mul_raw(a: i32, b: i32) -> i32 {
+const fn fixed_mul_raw(a: i32, b: i32) -> i32 {
     (((a as i64) * (b as i64)) >> 16) as i32
 }
 
 /// `FixedDiv` on raw `i32` fixed-point values (vanilla `m_fixed.c`).
 #[inline]
-fn fixed_div_raw(a: i32, b: i32) -> i32 {
+const fn fixed_div_raw(a: i32, b: i32) -> i32 {
     if (a.unsigned_abs() >> 14) >= b.unsigned_abs() {
         if (a ^ b) < 0 { i32::MIN } else { i32::MAX }
     } else {
@@ -108,12 +108,12 @@ fn p_point_on_divline_side(x: i32, y: i32, line: &Divline) -> i32 {
     let left = fixed_mul_raw(line.dy >> 8, dx >> 8);
     let right = fixed_mul_raw(dy >> 8, line.dx >> 8);
 
-    if right < left { 0 } else { 1 }
+    i32::from(right >= left)
 }
 
 /// Port of `P_InterceptVector` (`p_maputl.c:227`). Returns the fractional
 /// intercept of `v2` (the trace) with `v1`, raw fixed-point, or 0 if parallel.
-fn p_intercept_vector(v2: &Divline, v1: &Divline) -> i32 {
+const fn p_intercept_vector(v2: &Divline, v1: &Divline) -> i32 {
     let den = fixed_mul_raw(v1.dy >> 8, v2.dx).wrapping_sub(fixed_mul_raw(v1.dx >> 8, v2.dy));
     if den == 0 {
         return 0;
@@ -218,19 +218,15 @@ pub fn damage_mobj_source(
         let source_is_chainsaw =
             source == gs.player.handle && gs.player.weapon == WeaponType::Chainsaw;
 
-        if inflictor != MobjHandle::NULL
-            && tgt_flags & flags::MF_NOCLIP == 0
-            && !source_is_chainsaw
+        if inflictor != MobjHandle::NULL && tgt_flags & flags::MF_NOCLIP == 0 && !source_is_chainsaw
         {
             if let Some(inf) = gs.mobjslab.get(inflictor) {
                 let (ix, iy, iz) = (inf.x, inf.y, inf.z);
                 let mut ang =
                     crate::geom::r_point_to_angle2(ix.raw(), iy.raw(), tgt_x.raw(), tgt_y.raw());
                 // thrust = damage*(FRACUNIT>>3)*100/mass, all 32-bit integer math.
-                let mut thrust = damage
-                    .wrapping_mul(FIXED_ONE.raw() >> 3)
-                    .wrapping_mul(100)
-                    / tgt_mass.max(1);
+                let mut thrust =
+                    damage.wrapping_mul(FIXED_ONE.raw() >> 3).wrapping_mul(100) / tgt_mass.max(1);
 
                 // "make fall forwards sometimes" — the only RNG draw in the
                 // thrust path, gated by the first three conditions (C `&&`).
@@ -384,7 +380,7 @@ pub fn damage_mobj_source(
         }
         // `target->tics -= P_Random()&3; if(tics<1)tics=1;` (p_inter.c:735).
         {
-            let r = (gs.p_random() & 3) as i16;
+            let r = i16::from(gs.p_random() & 3);
             if let Some(mo) = gs.mobjslab.get_mut(target) {
                 mo.tics -= r;
                 if mo.tics < 1 {
@@ -425,7 +421,7 @@ pub fn damage_mobj_source(
 
         #[cfg(feature = "telemetry")]
         if source == gs.player.handle {
-            let name = format!("{:?}", kind);
+            let name = format!("{kind:?}");
             gs.telemetry.record(
                 gs.tic_num,
                 sx.to_int(),
@@ -496,8 +492,7 @@ pub fn damage_mobj_source(
             let src_is_vile = gs
                 .mobjslab
                 .get(source)
-                .map(|s| s.kind == MobjKind::ArchVile)
-                .unwrap_or(false);
+                .is_some_and(|s| s.kind == MobjKind::ArchVile);
             let tgt_is_vile = tgt_kind == MobjKind::ArchVile;
             if (threshold == 0 || tgt_is_vile) && !src_is_vile {
                 let info = &crate::mobjinfo::MOBJINFO[tgt_kind as usize];
@@ -522,7 +517,7 @@ pub fn damage_mobj_source(
 
 /// Attack shot height: `z + (height>>1) + 8*FRACUNIT` (raw fixed).
 #[inline]
-fn hitscan_shootz(z: i32, height: i32) -> i32 {
+const fn hitscan_shootz(z: i32, height: i32) -> i32 {
     z.wrapping_add(height >> 1).wrapping_add(8 << 16)
 }
 
@@ -543,14 +538,14 @@ fn line_open(level: &Level, ld: &doom_map::Linedef) -> Option<LineOpen> {
     let front_floor = front_sec.floor_height.raw();
     let front_ceil = front_sec.ceil_height.raw();
 
-    let back = if ld.left_sidedef != doom_map::SIDEDEF_NONE {
+    let back = if ld.left_sidedef == doom_map::SIDEDEF_NONE {
+        None
+    } else {
         level
             .sidedefs
             .get(ld.left_sidedef as usize)
             .and_then(|sd| level.sectors.get(sd.sector as usize))
             .map(|s| (s.floor_height.raw(), s.ceil_height.raw()))
-    } else {
-        None
     };
 
     let (open_bottom, open_top) = match back {
@@ -567,7 +562,7 @@ fn line_open(level: &Level, ld: &doom_map::Linedef) -> Option<LineOpen> {
 }
 
 #[inline]
-fn is_sky_flat(name: &[u8; 8]) -> bool {
+const fn is_sky_flat(name: [u8; 8]) -> bool {
     name[0].eq_ignore_ascii_case(&b'F')
         && name[1] == b'_'
         && name[2].eq_ignore_ascii_case(&b'S')
@@ -689,7 +684,7 @@ fn p_path_traverse(
             };
             add_thing_intercept(&trace, handle, mo, out);
         }
-        out.sort_by(|a, b| a.frac.cmp(&b.frac));
+        out.sort_by_key(|a| a.frac);
         return trace;
     };
 
@@ -767,10 +762,7 @@ fn p_path_traverse(
 
     for _ in 0..64 {
         if mapx >= 0 && mapx < bmapwidth && mapy >= 0 && mapy < bmapheight {
-            for ld_idx in level
-                .blockmap
-                .block_linedefs(mapx as usize, mapy as usize)
-            {
+            for ld_idx in level.blockmap.block_linedefs(mapx as usize, mapy as usize) {
                 let ld_idx = ld_idx as usize;
                 if ld_idx >= level.linedefs.len() || tested_lines.contains(&ld_idx) {
                     continue;
@@ -812,7 +804,7 @@ fn p_path_traverse(
         }
     }
 
-    out.sort_by(|a, b| a.frac.cmp(&b.frac));
+    out.sort_by_key(|a| a.frac);
     trace
 }
 
@@ -821,7 +813,14 @@ fn p_path_traverse(
 // ---------------------------------------------------------------------------
 
 /// Port of `P_SpawnPuff` (`p_mobj.c:881`).  `attackrange` is raw fixed.
-fn p_spawn_puff(gs: &mut GameState, level: Option<&Level>, x: i32, y: i32, z: i32, attackrange: i32) {
+fn p_spawn_puff(
+    gs: &mut GameState,
+    level: Option<&Level>,
+    x: i32,
+    y: i32,
+    z: i32,
+    attackrange: i32,
+) {
     let z = z.wrapping_add(gs.p_subrandom() << 10);
     let h = crate::spawn::p_spawn_mobj(
         gs,
@@ -831,7 +830,7 @@ fn p_spawn_puff(gs: &mut GameState, level: Option<&Level>, x: i32, y: i32, z: i3
         Fixed16_16(z),
         MobjKind::BulletPuff,
     );
-    let r = (gs.p_random() & 3) as i16;
+    let r = i16::from(gs.p_random() & 3);
     if let Some(mo) = gs.mobjslab.get_mut(h) {
         mo.momz = FIXED_ONE;
         mo.tics -= r;
@@ -861,7 +860,7 @@ fn p_spawn_blood(gs: &mut GameState, level: Option<&Level>, x: i32, y: i32, z: i
         Fixed16_16(z),
         MobjKind::Blood,
     );
-    let r = (gs.p_random() & 3) as i16;
+    let r = i16::from(gs.p_random() & 3);
     if let Some(mo) = gs.mobjslab.get_mut(h) {
         mo.momz = Fixed16_16(2 << 16);
         mo.tics -= r;
@@ -869,7 +868,7 @@ fn p_spawn_blood(gs: &mut GameState, level: Option<&Level>, x: i32, y: i32, z: i
             mo.tics = 1;
         }
     }
-    if damage <= 12 && damage >= 9 {
+    if (9..=12).contains(&damage) {
         set_mobj_state_raw(gs, h, ids::S_BLOOD2);
     } else if damage < 9 {
         set_mobj_state_raw(gs, h, ids::S_BLOOD3);
@@ -900,6 +899,7 @@ pub struct AimResult {
 
 /// Port of `P_AimLineAttack` (`p_map.c:1075`).  Traces an autoaim ray and
 /// returns the vertical slope + `linetarget`.  Draws no RNG.
+#[must_use]
 pub fn p_aim_line_attack(
     gs: &GameState,
     source: MobjHandle,
@@ -928,7 +928,7 @@ pub fn p_aim_line_attack(
     let mut intercepts = smallvec::SmallVec::new();
     p_path_traverse(gs, level, source, t1x, t1y, x2, y2, &mut intercepts);
 
-    for ic in intercepts.iter() {
+    for ic in &intercepts {
         match ic.kind {
             HitscanInterceptKind::Line(ld_idx) => {
                 let Some(lvl) = level else {
@@ -945,20 +945,14 @@ pub fn p_aim_line_attack(
                     return none; // stop
                 }
                 let dist = fixed_mul_raw(attackrange, ic.frac);
-                let floor_diff = open
-                    .back
-                    .map(|(bf, _)| open.front_floor != bf)
-                    .unwrap_or(true);
+                let floor_diff = open.back.is_none_or(|(bf, _)| open.front_floor != bf);
                 if floor_diff {
                     let slope = fixed_div_raw(open.open_bottom.wrapping_sub(shootz), dist);
                     if slope > bottomslope {
                         bottomslope = slope;
                     }
                 }
-                let ceil_diff = open
-                    .back
-                    .map(|(_, bc)| open.front_ceil != bc)
-                    .unwrap_or(true);
+                let ceil_diff = open.back.is_none_or(|(_, bc)| open.front_ceil != bc);
                 if ceil_diff {
                     let slope = fixed_div_raw(open.open_top.wrapping_sub(shootz), dist);
                     if slope < topslope {
@@ -977,8 +971,12 @@ pub fn p_aim_line_attack(
                     continue;
                 }
                 let dist = fixed_mul_raw(attackrange, ic.frac);
-                let mut thingtopslope =
-                    fixed_div_raw(th.z.raw().wrapping_add(th.height.raw()).wrapping_sub(shootz), dist);
+                let mut thingtopslope = fixed_div_raw(
+                    th.z.raw()
+                        .wrapping_add(th.height.raw())
+                        .wrapping_sub(shootz),
+                    dist,
+                );
                 if thingtopslope < bottomslope {
                     continue; // over
                 }
@@ -1018,7 +1016,11 @@ pub fn p_line_attack(
 ) -> Option<MobjHandle> {
     let (t1x, t1y, shootz) = {
         let mo = gs.mobjslab.get(source)?;
-        (mo.x.raw(), mo.y.raw(), hitscan_shootz(mo.z.raw(), mo.height.raw()))
+        (
+            mo.x.raw(),
+            mo.y.raw(),
+            hitscan_shootz(mo.z.raw(), mo.height.raw()),
+        )
     };
     let dist_i = distance.to_int();
     let x2 = t1x.wrapping_add(dist_i.wrapping_mul(angle.cos().raw()));
@@ -1029,11 +1031,12 @@ pub fn p_line_attack(
     let mut intercepts = smallvec::SmallVec::new();
     let trace = p_path_traverse(gs, level, source, t1x, t1y, x2, y2, &mut intercepts);
 
-    for ic in intercepts.iter().copied().collect::<smallvec::SmallVec<[HitscanIntercept; 24]>>() {
+    for ic in intercepts.iter().copied() {
         match ic.kind {
             HitscanInterceptKind::Line(ld_idx) => {
                 // PTR_ShootTraverse — line case.
-                let lvl = level.expect("line intercepts require a level");
+                // Line intercepts only come from a level traversal.
+                let Some(lvl) = level else { continue };
                 let ld = &lvl.linedefs[ld_idx];
 
                 let mut hit_line = !ld.is_two_sided();
@@ -1081,7 +1084,8 @@ pub fn p_line_attack(
                 let frac = ic.frac.wrapping_sub(fixed_div_raw(4 << 16, attackrange));
                 let x = trace.x.wrapping_add(fixed_mul_raw(trace.dx, frac));
                 let y = trace.y.wrapping_add(fixed_mul_raw(trace.dy, frac));
-                let z = shootz.wrapping_add(fixed_mul_raw(aimslope, fixed_mul_raw(frac, attackrange)));
+                let z =
+                    shootz.wrapping_add(fixed_mul_raw(aimslope, fixed_mul_raw(frac, attackrange)));
 
                 // Don't shoot the sky.
                 let front_sec = lvl
@@ -1089,20 +1093,21 @@ pub fn p_line_attack(
                     .get(ld.right_sidedef as usize)
                     .and_then(|sd| lvl.sectors.get(sd.sector as usize));
                 if let Some(front) = front_sec
-                    && is_sky_flat(&front.ceil_flat)
+                    && is_sky_flat(front.ceil_flat)
                 {
                     if z > front.ceil_height.raw() {
                         return None;
                     }
-                    let back_sky = (ld.left_sidedef != doom_map::SIDEDEF_NONE)
-                        .then(|| {
+                    let back_sky = if ld.left_sidedef == doom_map::SIDEDEF_NONE {
+                        false
+                    } else {
+                        {
                             lvl.sidedefs
                                 .get(ld.left_sidedef as usize)
                                 .and_then(|sd| lvl.sectors.get(sd.sector as usize))
-                                .map(|s| is_sky_flat(&s.ceil_flat))
-                                .unwrap_or(false)
-                        })
-                        .unwrap_or(false);
+                                .is_some_and(|s| is_sky_flat(s.ceil_flat))
+                        }
+                    };
                     if back_sky {
                         return None;
                     }
@@ -1122,8 +1127,7 @@ pub fn p_line_attack(
                     (th.z.raw(), th.height.raw(), th.flags)
                 };
                 let dist = fixed_mul_raw(attackrange, ic.frac);
-                let thingtopslope =
-                    fixed_div_raw(thz.wrapping_add(thh).wrapping_sub(shootz), dist);
+                let thingtopslope = fixed_div_raw(thz.wrapping_add(thh).wrapping_sub(shootz), dist);
                 if thingtopslope < aimslope {
                     continue; // over
                 }
@@ -1136,7 +1140,8 @@ pub fn p_line_attack(
                 let frac = ic.frac.wrapping_sub(fixed_div_raw(10 << 16, attackrange));
                 let x = trace.x.wrapping_add(fixed_mul_raw(trace.dx, frac));
                 let y = trace.y.wrapping_add(fixed_mul_raw(trace.dy, frac));
-                let z = shootz.wrapping_add(fixed_mul_raw(aimslope, fixed_mul_raw(frac, attackrange)));
+                let z =
+                    shootz.wrapping_add(fixed_mul_raw(aimslope, fixed_mul_raw(frac, attackrange)));
 
                 if thflags & flags::MF_NOBLOOD != 0 {
                     p_spawn_puff(gs, level, x, y, z, attackrange);
@@ -1785,8 +1790,8 @@ mod tests {
         );
     }
 
-    /// Regression: death runs through p_set_mobj_state, which fires each
-    /// frame's entry action.  In vanilla `info.c` A_Scream is on DIE2 (not the
+    /// Regression: death runs through `p_set_mobj_state`, which fires each
+    /// frame's entry action.  In vanilla `info.c` `A_Scream` is on DIE2 (not the
     /// death-entry frame DIE1), so it fires once the state machine advances a
     /// frame — not immediately on the killing blow.
     #[test]
@@ -1905,7 +1910,10 @@ mod tests {
         // Kill the trooper first.  A real corpse (P_KillMobj) also clears
         // MF_SHOOTABLE, which is what the shoot-traverse checks.
         {
-            let mo = gs.mobjslab.get_mut(trooper).expect("value must exist in test");
+            let mo = gs
+                .mobjslab
+                .get_mut(trooper)
+                .expect("value must exist in test");
             mo.health = 0;
             mo.flags &= !flags::MF_SHOOTABLE;
         }
@@ -1986,7 +1994,7 @@ mod tests {
     // Pain chance RNG integration tests
     // -----------------------------------------------------------------------
 
-    /// Spawn a Wolf SS (kind 17): has pain_chance=170 but pain_state=S_NULL.
+    /// Spawn a Wolf SS (kind 17): has `pain_chance=170` but `pain_state=S_NULL`.
     fn spawn_wolfss(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
         use crate::mobjinfo::MOBJINFO;
         use crate::states::STATES;
@@ -2687,7 +2695,10 @@ mod tests {
             .get(trooper)
             .expect("value must exist in test")
             .health;
-        assert_eq!(health, 20, "max-axis dist 120 >= bombdamage 100 → no damage");
+        assert_eq!(
+            health, 20,
+            "max-axis dist 120 >= bombdamage 100 → no damage"
+        );
     }
 
     #[test]
@@ -2802,7 +2813,9 @@ mod tests {
     /// it. Nodes are empty, so sector resolution falls back to the actors'
     /// subsector (0 -> sector 0) and the reject check fires.
     fn make_reject_blocked_level() -> doom_map::Level {
-        use doom_map::{Blockmap, Linedef, Reject, SIDEDEF_NONE, Sector, Seg, Sidedef, Ssector, Vertex};
+        use doom_map::{
+            Blockmap, Linedef, Reject, SIDEDEF_NONE, Sector, Seg, Sidedef, Ssector, Vertex,
+        };
 
         let verts = vec![Vertex { x: 0, y: 0 }, Vertex { x: 128, y: 0 }];
         let sds = vec![Sidedef {

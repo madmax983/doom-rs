@@ -36,7 +36,7 @@ use std::path::Path;
 
 /// Errors that can occur during the delicate act of manipulating time (saving/loading).
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum SaveError {
+pub enum SaveError {
     /// The physical realm rejected our request (file not found, permission denied, etc.).
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -68,20 +68,18 @@ pub(crate) enum SaveError {
 impl From<doom_game::savegame::SaveError> for SaveError {
     fn from(err: doom_game::savegame::SaveError) -> Self {
         match err {
-            doom_game::savegame::SaveError::TooShort => SaveError::Truncated,
-            doom_game::savegame::SaveError::BadMagic => SaveError::BadMagic,
-            doom_game::savegame::SaveError::BadVersion => SaveError::BadVersion,
-            doom_game::savegame::SaveError::Truncated => SaveError::Truncated,
-            doom_game::savegame::SaveError::UnsupportedVanillaDsg => {
-                SaveError::UnsupportedVanillaDsg
-            }
+            doom_game::savegame::SaveError::TooShort => Self::Truncated,
+            doom_game::savegame::SaveError::BadMagic => Self::BadMagic,
+            doom_game::savegame::SaveError::BadVersion => Self::BadVersion,
+            doom_game::savegame::SaveError::Truncated => Self::Truncated,
+            doom_game::savegame::SaveError::UnsupportedVanillaDsg => Self::UnsupportedVanillaDsg,
         }
     }
 }
 
 /// Map an app-level compatibility profile to the required on-disk save format.
 #[must_use]
-pub(crate) const fn save_format_for_compat(compat: CompatibilityProfile) -> SaveFormat {
+pub const fn save_format_for_compat(compat: CompatibilityProfile) -> SaveFormat {
     match compat {
         CompatibilityProfile::Extended => SaveFormat::DoomRs,
         CompatibilityProfile::VanillaStrict => SaveFormat::VanillaDsg,
@@ -119,7 +117,7 @@ pub(crate) const fn save_format_for_compat(compat: CompatibilityProfile) -> Save
 /// Returns [`SaveError::Io`] if the disk write fails (e.g., read-only filesystem).
 /// Returns [`SaveError::UnsupportedVanillaDsg`] when strict compatibility is
 /// selected before vanilla payload support exists.
-pub(crate) fn save_game(
+pub fn save_game(
     path: &Path,
     gs: &GameState,
     slot: u8,
@@ -129,7 +127,7 @@ pub(crate) fn save_game(
 }
 
 /// Save the current game using an explicit on-disk format, bypassing profile mapping.
-pub(crate) fn save_game_with_format(
+pub fn save_game_with_format(
     path: &Path,
     gs: &GameState,
     slot: u8,
@@ -188,7 +186,7 @@ pub(crate) fn save_game_with_format(
 ///   compatibility profile.
 /// * Returns [`SaveError::UnsupportedVanillaDsg`] if strict mode encounters a
 ///   plausible vanilla header before full vanilla payload support exists.
-pub(crate) fn load_game(
+pub fn load_game(
     path: &Path,
     compat: CompatibilityProfile,
 ) -> Result<(doom_game::savegame::SaveHeader, SaveGame), SaveError> {
@@ -196,7 +194,7 @@ pub(crate) fn load_game(
 }
 
 /// Load a game while requiring a specific detected on-disk format.
-pub(crate) fn load_game_with_format(
+pub fn load_game_with_format(
     path: &Path,
     expected_format: SaveFormat,
 ) -> Result<(doom_game::savegame::SaveHeader, SaveGame), SaveError> {
@@ -243,7 +241,11 @@ pub(crate) fn load_game_with_format(
 /// # Errors
 /// Currently always returns `Ok(())`, but exists as a `Result` for future-proofing
 /// validation logic.
-pub(crate) fn apply_save(gs: &mut GameState, payload: &SaveGame) -> Result<(), SaveError> {
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "public API keeps Result for future save validation"
+)]
+pub fn apply_save(gs: &mut GameState, payload: &SaveGame) -> Result<(), SaveError> {
     // Completely overwrite the current game state with the deserialized one.
     // This is valid because `GameState` implements `Clone` and owns all its data.
     *gs = payload.state.clone();
@@ -263,7 +265,7 @@ mod tests {
     use doom_types::mobj_kind::MobjKind;
     use doom_types::{Bam, Fixed16_16};
 
-    /// Create a minimal GameState with a spawned player Mobj.
+    /// Create a minimal `GameState` with a spawned player Mobj.
     fn make_gs() -> GameState {
         let mut gs = GameState::new("E1M1");
         let mo = Mobj::new(

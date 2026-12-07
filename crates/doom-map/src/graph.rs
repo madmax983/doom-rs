@@ -7,11 +7,12 @@
 
 use crate::Level;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
 
 /// A topological graph representing the connectivity of sectors in a map.
 /// Sectors are nodes, and two-sided linedefs acting as portals are edges.
 pub struct SectorGraph {
-    /// Adjacency list: sector_index -> list of connected sector_indices
+    /// Adjacency list: `sector_index` -> list of connected `sector_indices`
     pub adjacency_list: HashMap<usize, HashSet<usize>>,
 }
 
@@ -82,8 +83,7 @@ impl SectorGraph {
 
             if let Some(neighbors) = self.adjacency_list.get(&current) {
                 for &neighbor in neighbors {
-                    if !visited.contains(&neighbor) {
-                        visited.insert(neighbor);
+                    if visited.insert(neighbor) {
                         parent_map.insert(neighbor, current);
                         queue.push_back(neighbor);
                     }
@@ -102,13 +102,13 @@ impl SectorGraph {
 
         for (&node, neighbors) in &self.adjacency_list {
             if neighbors.is_empty() {
-                dot.push_str(&format!("    {};\n", node));
+                let _ = writeln!(dot, "    {node};");
             } else {
                 for &neighbor in neighbors {
                     // To avoid duplicating undirected edges in DOT, we only add the edge
                     // if the source node index is less than the target node index.
                     if node < neighbor {
-                        dot.push_str(&format!("    {} -> {};\n", node, neighbor));
+                        let _ = writeln!(dot, "    {node} -> {neighbor};");
                     }
                 }
             }

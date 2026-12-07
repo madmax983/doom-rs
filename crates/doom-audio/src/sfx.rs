@@ -140,6 +140,7 @@ impl SfxCache {
 mod tests {
     use super::*;
 
+    #[cfg(not(feature = "loom"))]
     /// Build a trivial, non-silent [`PcmSample`] (a single byte at silence+1).
     fn make_sample() -> Arc<PcmSample> {
         Arc::new(PcmSample {

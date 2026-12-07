@@ -15,7 +15,7 @@
 //! `p_set_mobj_state` is the canonical state transition function: it sets the
 //! new state, loads tics from the STATES table, and fires the entry action.
 //!
-//! # Player movement (P_MovePlayer / P_Thrust)
+//! # Player movement (`P_MovePlayer` / `P_Thrust`)
 //!
 //! The original Doom movement math:
 //! ```text
@@ -138,7 +138,7 @@ pub fn p_set_mobj_state(
 enum TickMobjResult {
     /// Actor is still alive and active.
     Alive,
-    /// Actor should be removed from the slab (transitioned to S_NULL).
+    /// Actor should be removed from the slab (transitioned to `S_NULL`).
     Remove,
 }
 
@@ -167,15 +167,13 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
         let is_missile = gs
             .mobjslab
             .get(handle)
-            .map(|m| m.flags & flags::MF_MISSILE != 0)
-            .unwrap_or(false);
+            .is_some_and(|m| m.flags & flags::MF_MISSILE != 0);
         if is_missile {
             // momentum movement (vanilla gate: momx || momy; skulls only for AI)
             let has_momentum = gs
                 .mobjslab
                 .get(handle)
-                .map(|m| m.momx != Fixed16_16::ZERO || m.momy != Fixed16_16::ZERO)
-                .unwrap_or(false);
+                .is_some_and(|m| m.momx != Fixed16_16::ZERO || m.momy != Fixed16_16::ZERO);
             if has_momentum {
                 p_xy_movement_missile(gs, handle, level);
             }
@@ -184,8 +182,7 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
             let still_missile = gs
                 .mobjslab
                 .get(handle)
-                .map(|m| m.flags & flags::MF_MISSILE != 0)
-                .unwrap_or(false);
+                .is_some_and(|m| m.flags & flags::MF_MISSILE != 0);
             if still_missile {
                 p_z_movement_missile(gs, handle, level);
             }
@@ -235,8 +232,7 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
     // Look up next_state from the STATES table.
     let next_sn = crate::states::STATES
         .get(cur_state.0 as usize)
-        .map(|e| e.next_state)
-        .unwrap_or(StateNum::NULL);
+        .map_or(StateNum::NULL, |e| e.next_state);
 
     // Transition to next state via p_set_mobj_state.
     if !p_set_mobj_state(gs, handle, next_sn, level) {
@@ -255,7 +251,7 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
 ///
 /// Collects all valid handles first to avoid borrow conflicts during
 /// iteration. Skips and gracefully handles removed/freed mobjs.
-/// Actors that transition to S_NULL are removed from the slab.
+/// Actors that transition to `S_NULL` are removed from the slab.
 ///
 /// The player mobj is skipped (its state machine is managed separately
 /// by `tick_player`).
@@ -279,6 +275,7 @@ fn actors_by_generation(slab: &crate::mobj::MobjSlab) -> Vec<MobjHandle> {
     handles
 }
 
+/// Run one tic of every map object's thinker, in vanilla creation order.
 pub fn tick_all_mobjs(gs: &mut GameState, level: Option<&Level>) {
     // Process every actor that existed at the start of the tic, then the
     // this-tic-spawned missiles, all in creation (generation) order.
@@ -327,13 +324,9 @@ fn tick_existing_mobjs_in_gen_range(
         // as a respawn timer.  After 420 tics (12 seconds) the corpse is
         // replaced by a fresh monster at the original spawn point.
         if is_nightmare {
-            let is_dead_monster = gs
-                .mobjslab
-                .get(handle)
-                .map(|mo| {
-                    mo.health <= 0 && mo.flags & flags::MF_COUNTKILL != 0 && mo.spawn_type != 0
-                })
-                .unwrap_or(false);
+            let is_dead_monster = gs.mobjslab.get(handle).is_some_and(|mo| {
+                mo.health <= 0 && mo.flags & flags::MF_COUNTKILL != 0 && mo.spawn_type != 0
+            });
 
             if is_dead_monster {
                 // p_nightmare_respawn handles timer increment and respawn.
@@ -376,8 +369,7 @@ fn tick_same_tic_missiles(gs: &mut GameState, level: Option<&Level>, initial_gen
         let is_missile = gs
             .mobjslab
             .get(handle)
-            .map(|m| m.flags & flags::MF_MISSILE != 0)
-            .unwrap_or(false);
+            .is_some_and(|m| m.flags & flags::MF_MISSILE != 0);
         if !is_missile {
             continue;
         }
@@ -422,7 +414,28 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
     // gameplay-spawned actors. Otherwise fall back to the legacy "all mobjs,
     // then lights" order (unit tests and callers that never freeze it).
     let boundary = gs.thinker_setup_boundary;
-    if boundary != u32::MAX {
+    if boundary == u32::MAX {
+        // 1. Advance all actor state machines.
+        tick_all_mobjs(gs, level.as_deref());
+
+        // 1d. Walkover specials monsters crossed during the actor pass.
+        if let Some(lv) = level.as_deref_mut() {
+            crate::linedef_dispatch::dispatch_pending_monster_crossings(gs, lv);
+        }
+
+        // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
+        if let Some(lv) = level.as_deref_mut() {
+            crate::specials::tick_doors(gs, lv);
+            crate::specials::tick_ceilings(gs, lv);
+            crate::specials::tick_floors(gs, lv);
+            crate::specials::tick_lifts(gs, lv);
+            crate::specials::tick_platforms(gs, lv);
+
+            // 7. Light effects.
+            crate::specials::tick_lights(gs, lv);
+            crate::specials::tick_sector_lights(gs, lv);
+        }
+    } else {
         // 1a. Setup-era actors (created by P_SetupLevel).
         tick_existing_mobjs_in_gen_range(gs, level.as_deref(), 0, boundary, initial_generation);
 
@@ -459,27 +472,6 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
             crate::specials::tick_floors(gs, lv);
             crate::specials::tick_lifts(gs, lv);
             crate::specials::tick_platforms(gs, lv);
-        }
-    } else {
-        // 1. Advance all actor state machines.
-        tick_all_mobjs(gs, level.as_deref());
-
-        // 1d. Walkover specials monsters crossed during the actor pass.
-        if let Some(lv) = level.as_deref_mut() {
-            crate::linedef_dispatch::dispatch_pending_monster_crossings(gs, lv);
-        }
-
-        // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
-        if let Some(lv) = level.as_deref_mut() {
-            crate::specials::tick_doors(gs, lv);
-            crate::specials::tick_ceilings(gs, lv);
-            crate::specials::tick_floors(gs, lv);
-            crate::specials::tick_lifts(gs, lv);
-            crate::specials::tick_platforms(gs, lv);
-
-            // 7. Light effects.
-            crate::specials::tick_lights(gs, lv);
-            crate::specials::tick_sector_lights(gs, lv);
         }
     }
 
@@ -651,7 +643,7 @@ impl GameState {
     /// 3. Run the world simulation (`tick_world`): sector specials,
     ///    thinker loop, movers, projectiles.
     ///
-    /// `level` is `None` in unit tests (skips blockmap collision, BT_USE,
+    /// `level` is `None` in unit tests (skips blockmap collision, `BT_USE`,
     /// and sector specials) and `Some(&mut level)` in real gameplay.
     pub fn tick(&mut self, cmd: TicCmd, mut level: Option<&mut Level>) {
         self.tic_num = self.tic_num.wrapping_add(1);
@@ -722,8 +714,7 @@ impl GameState {
         // Step 2: look up next_state.
         let next_sn = crate::states::STATES
             .get(cur_state.0 as usize)
-            .map(|e| e.next_state)
-            .unwrap_or(StateNum::NULL);
+            .map_or(StateNum::NULL, |e| e.next_state);
 
         if next_sn == StateNum::NULL {
             // Terminal state: hold forever.
@@ -745,10 +736,10 @@ impl GameState {
 /// Apply player movement from `cmd` to the player's mobj.
 ///
 /// Port of Doom's `P_MovePlayer`:
-/// 1. Apply angle_turn to mobj angle
-/// 2. Apply forward_move thrust
-/// 3. Apply side_move thrust (perpendicular)
-/// 4. Collision check via P_TryMove
+/// 1. Apply `angle_turn` to mobj angle
+/// 2. Apply `forward_move` thrust
+/// 3. Apply `side_move` thrust (perpendicular)
+/// 4. Collision check via `P_TryMove`
 /// 5. Apply friction and velocity clamping
 fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     let handle = gs.player.handle;
@@ -778,7 +769,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         };
 
         // 1. Turn: cmd.angle_turn is 16-bit BAM; shift to 32-bit BAM space.
-        mo.angle = mo.angle + Bam((cmd.angle_turn as i32 as u32).wrapping_shl(16));
+        mo.angle = mo.angle + Bam((i32::from(cmd.angle_turn) as u32).wrapping_shl(16));
 
         // 2. Forward / backward thrust — only while on the ground.
         if cmd.forward_move != 0 && onground {
@@ -808,8 +799,8 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         let momy = mo.momy.raw();
         // MAXBOB = 0x100000 (16 pixels).
         const MAXBOB: i32 = 0x0010_0000;
-        let mut bob = crate::geom::fixed_mul(momx, momx)
-            .wrapping_add(crate::geom::fixed_mul(momy, momy));
+        let mut bob =
+            crate::geom::fixed_mul(momx, momx).wrapping_add(crate::geom::fixed_mul(momy, momy));
         bob >>= 2;
         if bob > MAXBOB {
             bob = MAXBOB;
@@ -820,7 +811,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     // 4. P_XYMovement: clamp momentum to MAXMOVE, then step-and-collide.
     if gs.mobjslab.get(handle).is_none() {
         return;
-    };
+    }
 
     {
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
@@ -848,8 +839,8 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
             loop {
                 let (ptryx, ptryy);
                 // Vanilla checks only the positive overflow bound here.
+                let mo = gs.mobjslab.get(handle).expect("player exists");
                 if xmove > half || ymove > half {
-                    let mo = gs.mobjslab.get(handle).expect("player exists");
                     ptryx = mo.x + Fixed16_16::from_raw(xmove / 2);
                     ptryy = mo.y + Fixed16_16::from_raw(ymove / 2);
                     xmove >>= 1;
@@ -1003,7 +994,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
 /// Order matches vanilla: the angle rotation (in `P_PlayerThink` →
 /// `P_DeathThink`) uses the start-of-tic player/attacker positions, and runs
 /// BEFORE the corpse slide (`P_XYMovement`, in `P_RunThinkers`).
-fn p_death_think(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>) {
+fn p_death_think(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     // ANG5 = ANG90 / 18 (p_user.c). Rotate the view angle toward the attacker.
     const ANG5: u32 = ANG90.0 / 18;
     const ANG180: u32 = 0x8000_0000;
@@ -1079,8 +1070,8 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>)
             let half = MAXMOVE.raw() / 2;
             loop {
                 let (ptryx, ptryy);
+                let mo = gs.mobjslab.get(handle).expect("player corpse exists");
                 if xmove > half || ymove > half {
-                    let mo = gs.mobjslab.get(handle).expect("player corpse exists");
                     ptryx = mo.x + Fixed16_16::from_raw(xmove / 2);
                     ptryy = mo.y + Fixed16_16::from_raw(ymove / 2);
                     xmove >>= 1;
@@ -1133,32 +1124,29 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>)
         (mo.x, mo.y, mo.flags, mo.z)
     };
     let on_ground = match level.as_deref() {
-        Some(lv) => match crate::movement::support_state_at(&gs.mobjslab, handle, final_x, final_y, lv)
-        {
-            Some((floorz, _)) => {
-                if mz > floorz {
-                    false
-                } else {
-                    let (momx, momy) = {
-                        let mo = gs.mobjslab.get(handle).expect("player corpse exists");
-                        (mo.momx, mo.momy)
-                    };
-                    // Fixed-point center lookup (matching
-                    // `mo->subsector->sector->floorheight`); see the sibling
-                    // note in `p_xy_movement_mobj`. A truncated center would
-                    // apply corpse friction a tic early at a step edge.
-                    let center_floor = lv
-                        .floor_at_fixed(final_x.raw(), final_y.raw())
-                        .unwrap_or(floorz);
-                    if corpse_skips_friction(flags1, momx, momy, floorz, center_floor) {
+        Some(lv) => {
+            match crate::movement::support_state_at(&gs.mobjslab, handle, final_x, final_y, lv) {
+                Some((floorz, _)) => {
+                    if mz > floorz {
                         false
                     } else {
-                        true
+                        let (momx, momy) = {
+                            let mo = gs.mobjslab.get(handle).expect("player corpse exists");
+                            (mo.momx, mo.momy)
+                        };
+                        // Fixed-point center lookup (matching
+                        // `mo->subsector->sector->floorheight`); see the sibling
+                        // note in `p_xy_movement_mobj`. A truncated center would
+                        // apply corpse friction a tic early at a step edge.
+                        let center_floor = lv
+                            .floor_at_fixed(final_x.raw(), final_y.raw())
+                            .unwrap_or(floorz);
+                        !corpse_skips_friction(flags1, momx, momy, floorz, center_floor)
                     }
                 }
+                None => true,
             }
-            None => true,
-        },
+        }
         None => true,
     };
     if on_ground && let Some(mo) = gs.mobjslab.get_mut(handle) {
@@ -1182,7 +1170,7 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>)
     // Dispatch any walkover line crossings the corpse straddled (vanilla
     // `P_CrossSpecialLine` still fires for a player corpse).
     if !player_crossings.is_empty()
-        && let Some(lv) = level.as_deref_mut()
+        && let Some(lv) = level
     {
         crate::linedef_dispatch::dispatch_player_crossings(gs, lv, handle, &player_crossings);
     }
@@ -1204,7 +1192,7 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>)
 /// Returns zero thrust if tables have not been initialized
 /// (safe startup behavior -- trig returns 0 before init).
 fn p_thrust(mo: &mut crate::mobj::Mobj, angle: Bam, move_units: i8) {
-    let thrust = Fixed16_16::from_raw(move_units as i32 * PLAYER_SPEED_SCALE);
+    let thrust = Fixed16_16::from_raw(i32::from(move_units) * PLAYER_SPEED_SCALE);
     mo.momx += angle.cos().fixed_mul(thrust);
     mo.momy += angle.sin().fixed_mul(thrust);
 }
@@ -1213,7 +1201,7 @@ fn p_thrust(mo: &mut crate::mobj::Mobj, angle: Bam, move_units: i8) {
 // P_XYMovement — non-player mobj momentum integration
 // ---------------------------------------------------------------------------
 
-/// Vanilla `P_XYMovement` MF_CORPSE friction clause (`p_mobj.c`).
+/// Vanilla `P_XYMovement` `MF_CORPSE` friction clause (`p_mobj.c`).
 ///
 /// A corpse that is still sliding with some momentum (`|momx| > FRACUNIT/4` or
 /// `|momy| > FRACUNIT/4`) and is "halfway off a step" — its bbox-support floor
@@ -1236,8 +1224,7 @@ fn corpse_skips_friction(
         return false;
     }
     let quarter = Fixed16_16(0x4000); // FRACUNIT/4
-    let has_momentum =
-        momx > quarter || momx < -quarter || momy > quarter || momy < -quarter;
+    let has_momentum = momx > quarter || momx < -quarter || momy > quarter || momy < -quarter;
     has_momentum && support_floor != center_floor
 }
 
@@ -1269,8 +1256,7 @@ fn p_z_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Leve
     if flags & flags::MF_MISSILE != 0 {
         return;
     }
-    let Some((floorz, _)) =
-        crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
+    let Some((floorz, _)) = crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
     else {
         return;
     };
@@ -1440,8 +1426,7 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
             let mo = gs.mobjslab.get(handle).expect("mobj exists");
             (mo.x, mo.y, mo.momx, mo.momy)
         };
-        if let Some((floorz, _)) =
-            crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
+        if let Some((floorz, _)) = crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
         {
             if mz > floorz {
                 return;
@@ -1459,9 +1444,7 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
             // past a step edge in the wrong sector, making the center floor
             // spuriously equal the bbox-support floor and applying friction one
             // tic early. Use the fixed-point subsector lookup to match vanilla.
-            let center_floor = lv
-                .floor_at_fixed(x.raw(), y.raw())
-                .unwrap_or(floorz);
+            let center_floor = lv.floor_at_fixed(x.raw(), y.raw()).unwrap_or(floorz);
             if corpse_skips_friction(flags1, momx, momy, floorz, center_floor) {
                 return;
             }
@@ -1516,8 +1499,8 @@ fn p_xy_movement_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&
             loop {
                 let (ptryx, ptryy);
                 // Vanilla checks only the positive overflow bound here.
+                let mo = gs.mobjslab.get(handle).expect("missile exists");
                 if xmove > half || ymove > half {
-                    let mo = gs.mobjslab.get(handle).expect("missile exists");
                     ptryx = mo.x + Fixed16_16::from_raw(xmove / 2);
                     ptryy = mo.y + Fixed16_16::from_raw(ymove / 2);
                     xmove >>= 1;
@@ -1571,8 +1554,7 @@ fn p_z_movement_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&L
 
     // Floor: highest contacted floor under the missile's bbox (~tmfloorz).
     let floorz = crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
-        .map(|(f, _)| f)
-        .unwrap_or(Fixed16_16::ZERO);
+        .map_or(Fixed16_16::ZERO, |(f, _)| f);
     if new_z <= floorz {
         if let Some(mo) = gs.mobjslab.get_mut(handle) {
             mo.z = floorz;
@@ -1650,9 +1632,7 @@ fn missile_check_things(
         };
         (mo.radius, mo.z, mo.height, mo.target, mo.kind)
     };
-    let base_damage = crate::projectile::projectile_info(m_kind)
-        .map(|pi| pi.damage)
-        .unwrap_or(0);
+    let base_damage = crate::projectile::projectile_info(m_kind).map_or(0, |pi| pi.damage);
     let target_kind = gs.mobjslab.get(m_target).map(|mt| mt.kind);
 
     let initial_slot_count = gs.mobjslab.slot_count();
@@ -1672,8 +1652,7 @@ fn missile_check_things(
         if t.flags & (flags::MF_SOLID | flags::MF_SPECIAL | flags::MF_SHOOTABLE) == 0 {
             continue;
         }
-        let (tx, ty, tz, t_height, t_flags, t_kind) =
-            (t.x, t.y, t.z, t.height, t.flags, t.kind);
+        let (tx, ty, tz, t_height, t_flags, t_kind) = (t.x, t.y, t.z, t.height, t.flags, t.kind);
 
         // blockdist = thing->radius + tmthing->radius; reject if bbox misses.
         let blockdist = (t.radius + m_radius).raw();
@@ -1711,7 +1690,7 @@ fn missile_check_things(
         }
 
         // Damage / explode. `(P_Random()%8+1)*damage` on the playsim stream.
-        let damage = ((gs.p_random() % 8) as i32 + 1) * base_damage;
+        let damage = (i32::from(gs.p_random() % 8) + 1) * base_damage;
         crate::combat::damage_mobj_source(gs, other, handle, m_target, damage);
         return false; // don't traverse any more
     }
@@ -1739,7 +1718,7 @@ fn p_explode_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&Leve
     p_set_mobj_state(gs, handle, death_state, level);
 
     // th->tics -= P_Random()&3; if (th->tics < 1) th->tics = 1;
-    let r = (gs.p_random() & 3) as i16;
+    let r = i16::from(gs.p_random() & 3);
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
         mo.tics -= r;
         if mo.tics < 1 {
@@ -1818,11 +1797,15 @@ mod tests {
             mo.momx = mom;
             mo.momy = Fixed16_16::ZERO;
         }
-        let cmd = TicCmd { forward_move: 25, ..TicCmd::default() };
+        let cmd = TicCmd {
+            forward_move: 25,
+            ..TicCmd::default()
+        };
         p_death_think(&mut gs, cmd, None);
         let mx = gs.mobjslab.get(gs.player.handle).unwrap().momx;
         assert_eq!(
-            mx, mom.fixed_mul(FRICTION),
+            mx,
+            mom.fixed_mul(FRICTION),
             "movement cmd keeps the corpse sliding (friction), not stopped"
         );
         assert_ne!(mx, Fixed16_16::ZERO);
@@ -1838,9 +1821,9 @@ mod tests {
 
     /// Construct a non-player mobj (trooper) in a specific state with given tics.
     ///
-    /// Placed at (5000, 5000), well outside A_Look's 4096 Manhattan distance
-    /// from the player at origin. This ensures A_Look action fires but does
-    /// NOT transition the trooper to see_state during pure state machine tests.
+    /// Placed at (5000, 5000), well outside `A_Look`'s 4096 Manhattan distance
+    /// from the player at origin. This ensures `A_Look` action fires but does
+    /// NOT transition the trooper to `see_state` during pure state machine tests.
     fn make_trooper(state: StateNum, tics: i16) -> Mobj {
         let mut mo = Mobj::new(
             MobjKind::Trooper,
@@ -1893,8 +1876,16 @@ mod tests {
         let _ = tick_mobj(&mut gs, handle, None);
 
         let mo = gs.mobjslab.get(handle).expect("missile exists");
-        assert_eq!(mo.x, Fixed16_16::from_int(7), "x advances by momx exactly once");
-        assert_eq!(mo.y, Fixed16_16::from_int(-4), "y advances by momy exactly once");
+        assert_eq!(
+            mo.x,
+            Fixed16_16::from_int(7),
+            "x advances by momx exactly once"
+        );
+        assert_eq!(
+            mo.y,
+            Fixed16_16::from_int(-4),
+            "y advances by momy exactly once"
+        );
     }
 
     /// Regression pinning `P_ExplodeMissile`: switch the missile to its death
@@ -1929,12 +1920,20 @@ mod tests {
 
         let mo = gs.mobjslab.get(handle).expect("exploding missile exists");
         assert_eq!(mo.state, death_state, "missile enters its death state");
-        assert_eq!(mo.flags & flags::MF_MISSILE, 0, "MF_MISSILE must be cleared");
+        assert_eq!(
+            mo.flags & flags::MF_MISSILE,
+            0,
+            "MF_MISSILE must be cleared"
+        );
         assert_eq!(mo.momx, Fixed16_16::ZERO);
         assert_eq!(mo.momy, Fixed16_16::ZERO);
         assert_eq!(mo.momz, Fixed16_16::ZERO);
         let base = crate::states::STATES[death_state.0 as usize].tics;
-        assert!(mo.tics >= 1 && mo.tics <= base, "tics {} in [1,{base}]", mo.tics);
+        assert!(
+            mo.tics >= 1 && mo.tics <= base,
+            "tics {} in [1,{base}]",
+            mo.tics
+        );
     }
 
     /// Regression pinning the `PIT_CheckThing` missile branch: a missile
@@ -1960,12 +1959,7 @@ mod tests {
         proj.target = gs.player.handle;
         let missile = gs.mobjslab.alloc(proj);
 
-        let mut victim = Mobj::new(
-            MobjKind::Imp,
-            Fixed16_16::ZERO,
-            Fixed16_16::ZERO,
-            Bam::ZERO,
-        );
+        let mut victim = Mobj::new(MobjKind::Imp, Fixed16_16::ZERO, Fixed16_16::ZERO, Bam::ZERO);
         victim.health = 60;
         victim.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
         victim.radius = Fixed16_16::from_int(20);
@@ -1974,7 +1968,10 @@ mod tests {
 
         let before = gs.rng.index();
         let blocked = !missile_check_things(&mut gs, missile, Fixed16_16::ZERO, Fixed16_16::ZERO);
-        assert!(blocked, "overlapping a shootable must block the step (explode)");
+        assert!(
+            blocked,
+            "overlapping a shootable must block the step (explode)"
+        );
         assert!(
             (gs.rng.index().wrapping_sub(before)) & 255 >= 1,
             "the (P_Random()%8+1) damage draw must advance the RNG"
@@ -2016,9 +2013,16 @@ mod tests {
         let before = gs.rng.index();
         let passed = missile_check_things(&mut gs, missile, px, py);
         assert!(passed, "missile must pass through its own shooter");
-        assert_eq!(gs.rng.index(), before, "no RNG draw when skipping the shooter");
+        assert_eq!(
+            gs.rng.index(),
+            before,
+            "no RNG draw when skipping the shooter"
+        );
         let shooter = gs.mobjslab.get(shooter_h).expect("shooter exists");
-        assert_eq!(shooter.health, 60, "shooter takes no damage from its own missile");
+        assert_eq!(
+            shooter.health, 60,
+            "shooter takes no damage from its own missile"
+        );
     }
 
     // =======================================================================
@@ -2328,8 +2332,12 @@ mod tests {
         // later-created actor, iteration MUST still be in creation
         // (generation) order — the actor in the recycled low slot ticks LAST.
         let mut gs = make_game_state();
-        let a = gs.mobjslab.alloc(make_trooper(StateNum(ids::S_POSS_STND), 5));
-        let b = gs.mobjslab.alloc(make_trooper(StateNum(ids::S_POSS_STND), 5));
+        let a = gs
+            .mobjslab
+            .alloc(make_trooper(StateNum(ids::S_POSS_STND), 5));
+        let b = gs
+            .mobjslab
+            .alloc(make_trooper(StateNum(ids::S_POSS_STND), 5));
         // Free `a` (its low slot enters the free list) then allocate `c`, which
         // reuses `a`'s slot but carries a higher generation than `b`.
         gs.mobjslab.free(a);
@@ -2407,7 +2415,10 @@ mod tests {
             legacy_light, inter_light,
             "interleaved light pass must produce the same light level as legacy"
         );
-        assert!(inter_draws >= 1, "the pending LightFlash must draw this tic");
+        assert!(
+            inter_draws >= 1,
+            "the pending LightFlash must draw this tic"
+        );
     }
 
     #[test]
@@ -2586,10 +2597,7 @@ mod tests {
         // post-move position (y=30, one MAXMOVE step north) would sail 30 units
         // over the 16-unit-radius trooper and miss.
         //
-        // SAFETY: trig tables are process-global and internally guarded.
-        unsafe {
-            doom_types::Bam::init_trig_tables();
-        }
+        doom_types::Bam::init_trig_tables();
 
         let mut gs = make_game_state();
 
@@ -2962,9 +2970,15 @@ mod tests {
 
         // Two ticks: still in RUN1.
         tick_mobj(&mut gs, handle, None);
-        assert_eq!(gs.mobjslab.get(handle).unwrap().state, StateNum(ids::S_TROO_RUN1));
+        assert_eq!(
+            gs.mobjslab.get(handle).unwrap().state,
+            StateNum(ids::S_TROO_RUN1)
+        );
         tick_mobj(&mut gs, handle, None);
-        assert_eq!(gs.mobjslab.get(handle).unwrap().state, StateNum(ids::S_TROO_RUN1));
+        assert_eq!(
+            gs.mobjslab.get(handle).unwrap().state,
+            StateNum(ids::S_TROO_RUN1)
+        );
 
         // Third tick: advances to RUN2 (cadence = 3, not 4).
         tick_mobj(&mut gs, handle, None);
@@ -3701,7 +3715,13 @@ mod tests {
         let support = Fixed16_16::from_int(64);
         let center = Fixed16_16::from_int(0);
         assert!(
-            corpse_skips_friction(flags::MF_CORPSE, Fixed16_16::ZERO, -sliding, support, center),
+            corpse_skips_friction(
+                flags::MF_CORPSE,
+                Fixed16_16::ZERO,
+                -sliding,
+                support,
+                center
+            ),
             "corpse straddling a step with momentum must skip friction"
         );
     }

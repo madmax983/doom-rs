@@ -46,7 +46,7 @@ impl Visplane {
     /// assert!(plane.is_empty());
     /// ```
     #[must_use]
-    pub fn new(kind: PlaneKind, height: i32, flat_name: [u8; 8], light_level: u8) -> Self {
+    pub const fn new(kind: PlaneKind, height: i32, flat_name: [u8; 8], light_level: u8) -> Self {
         Self {
             kind,
             height,
@@ -61,13 +61,13 @@ impl Visplane {
 
     /// Returns `true` if the plane spans the given screen column `x`.
     #[must_use]
-    pub fn has_column(&self, x: usize) -> bool {
+    pub const fn has_column(&self, x: usize) -> bool {
         x < SCREEN_W && self.top[x] != UNUSED
     }
 
     /// Returns the screen-space vertical bounds `(top, bottom)` for the plane at column `x`.
     #[must_use]
-    pub fn column_bounds(&self, x: usize) -> Option<(i16, i16)> {
+    pub const fn column_bounds(&self, x: usize) -> Option<(i16, i16)> {
         if !self.has_column(x) {
             return None;
         }
@@ -86,7 +86,7 @@ impl Visplane {
 
     /// Returns `true` if this visplane contains no columns.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.min_x >= SCREEN_W
     }
 }

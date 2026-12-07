@@ -62,6 +62,7 @@ use crate::Level;
 /// let ascii = doom_map::export_map_to_ascii(&level, 10, 10);
 /// assert!(ascii.contains('#'));
 /// ```
+#[must_use]
 pub fn export_map_to_ascii(level: &Level, width: usize, height: usize) -> String {
     if width == 0 || height == 0 || level.vertexes.is_empty() {
         return String::new();
@@ -80,17 +81,17 @@ pub fn export_map_to_ascii(level: &Level, width: usize, height: usize) -> String
     }
 
     // Add small padding to prevent OOB
-    let range_x = (max_x as f32 - min_x as f32).max(1.0);
-    let range_y = (max_y as f32 - min_y as f32).max(1.0);
+    let range_x = (f32::from(max_x) - f32::from(min_x)).max(1.0);
+    let range_y = (f32::from(max_y) - f32::from(min_y)).max(1.0);
 
     let mut grid = vec![vec![' '; width]; height];
 
     let to_grid = |x: i16, y: i16| -> (i32, i32) {
-        let px = ((x as f32 - min_x as f32) / range_x * (width as f32 - 1.0)) as i32;
+        let px = ((f32::from(x) - f32::from(min_x)) / range_x * (width as f32 - 1.0)) as i32;
         // Flip Y since terminal Y is down
         let py = height as i32
             - 1
-            - ((y as f32 - min_y as f32) / range_y * (height as f32 - 1.0)) as i32;
+            - ((f32::from(y) - f32::from(min_y)) / range_y * (height as f32 - 1.0)) as i32;
         (
             px.clamp(0, width as i32 - 1),
             py.clamp(0, height as i32 - 1),

@@ -33,9 +33,9 @@ pub struct MobjInfo {
     pub flags: u32,
     /// Probability of flinching when hit (0..=255, 255 = always).
     pub pain_chance: u8,
-    /// Idle spawn state (A_Look runs here).
+    /// Idle spawn state (`A_Look` runs here).
     pub spawn_state: StateNum,
-    /// First chase state (A_Chase runs here), entered when the monster sees
+    /// First chase state (`A_Chase` runs here), entered when the monster sees
     /// the player.
     pub see_state: StateNum,
     /// Pain reaction state (entered when damaged, Batch 3).
@@ -45,10 +45,10 @@ pub struct MobjInfo {
     /// Over-kill (gib / xdeath) animation start state. Vanilla `info.c`
     /// `xdeathstate`. `P_KillMobj` uses this instead of `death_state` when the
     /// victim's `health < -spawn_health` and this is not `S_NULL`. Most actors
-    /// have `S_NULL` (no gib chain); of the E1 demo monsters, MT_POSSESSED,
-    /// MT_SHOTGUY and MT_TROOP have gib chains (the pinky demon does not).
+    /// have `S_NULL` (no gib chain); of the E1 demo monsters, `MT_POSSESSED`,
+    /// `MT_SHOTGUY` and `MT_TROOP` have gib chains (the pinky demon does not).
     pub xdeath_state: StateNum,
-    /// State entered when monster decides to do a melee attack (A_Chase
+    /// State entered when monster decides to do a melee attack (`A_Chase`
     /// triggers this when within `MELEERANGE`). `S_NULL` = no melee attack.
     pub melee_state: StateNum,
     /// State entered for ranged / missile attacks. `S_NULL` = no ranged
@@ -74,9 +74,10 @@ const fn sn(n: u16) -> StateNum {
 /// Vanilla `info->reactiontime` for a spawned actor (`info.c`).
 ///
 /// Every monster spawns with `reactiontime = 8`, which delays its first attack
-/// (A_Chase decrements it, and P_CheckMeleeRange/P_CheckMissileRange bail while
+/// (`A_Chase` decrements it, and `P_CheckMeleeRange/P_CheckMissileRange` bail while
 /// it is nonzero). Non-monster actors do not use it. This must be applied at
 /// spawn for demo sync, since it gates the first monster-attack RNG draws.
+#[must_use]
 pub const fn reactiontime(kind: MobjKind) -> i32 {
     match kind {
         MobjKind::Trooper

@@ -46,7 +46,7 @@ pub const MAX_BOB: i32 = 0x10_0000;
 /// Phase advance per tic.
 ///
 /// ANG90 / 20 in BAM (Binary Angle Measure) units:
-/// ANG90 = 0x4000_0000, so ANG90 / 20 = 0x0333_3333 (~4.5 degrees/tic).
+/// ANG90 = `0x4000_0000`, so ANG90 / 20 = `0x0333_3333` (~4.5 degrees/tic).
 const ANGLE_PER_TIC: u32 = 0x0333_3333;
 
 // ---------------------------------------------------------------------------
@@ -66,7 +66,7 @@ pub enum WeaponTransition {
 }
 
 /// Snapshot of the weapon overlay's visual state for a single frame.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WeaponSprite {
     /// Current sprite name (8 bytes, null-padded).
     pub sprite_name: [u8; 8],
@@ -147,7 +147,7 @@ impl WeaponBob {
     }
 
     /// Reset all bob state to zero.
-    pub fn reset(&mut self) {
+    pub const fn reset(&mut self) {
         self.amplitude = 0;
         self.phase = 0;
         self.offset_x = 0;
@@ -185,6 +185,7 @@ pub struct WeaponAnimState {
 
 impl WeaponAnimState {
     /// Create a new animation state with the pistol sprite, fully raised.
+    #[must_use]
     pub fn new() -> Self {
         Self {
             current: WeaponSprite::default(),
@@ -234,20 +235,20 @@ impl WeaponAnimState {
     }
 
     /// Begin raising the weapon from the bottom of the screen.
-    pub fn start_raise(&mut self) {
+    pub const fn start_raise(&mut self) {
         self.raise_offset = WEAPON_BOTTOM;
         self.raise_target = WEAPON_TOP;
         self.current.transition = WeaponTransition::Raising;
     }
 
     /// Begin lowering the weapon to the bottom of the screen.
-    pub fn start_lower(&mut self) {
+    pub const fn start_lower(&mut self) {
         self.raise_target = WEAPON_BOTTOM;
         self.current.transition = WeaponTransition::Lowering;
     }
 
     /// Start a muzzle-flash overlay.
-    pub fn trigger_flash(&mut self, sprite_name: [u8; 8], duration: u32) {
+    pub const fn trigger_flash(&mut self, sprite_name: [u8; 8], duration: u32) {
         self.current.flash_sprite = sprite_name;
         self.current.flash_tics = duration;
         self.current.flash_active = true;
@@ -255,17 +256,20 @@ impl WeaponAnimState {
     }
 
     /// Returns `true` when the weapon is fully raised and not transitioning.
+    #[must_use]
     pub fn is_ready(&self) -> bool {
         self.raise_offset == WEAPON_TOP && self.current.transition == WeaponTransition::None
     }
 
     /// Compute the final screen X including bob offset.
-    pub fn screen_x(&self) -> i32 {
+    #[must_use]
+    pub const fn screen_x(&self) -> i32 {
         self.current.sx + self.bob.offset_x
     }
 
     /// Compute the final screen Y including bob offset and raise offset.
-    pub fn screen_y(&self) -> i32 {
+    #[must_use]
+    pub const fn screen_y(&self) -> i32 {
         WEAPON_BASE_Y + self.bob.offset_y + self.raise_offset
     }
 }
@@ -286,7 +290,8 @@ impl Default for WeaponAnimState {
 /// 0 = fist, 1 = pistol, 2 = shotgun, 3 = chaingun, 4 = rocket launcher,
 /// 5 = plasma rifle, 6 = BFG 9000, 7 = chainsaw, 8 = super shotgun.
 /// Unknown IDs fall back to the pistol sprite.
-pub fn weapon_sprite_name(weapon_id: u8) -> [u8; 8] {
+#[must_use]
+pub const fn weapon_sprite_name(weapon_id: u8) -> [u8; 8] {
     match weapon_id {
         0 => *b"PUNGA0\0\0", // Fist/punch
         1 => *b"PISGA0\0\0", // Pistol
@@ -333,13 +338,14 @@ pub fn draw_weapon_animated_with_override(
     let sy = anim.screen_y();
 
     // A fixed colormap override takes precedence over flash/fullbright behavior.
-    let main_colormap = if let Some(override_cm) = fixed_colormap {
-        override_cm
-    } else if anim.current.full_bright {
-        &IDENTITY_COLORMAP
-    } else {
-        colormap
-    };
+    let main_colormap = fixed_colormap.map_or(
+        if anim.current.full_bright {
+            &IDENTITY_COLORMAP
+        } else {
+            colormap
+        },
+        |override_cm| override_cm,
+    );
 
     // Draw main weapon sprite.
     if let Some(frame) = cache.get(&anim.current.sprite_name) {
@@ -436,7 +442,8 @@ pub fn draw_weapon_shaded(
 ///
 /// Add this to the sector's base light level (saturating at 255) to briefly
 /// illuminate nearby walls and floors during firing.
-pub fn weapon_light_bonus(anim_state: &WeaponAnimState) -> u8 {
+#[must_use]
+pub const fn weapon_light_bonus(anim_state: &WeaponAnimState) -> u8 {
     if anim_state.current.full_bright {
         WEAPON_FLASH_LIGHT_BONUS
     } else {
@@ -452,6 +459,7 @@ pub fn weapon_light_bonus(anim_state: &WeaponAnimState) -> u8 {
 ///   weapon distance ([`WEAPON_LIGHT_DISTANCE`]).
 /// - If `colormap` is `None`, returns `None` (caller should fall back to
 ///   the static `IDENTITY_COLORMAP`).
+#[must_use]
 pub fn get_weapon_light_params(
     sector_light: u8,
     is_flash: bool,
@@ -858,8 +866,7 @@ mod tests {
         let r = bam_to_radians(0x8000_0000);
         assert!(
             (r - std::f32::consts::PI).abs() < 0.01,
-            "half of u32 range should be ~PI, got {}",
-            r
+            "half of u32 range should be ~PI, got {r}"
         );
     }
 

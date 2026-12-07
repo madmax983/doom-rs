@@ -24,6 +24,7 @@ impl BitmapFont {
     /// Covers all ASCII printable characters (32-126). Lowercase letters
     /// are mapped to their uppercase equivalents.
     #[allow(clippy::too_many_lines)]
+    #[must_use]
     pub fn new() -> Self {
         let mut glyphs = [[0u8; 8]; 96];
 
@@ -866,7 +867,8 @@ impl BitmapFont {
     /// Returns the 8-byte bitmap for the glyph. If `idx` is out of range,
     /// returns the space glyph (all zeros).
     #[inline]
-    pub fn glyph(&self, idx: usize) -> &[u8; 8] {
+    #[must_use]
+    pub const fn glyph(&self, idx: usize) -> &[u8; 8] {
         if idx < 96 {
             &self.glyphs[idx]
         } else {
@@ -914,6 +916,7 @@ impl BitmapFont {
 
     /// Calculate the pixel width of a string.
     #[inline]
+    #[must_use]
     pub fn string_width(&self, text: &str) -> i32 {
         (text.len() as i32).saturating_mul(i32::from(self.char_width))
     }
@@ -1081,7 +1084,7 @@ mod tests {
     #[test]
     fn punctuation_glyphs_are_non_blank() {
         let font = make_font();
-        let chars = [b'!', b'.', b',', b'?', b':', b'-', b'\'', b'(', b')', b'/'];
+        let chars = *b"!.,?:-'()/";
         for &ch in &chars {
             let idx = (ch - 32) as usize;
             let glyph = font.glyph(idx);

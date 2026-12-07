@@ -57,7 +57,7 @@ pub struct SpriteFrame {
     pub pixels: Vec<Option<u8>>,
 }
 
-/// Cache of all sprite frames loaded from WAD lumps between S_START and S_END.
+/// Cache of all sprite frames loaded from WAD lumps between `S_START` and `S_END`.
 ///
 /// Keyed by `LumpName`.
 /// ⚡ Bolt Optimization: Using `LumpName` (which wraps `[u8; 8]`) directly as a Map key instead of
@@ -68,10 +68,11 @@ pub struct SpriteCache {
 }
 
 impl SpriteCache {
-    /// Load all sprite lumps between S_START and S_END from the WAD.
+    /// Load all sprite lumps between `S_START` and `S_END` from the WAD.
     ///
     /// Lumps that fail to parse (too small, malformed column offsets) are
     /// silently skipped — this matches vanilla Doom's behaviour.
+    #[must_use]
     pub fn load(wad: &WadFile) -> Self {
         let mut frames = HashMap::new();
 
@@ -83,22 +84,26 @@ impl SpriteCache {
     }
 
     /// Load all sprite lumps between sprite markers from a WAD stack.
+    #[must_use]
     pub fn load_from_stack(wad_stack: &WadStack) -> Self {
         Self::load_from_stack_extended(wad_stack)
     }
 
     /// Load sprites with extended stacked-marker support (`SS_START`/`SS_END`).
+    #[must_use]
     pub fn load_from_stack_extended(wad_stack: &WadStack) -> Self {
         Self::load_from_stack_impl(wad_stack, true)
     }
 
     /// Load sprites using only vanilla-style `S_START`/`S_END` sections.
+    #[must_use]
     pub fn load_from_stack_strict(wad_stack: &WadStack) -> Self {
         Self::load_from_stack_impl(wad_stack, false)
     }
 
     /// Load all sprite lumps between sprite markers from a WAD stack with an
     /// explicit compatibility profile.
+    #[must_use]
     pub fn load_from_stack_with_profile(
         wad_stack: &WadStack,
         compat: CompatibilityProfile,
@@ -148,16 +153,19 @@ impl SpriteCache {
     ///
     /// The name is normalised to uppercase with trailing null bytes stripped
     /// before lookup, matching how WAD lump names are stored.
+    #[must_use]
     pub fn get(&self, name: &[u8; 8]) -> Option<&SpriteFrame> {
         self.frames.get(&doom_wad::lump::LumpName::from_raw(*name))
     }
 
     /// Number of sprite frames in the cache.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.frames.len()
     }
 
     /// Returns `true` if the cache contains no sprite frames.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
     }
@@ -168,6 +176,7 @@ impl SpriteCache {
     }
 
     /// Construct an empty cache (useful in tests).
+    #[must_use]
     pub fn empty() -> Self {
         Self {
             frames: HashMap::new(),
@@ -200,6 +209,7 @@ impl SpriteCache {
 ///
 /// - `frame` is 0-based: 0 = A, 1 = B, 2 = C, etc.
 /// - `rotation` is 0 for non-directional sprites, or 1-8 for 8-direction sprites.
+#[must_use]
 pub fn sprite_lump_name(prefix: &[u8; 4], frame: u8, rotation: u8) -> [u8; 8] {
     let mut name = [0u8; 8];
     name[0..4].copy_from_slice(prefix);
@@ -218,6 +228,7 @@ pub fn sprite_lump_name(prefix: &[u8; 4], frame: u8, rotation: u8) -> [u8; 8] {
 /// The rotation is determined by computing the relative angle between the
 /// direction from the thing to the viewer and the thing's facing direction,
 /// then quantising into one of 8 sectors (each 45 degrees wide).
+#[must_use]
 pub fn compute_sprite_rotation(
     thing_angle: doom_types::Bam,
     thing_x: doom_types::Fixed16_16,
@@ -227,13 +238,13 @@ pub fn compute_sprite_rotation(
 ) -> u8 {
     // Doom's R_ProjectSprite uses R_PointToAngle(thing->x, thing->y) which
     // computes the angle FROM the viewpoint TO the thing.
-    let dx = (thing_x - viewer_x).to_int() as f64;
-    let dy = (thing_y - viewer_y).to_int() as f64;
+    let dx = f64::from((thing_x - viewer_x).to_int());
+    let dy = f64::from((thing_y - viewer_y).to_int());
     let angle_rad = dy.atan2(dx); // standard math angle (CCW from +X)
     // Convert radians to BAM (0..2^32 maps to 0..2*PI).
     let angle_to_viewer_bam = doom_types::Bam(
         (angle_rad.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU
-            * (u32::MAX as f64 + 1.0)) as u32,
+            * (f64::from(u32::MAX) + 1.0)) as u32,
     );
 
     // Doom's R_ProjectSprite offset: (ANG45/2)*9 = 0x1000_0000 * 9 = 0x9000_0000.
@@ -252,11 +263,12 @@ pub fn compute_sprite_rotation(
     (sector as u8) + 1
 }
 
-/// Return the 4-character sprite prefix for a DoomEd thing type.
+/// Return the 4-character sprite prefix for a `DoomEd` thing type.
 ///
 /// Returns `None` for thing types that have no world sprite (player starts,
 /// teleport destinations, etc.) or unknown types.
-pub fn thing_sprite_prefix(kind: u16) -> Option<[u8; 4]> {
+#[must_use]
+pub const fn thing_sprite_prefix(kind: u16) -> Option<[u8; 4]> {
     Some(match kind {
         // Player starts and deathmatch — no world sprite
         1 | 2 | 3 | 4 | 11 | 14 => return None,
@@ -355,11 +367,12 @@ pub fn thing_sprite_prefix(kind: u16) -> Option<[u8; 4]> {
     })
 }
 
-/// Returns `true` if this DoomEd thing type has rotational sprites (8 directions).
+/// Returns `true` if this `DoomEd` thing type has rotational sprites (8 directions).
 ///
 /// Monsters generally have 8-directional walking/attack frames.
 /// Items, decorations, and ammo do not (they use rotation 0).
-pub fn thing_has_rotations(kind: u16) -> bool {
+#[must_use]
+pub const fn thing_has_rotations(kind: u16) -> bool {
     matches!(
         kind,
         3004 | 9
@@ -389,7 +402,7 @@ pub fn thing_has_rotations(kind: u16) -> bool {
 ///
 /// Returns `Some(mirror_rotation)` if this rotation can be mirrored,
 /// or `None` if it is symmetric (1 or 5).
-fn mirror_rotation(rotation: u8) -> Option<u8> {
+const fn mirror_rotation(rotation: u8) -> Option<u8> {
     match rotation {
         2 => Some(8),
         3 => Some(7),
@@ -409,6 +422,7 @@ fn mirror_rotation(rotation: u8) -> Option<u8> {
 ///
 /// Returns `None` if the data is too short, the dimensions are zero, or the
 /// column offset table would overflow the buffer.
+#[must_use]
 pub fn parse_picture(data: &[u8]) -> Option<SpriteFrame> {
     // Minimum: 8-byte header.
     if data.len() < 8 {
@@ -496,7 +510,7 @@ const SCREEN_H: usize = 200;
 const HALF_W: i32 = 160;
 const HALF_H: i32 = 100;
 const FOCAL_LEN: f32 = 160.0;
-/// Eye height above floor in map units (matches render.rs PLAYER_HEIGHT).
+/// Eye height above floor in map units (matches render.rs `PLAYER_HEIGHT`).
 const PLAYER_HEIGHT: f32 = 41.0;
 
 /// Provides vertical clipping boundaries to constrain where sprites can be drawn.
@@ -521,7 +535,7 @@ pub struct SpriteClip<'a> {
     pub bottom_history: Option<&'a [crate::sprite_clip::SpriteClipHistory]>,
 }
 
-impl<'a> SpriteClip<'a> {
+impl SpriteClip<'_> {
     fn clip_top(&self, x: usize, sprite_depth: f32, sprite_top_z: f32, unclipped_top: i32) -> i32 {
         let clip_row = self
             .top_history
@@ -592,16 +606,16 @@ pub fn sector_for_point(level: &doom_map::Level, x: i32, y: i32) -> Option<usize
     level.sector_index_at(x, y)
 }
 
-/// Determine the [`RenderFlag`] for a DoomEd thing type.
+/// Determine the [`RenderFlag`] for a `DoomEd` thing type.
 ///
 /// Spectres (type 58) get `Fuzz`, projectile/explosion/glow types get
 /// `FullBright`, everything else gets `Normal`.
 ///
-/// This is a simplified mapping based on the DoomEd type alone. In a
+/// This is a simplified mapping based on the `DoomEd` type alone. In a
 /// full implementation, the thing's current animation state would also
 /// influence the flag (e.g. muzzle flash frames are fullbright).
 #[must_use]
-pub fn render_flag_for_thing(kind: u16) -> RenderFlag {
+pub const fn render_flag_for_thing(kind: u16) -> RenderFlag {
     match kind {
         // Spectre — fuzz effect
         58 => RenderFlag::Fuzz,
@@ -636,7 +650,7 @@ pub fn render_flag_for_thing(kind: u16) -> RenderFlag {
 // Thing sprite lookup (legacy wrapper)
 // ---------------------------------------------------------------------------
 
-/// Map a DoomEd type to a rotation-0 lump name (legacy convenience wrapper).
+/// Map a `DoomEd` type to a rotation-0 lump name (legacy convenience wrapper).
 ///
 /// Internally delegates to [`thing_sprite_prefix`] + [`sprite_lump_name`] with
 /// frame=0 (A) and rotation=0.
@@ -659,10 +673,10 @@ fn thing_sprite(kind: u16) -> Option<[u8; 8]> {
 ///
 /// # Arguments
 /// - `level`        — parsed map (provides Things list, BSP, sectors).
-/// - `player_x/y`  — player world position (Fixed16_16).
+/// - `player_x/y`  — player world position (`Fixed16_16`).
 /// - `player_angle` — player view angle (Bam, 32-bit; full circle = 2^32).
 /// - `fb`           — framebuffer to draw into.
-/// - `cache`        — sprite frame cache (loaded from S_START..S_END).
+/// - `cache`        — sprite frame cache (loaded from `S_START..S_END`).
 /// - `z_buffer`     — optional per-column depth buffer from `render_level`.
 ///   When provided, sprite columns whose depth exceeds
 ///   the wall depth at that screen column are clipped
@@ -684,7 +698,7 @@ fn thing_sprite(kind: u16) -> Option<[u8; 8]> {
 /// `frame.height * FOCAL_LEN / vx`.
 /// Render live actors using state-driven sprites (`ActorRenderInfo`).
 ///
-/// Unlike [`render_things_ex`] which guesses the sprite from the DoomEd thing
+/// Unlike [`render_things_ex`] which guesses the sprite from the `DoomEd` thing
 /// type and always draws frame A, this function uses the sprite/frame stored
 /// in the actor's current state — giving correct animations.
 pub fn render_actors_ex(
@@ -806,7 +820,7 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
     }
 
     impl VisibleElement<'_> {
-        fn depth(&self) -> f32 {
+        const fn depth(&self) -> f32 {
             match self {
                 Self::Actor(depth, _) => *depth,
                 Self::Masked(column) => column.depth,
@@ -922,19 +936,19 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
         let vy = dx * sin_a - dy * cos_a;
         let sx_center = HALF_W as f32 + FOCAL_LEN * vy / vx;
         let sprite_scale = FOCAL_LEN / vx;
-        let screen_h = ((frame.height as f32) * sprite_scale).round() as i32;
-        let screen_w = ((frame.width as f32) * sprite_scale).round() as i32;
+        let screen_h = (f32::from(frame.height) * sprite_scale).round() as i32;
+        let screen_w = (f32::from(frame.width) * sprite_scale).round() as i32;
 
         if screen_h <= 0 || screen_w <= 0 {
             continue;
         }
 
-        let actor_top_z = actor.z as f32 / 65536.0 + frame.top_offset as f32;
-        let actor_bottom_z = actor_top_z - frame.height as f32;
+        let actor_top_z = actor.z as f32 / 65536.0 + f32::from(frame.top_offset);
+        let actor_bottom_z = actor_top_z - f32::from(frame.height);
         let (screen_y_top, screen_y_bot) =
             project_sprite_vertical_bounds(view_z, actor_top_z, sprite_scale, screen_h);
         let screen_x_left =
-            sx_center as i32 - (frame.left_offset as i32 * screen_w / frame.width as i32);
+            sx_center as i32 - (i32::from(frame.left_offset) * screen_w / i32::from(frame.width));
         let screen_x_right = screen_x_left + screen_w;
 
         if screen_x_right <= 0 || screen_x_left >= SCREEN_W as i32 {
@@ -954,11 +968,10 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
             LightParams::new(255, true)
         };
 
-        let sprite_colormap: Option<&[u8; 256]> = if let Some(override_cm) = fixed_colormap {
-            Some(override_cm)
-        } else {
-            colormap.map(|cm| light_params.get_colormap(vx, cm))
-        };
+        let sprite_colormap: Option<&[u8; 256]> = fixed_colormap.map_or_else(
+            || colormap.map(|cm| light_params.get_colormap(vx, cm)),
+            Some,
+        );
         let sy_top_clamped = screen_y_top.max(0);
         let sy_bot_clamped = screen_y_bot.min(SCREEN_H as i32 - 1);
         let sx_start = screen_x_left.max(0);
@@ -967,11 +980,11 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
         for sx in sx_start..=sx_end {
             let screen_col = sx - screen_x_left;
             let sprite_col = if flip_x {
-                frame.width as i32 - 1 - screen_col * frame.width as i32 / screen_w.max(1)
+                i32::from(frame.width) - 1 - screen_col * i32::from(frame.width) / screen_w.max(1)
             } else {
-                screen_col * frame.width as i32 / screen_w.max(1)
+                screen_col * i32::from(frame.width) / screen_w.max(1)
             };
-            let sprite_col = sprite_col.clamp(0, frame.width as i32 - 1) as usize;
+            let sprite_col = sprite_col.clamp(0, i32::from(frame.width) - 1) as usize;
 
             if let Some(zbuf) = z_buffer {
                 if vx >= zbuf[sx as usize] {
@@ -980,16 +993,12 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
             }
 
             // Narrow vertical extent by portal clip (mfloorclip/mceilingclip).
-            let col_top = if let Some(clip) = sprite_clip {
+            let col_top = sprite_clip.map_or(sy_top_clamped, |clip| {
                 clip.clip_top(sx as usize, vx, actor_top_z, sy_top_clamped)
-            } else {
-                sy_top_clamped
-            };
-            let col_bot = if let Some(clip) = sprite_clip {
+            });
+            let col_bot = sprite_clip.map_or(sy_bot_clamped, |clip| {
                 clip.clip_bottom(sx as usize, vx, actor_bottom_z, sy_bot_clamped)
-            } else {
-                sy_bot_clamped
-            };
+            });
             if col_top > col_bot {
                 continue;
             }
@@ -1010,14 +1019,11 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
             }
 
             for sy in col_top..=col_bot {
-                let sprite_row = (sy - screen_y_top) * frame.height as i32 / col_h.max(1);
-                let sprite_row = sprite_row.clamp(0, frame.height as i32 - 1) as usize;
+                let sprite_row = (sy - screen_y_top) * i32::from(frame.height) / col_h.max(1);
+                let sprite_row = sprite_row.clamp(0, i32::from(frame.height) - 1) as usize;
                 let pixel_idx = sprite_col * frame.height as usize + sprite_row;
                 if let Some(Some(raw_idx)) = frame.pixels.get(pixel_idx) {
-                    let final_color = match sprite_colormap {
-                        Some(cm) => cm[*raw_idx as usize],
-                        None => *raw_idx,
-                    };
+                    let final_color = sprite_colormap.map_or(*raw_idx, |cm| cm[*raw_idx as usize]);
                     fb.data[sy as usize * SCREEN_W + sx as usize] = final_color;
                 }
             }
@@ -1116,8 +1122,8 @@ fn render_things_impl(
     let mut visible: Vec<(f32, &doom_map::Thing)> = things
         .iter()
         .filter_map(|thing| {
-            let dx = thing.x as f32 - px;
-            let dy = thing.y as f32 - py;
+            let dx = f32::from(thing.x) - px;
+            let dy = f32::from(thing.y) - py;
             // Rotate into view space.
             let vx = dx * cos_a + dy * sin_a; // depth (forward)
             if vx > 0.5 {
@@ -1134,9 +1140,8 @@ fn render_things_impl(
     // ---------- Render each visible thing ------------------------------------
     for (vx, thing) in visible {
         // Look up the 4-char sprite prefix; skip unknown kinds and player starts.
-        let prefix = match thing_sprite_prefix(thing.kind) {
-            Some(p) => p,
-            None => continue,
+        let Some(prefix) = thing_sprite_prefix(thing.kind) else {
+            continue;
         };
 
         // Determine the rendering mode for this thing.
@@ -1149,9 +1154,9 @@ fn render_things_impl(
         // Compute rotation based on thing facing angle vs viewer direction.
         // Thing.angle is in degrees (0-360); convert to BAM.
         let thing_angle_bam =
-            doom_types::Bam(((thing.angle as u32 as u64) * (0x1_0000_0000u64 / 360)) as u32);
-        let thing_fx = doom_types::Fixed16_16::from_int(thing.x as i32);
-        let thing_fy = doom_types::Fixed16_16::from_int(thing.y as i32);
+            doom_types::Bam((u64::from(u32::from(thing.angle)) * (0x1_0000_0000u64 / 360)) as u32);
+        let thing_fx = doom_types::Fixed16_16::from_int(i32::from(thing.x));
+        let thing_fy = doom_types::Fixed16_16::from_int(i32::from(thing.y));
 
         let (frame, flip_x) = if thing_has_rotations(thing.kind) {
             let rotation =
@@ -1191,8 +1196,8 @@ fn render_things_impl(
             }
         };
 
-        let dx = thing.x as f32 - px;
-        let dy = thing.y as f32 - py;
+        let dx = f32::from(thing.x) - px;
+        let dy = f32::from(thing.y) - py;
         // Match render.rs view transform so sprite columns align with wall columns.
         let vy = dx * sin_a - dy * cos_a; // lateral displacement
 
@@ -1204,8 +1209,8 @@ fn render_things_impl(
         let sprite_scale = FOCAL_LEN / vx;
 
         // Scaled screen dimensions of the sprite.
-        let screen_h = ((frame.height as f32) * sprite_scale).round() as i32;
-        let screen_w = ((frame.width as f32) * sprite_scale).round() as i32;
+        let screen_h = (f32::from(frame.height) * sprite_scale).round() as i32;
+        let screen_w = (f32::from(frame.width) * sprite_scale).round() as i32;
 
         if screen_h <= 0 || screen_w <= 0 {
             continue;
@@ -1214,15 +1219,15 @@ fn render_things_impl(
         let thing_floor = sector_for_point(level, i32::from(thing.x), i32::from(thing.y))
             .and_then(|si| level.sectors.get(si))
             .map_or(0.0, |s| s.floor_height.to_int() as f32);
-        let thing_top_z = thing_floor + frame.top_offset as f32;
-        let thing_bottom_z = thing_top_z - frame.height as f32;
+        let thing_top_z = thing_floor + f32::from(frame.top_offset);
+        let thing_bottom_z = thing_top_z - f32::from(frame.height);
         let (screen_y_top, screen_y_bot) =
             project_sprite_vertical_bounds(view_z, thing_top_z, sprite_scale, screen_h);
 
         // Horizontal placement: left_offset tells us how many sprite pixels
         // the centre point is to the right of column 0.
         let screen_x_left =
-            sx_center as i32 - (frame.left_offset as i32 * screen_w / frame.width as i32);
+            sx_center as i32 - (i32::from(frame.left_offset) * screen_w / i32::from(frame.width));
         let screen_x_right = screen_x_left + screen_w;
 
         // Guard against degenerate cases (e.g. 0-width frame).
@@ -1268,11 +1273,11 @@ fn render_things_impl(
             // Map screen column back to sprite column (handles flip_x).
             let screen_col = sx - screen_x_left;
             let sprite_col = if flip_x {
-                frame.width as i32 - 1 - screen_col * frame.width as i32 / screen_w.max(1)
+                i32::from(frame.width) - 1 - screen_col * i32::from(frame.width) / screen_w.max(1)
             } else {
-                screen_col * frame.width as i32 / screen_w.max(1)
+                screen_col * i32::from(frame.width) / screen_w.max(1)
             };
-            let sprite_col = sprite_col.clamp(0, frame.width as i32 - 1) as usize;
+            let sprite_col = sprite_col.clamp(0, i32::from(frame.width) - 1) as usize;
 
             // Per-column z-buffer clipping.
             if let Some(zbuf) = z_buffer {
@@ -1282,16 +1287,12 @@ fn render_things_impl(
             }
 
             // Narrow vertical extent by portal clip (mfloorclip/mceilingclip).
-            let col_top = if let Some(clip) = sprite_clip {
+            let col_top = sprite_clip.map_or(sy_top_clamped, |clip| {
                 clip.clip_top(sx as usize, vx, thing_top_z, sy_top_clamped)
-            } else {
-                sy_top_clamped
-            };
-            let col_bot = if let Some(clip) = sprite_clip {
+            });
+            let col_bot = sprite_clip.map_or(sy_bot_clamped, |clip| {
                 clip.clip_bottom(sx as usize, vx, thing_bottom_z, sy_bot_clamped)
-            } else {
-                sy_bot_clamped
-            };
+            });
             if col_top > col_bot {
                 continue;
             }
@@ -1307,15 +1308,12 @@ fn render_things_impl(
             }
 
             for sy in col_top..=col_bot {
-                let sprite_row = (sy - screen_y_top) * frame.height as i32 / col_h.max(1);
-                let sprite_row = sprite_row.clamp(0, frame.height as i32 - 1) as usize;
+                let sprite_row = (sy - screen_y_top) * i32::from(frame.height) / col_h.max(1);
+                let sprite_row = sprite_row.clamp(0, i32::from(frame.height) - 1) as usize;
 
                 let pixel_idx = sprite_col * frame.height as usize + sprite_row;
                 if let Some(Some(raw_idx)) = frame.pixels.get(pixel_idx) {
-                    let final_color = match sprite_colormap {
-                        Some(cm) => cm[*raw_idx as usize],
-                        None => *raw_idx,
-                    };
+                    let final_color = sprite_colormap.map_or(*raw_idx, |cm| cm[*raw_idx as usize]);
                     fb.data[sy as usize * SCREEN_W + sx as usize] = final_color;
                 }
             }
@@ -1347,13 +1345,13 @@ pub fn draw_sprite(
 ) {
     // Column 0 of the sprite sits left_offset pixels to the right of center.
     // So sprite X origin = center - left_offset.
-    let sprite_origin_x = screen_x_center - frame.left_offset as i32;
+    let sprite_origin_x = screen_x_center - i32::from(frame.left_offset);
 
     // Sprite's top row in screen space.
-    let sprite_origin_y = screen_y_bottom - frame.height as i32 + 1;
+    let sprite_origin_y = screen_y_bottom - i32::from(frame.height) + 1;
 
-    let width = frame.width as i32;
-    let height = frame.height as i32;
+    let width = i32::from(frame.width);
+    let height = i32::from(frame.height);
 
     for col in 0..width {
         let sx = sprite_origin_x + col;
@@ -1393,11 +1391,11 @@ pub fn draw_sprite_ex(
     colormap: &[u8; 256],
     flip_x: bool,
 ) {
-    let sprite_origin_x = screen_x_center - frame.left_offset as i32;
-    let sprite_origin_y = screen_y_bottom - frame.height as i32 + 1;
+    let sprite_origin_x = screen_x_center - i32::from(frame.left_offset);
+    let sprite_origin_y = screen_y_bottom - i32::from(frame.height) + 1;
 
-    let width = frame.width as i32;
-    let height = frame.height as i32;
+    let width = i32::from(frame.width);
+    let height = i32::from(frame.height);
 
     for col in 0..width {
         // When flipped, column 0 of the sprite maps to the rightmost screen column.
@@ -1471,9 +1469,9 @@ mod tests {
     /// Layout:
     ///   [0..2]  width  = 1 (u16 LE)
     ///   [2..4]  height = 1 (u16 LE)
-    ///   [4..6]  left_offset = 0 (i16 LE)
-    ///   [6..8]  top_offset  = 0 (i16 LE)
-    ///   [8..12] col_offset  = 12 (u32 LE) — column 0 data starts at byte 12
+    ///   [4..6]  `left_offset` = 0 (i16 LE)
+    ///   [6..8]  `top_offset`  = 0 (i16 LE)
+    ///   [8..12] `col_offset`  = 12 (u32 LE) — column 0 data starts at byte 12
     ///   [12]    topdelta = 0
     ///   [13]    length   = 1
     ///   [14]    _pad     = 0
@@ -1506,9 +1504,9 @@ mod tests {
         data
     }
 
-    fn wad_with_lumps_kind(kind: &[u8; 4], lumps: &[(&str, &[u8])]) -> Vec<u8> {
+    fn wad_with_lumps_kind(kind: [u8; 4], lumps: &[(&str, &[u8])]) -> Vec<u8> {
         let mut data: Vec<u8> = Vec::new();
-        data.extend_from_slice(kind);
+        data.extend_from_slice(&kind);
         data.extend_from_slice(&(lumps.len() as i32).to_le_bytes());
         data.extend_from_slice(&0i32.to_le_bytes()); // dir offset placeholder
 
@@ -1538,7 +1536,7 @@ mod tests {
 
     /// Build a minimal IWAD with the specified named lumps.
     fn wad_with_lumps(lumps: &[(&str, &[u8])]) -> Vec<u8> {
-        wad_with_lumps_kind(b"IWAD", lumps)
+        wad_with_lumps_kind(*b"IWAD", lumps)
     }
 
     // ------------------------------------------------------------------
@@ -1782,7 +1780,7 @@ mod tests {
             ("S_END", &[]),
         ]);
         let pwad_bytes = wad_with_lumps_kind(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("SS_START", &[]),
                 ("PISGA0", &picture_with_pixel(9)),
@@ -1807,7 +1805,7 @@ mod tests {
             ("S_END", &[]),
         ]);
         let pwad_bytes = wad_with_lumps_kind(
-            b"PWAD",
+            *b"PWAD",
             &[
                 ("SS_START", &[]),
                 ("PISGA0", &picture_with_pixel(9)),
@@ -1828,10 +1826,14 @@ mod tests {
     // render_things helpers
     // ------------------------------------------------------------------
 
-    /// Build a minimal Level suitable for render_things tests.
+    /// Build a minimal Level suitable for `render_things` tests.
     ///
     /// The level contains exactly the things provided and has the minimum
-    /// valid BSP (0 nodes, 1 ssector) required by Level::from_wad validation.
+    /// valid BSP (0 nodes, 1 ssector) required by `Level::from_wad` validation.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "test helper; call sites build the vec inline"
+    )]
     fn make_test_level(things: Vec<doom_map::Thing>) -> doom_map::Level {
         use doom_wad::{REQUIRED_MAP_LUMPS, WadKind};
 
@@ -3291,7 +3293,7 @@ mod tests {
     #[test]
     fn zbuf_initialized_to_max() {
         let zbuf = make_zbuf(f32::MAX);
-        for &val in zbuf.iter() {
+        for &val in &zbuf {
             assert_eq!(val, f32::MAX, "z_buffer must be initialized to f32::MAX");
         }
     }
@@ -4021,6 +4023,10 @@ mod tests {
     }
 
     /// Build a test level with a specific sector light level.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "test helper; call sites build the vec inline"
+    )]
     fn make_test_level_with_light(
         things: Vec<doom_map::Thing>,
         light_level: i16,

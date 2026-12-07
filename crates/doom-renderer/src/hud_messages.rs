@@ -16,7 +16,8 @@ pub struct HudMessage {
 
 impl HudMessage {
     /// Create a new HUD message.
-    pub fn new(text: String, duration_tics: u32) -> Self {
+    #[must_use]
+    pub const fn new(text: String, duration_tics: u32) -> Self {
         Self {
             text,
             remaining_tics: duration_tics,
@@ -24,17 +25,20 @@ impl HudMessage {
     }
 
     /// The text content of this message.
+    #[must_use]
     pub fn text(&self) -> &str {
         &self.text
     }
 
     /// Remaining display duration in tics.
-    pub fn remaining_tics(&self) -> u32 {
+    #[must_use]
+    pub const fn remaining_tics(&self) -> u32 {
         self.remaining_tics
     }
 
     /// Whether this message has expired.
-    pub fn is_expired(&self) -> bool {
+    #[must_use]
+    pub const fn is_expired(&self) -> bool {
         self.remaining_tics == 0
     }
 }
@@ -57,7 +61,8 @@ impl HudMessageQueue {
     /// Create a new message queue with the given capacity.
     ///
     /// Typically 4 messages maximum for the classic Doom HUD.
-    pub fn new(max_messages: usize) -> Self {
+    #[must_use]
+    pub const fn new(max_messages: usize) -> Self {
         Self {
             messages: Vec::new(),
             max_messages,
@@ -89,6 +94,7 @@ impl HudMessageQueue {
     }
 
     /// Return the currently visible messages (oldest first).
+    #[must_use]
     pub fn active_messages(&self) -> &[HudMessage] {
         &self.messages
     }
@@ -99,12 +105,14 @@ impl HudMessageQueue {
     }
 
     /// Current number of active messages.
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.messages.len()
     }
 
     /// Whether the queue is empty.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.messages.is_empty()
     }
 }

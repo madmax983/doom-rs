@@ -97,7 +97,7 @@ pub mod flags {
     pub const MF_SKULLFLY: u32 = 0x0080_0000;
     /// Not placed in deathmatch games.
     pub const MF_NOTDMATCH: u32 = 0x0100_0000;
-    /// Death scream has fired (set by A_Scream so audio layer can react).
+    /// Death scream has fired (set by `A_Scream` so audio layer can react).
     pub const MF_SCREAMED: u32 = 0x0200_0000;
 }
 
@@ -227,13 +227,14 @@ pub struct Mobj {
     pub spawn_y: Fixed16_16,
     /// Original facing angle at spawn.
     pub spawn_angle: Bam,
-    /// DoomEd thing type for respawning.  0 = cannot respawn.
+    /// `DoomEd` thing type for respawning.  0 = cannot respawn.
     pub spawn_type: u16,
 }
 
 impl Mobj {
     /// Construct an actor at `(x, y)` facing `angle` with no velocity.
-    pub fn new(kind: MobjKind, x: Fixed16_16, y: Fixed16_16, angle: Bam) -> Self {
+    #[must_use]
+    pub const fn new(kind: MobjKind, x: Fixed16_16, y: Fixed16_16, angle: Bam) -> Self {
         Self {
             kind,
             x,
@@ -267,19 +268,22 @@ impl Mobj {
 
     /// Returns `true` if this actor is dead (health ≤ 0).
     #[inline]
-    pub fn is_dead(&self) -> bool {
+    #[must_use]
+    pub const fn is_dead(&self) -> bool {
         self.health <= 0
     }
 
     /// Returns `true` if this actor blocks movement.
     #[inline]
-    pub fn is_solid(&self) -> bool {
+    #[must_use]
+    pub const fn is_solid(&self) -> bool {
         self.flags & flags::MF_SOLID != 0
     }
 
     /// Returns `true` if this actor can be damaged.
     #[inline]
-    pub fn is_shootable(&self) -> bool {
+    #[must_use]
+    pub const fn is_shootable(&self) -> bool {
         self.flags & flags::MF_SHOOTABLE != 0
     }
 }
@@ -296,11 +300,11 @@ enum Slot {
 impl Clone for Slot {
     fn clone(&self) -> Self {
         match self {
-            Slot::Occupied { mobj, generation } => Slot::Occupied {
+            Self::Occupied { mobj, generation } => Self::Occupied {
                 mobj: mobj.clone(),
                 generation: *generation,
             },
-            Slot::Free { next_free } => Slot::Free {
+            Self::Free { next_free } => Self::Free {
                 next_free: *next_free,
             },
         }
@@ -356,7 +360,8 @@ impl MobjSlab {
     const MAPBLOCKSHIFT: u32 = 16 + 7;
 
     /// Create an empty slab.
-    pub fn new() -> Self {
+    #[must_use]
+    pub const fn new() -> Self {
         Self {
             slots: Vec::new(),
             free_head: None,
@@ -392,7 +397,7 @@ impl MobjSlab {
     /// `(x - bmaporgx) >> MAPBLOCKSHIFT` derivation with the unclamped in-range
     /// test — mirroring `P_SetThingPosition` / `P_BlockThingsIterator`.
     #[inline]
-    fn block_cell(&self, x: Fixed16_16, y: Fixed16_16) -> Option<usize> {
+    const fn block_cell(&self, x: Fixed16_16, y: Fixed16_16) -> Option<usize> {
         if self.bmap_width == 0 || self.bmap_height == 0 {
             return None;
         }
@@ -407,25 +412,29 @@ impl MobjSlab {
     /// Blockmap fixed-point origin X (vanilla `bmaporgx`), for consumers that
     /// derive a cell bbox from a fixed-point position (e.g. `P_RadiusAttack`).
     #[inline]
-    pub fn bmap_orgx(&self) -> i32 {
+    #[must_use]
+    pub const fn bmap_orgx(&self) -> i32 {
         self.bmap_orgx
     }
 
     /// Blockmap fixed-point origin Y (vanilla `bmaporgy`).
     #[inline]
-    pub fn bmap_orgy(&self) -> i32 {
+    #[must_use]
+    pub const fn bmap_orgy(&self) -> i32 {
         self.bmap_orgy
     }
 
     /// Blockmap width in cells (vanilla `bmapwidth`).
     #[inline]
-    pub fn bmap_width(&self) -> i32 {
+    #[must_use]
+    pub const fn bmap_width(&self) -> i32 {
         self.bmap_width
     }
 
     /// Blockmap height in cells (vanilla `bmapheight`).
     #[inline]
-    pub fn bmap_height(&self) -> i32 {
+    #[must_use]
+    pub const fn bmap_height(&self) -> i32 {
         self.bmap_height
     }
 
@@ -433,6 +442,7 @@ impl MobjSlab {
     /// cell is out of range or empty.  Read-only accessor for consumers that
     /// walk the list via [`Mobj::bnext`] (used from Stage 2 onward).
     #[inline]
+    #[must_use]
     pub fn block_things_head(&self, col: i32, row: i32) -> MobjHandle {
         if col < 0 || col >= self.bmap_width || row < 0 || row >= self.bmap_height {
             return MobjHandle::NULL;
@@ -578,6 +588,7 @@ impl MobjSlab {
     }
 
     /// Borrow the `Mobj` for `handle`, or `None` if stale or out-of-bounds.
+    #[must_use]
     pub fn get(&self, handle: MobjHandle) -> Option<&Mobj> {
         let idx = handle.index as usize;
         match self.slots.get(idx)? {
@@ -614,22 +625,26 @@ impl MobjSlab {
     /// ⚡ Bolt: Tracking `live_count` explicitly reduces `len()` to an O(1) operation
     /// instead of requiring an O(N) iteration over the entire generational arena.
     #[inline]
-    pub fn len(&self) -> usize {
+    #[must_use]
+    pub const fn len(&self) -> usize {
         self.live_count
     }
 
     /// Total number of slots currently in the slab.
-    pub fn slot_count(&self) -> u32 {
+    #[must_use]
+    pub const fn slot_count(&self) -> u32 {
         self.slots.len() as u32
     }
 
     /// Returns the next generation value (used for non-allocating snapshots).
     #[inline]
-    pub fn next_generation(&self) -> u32 {
+    #[must_use]
+    pub const fn next_generation(&self) -> u32 {
         self.next_generation
     }
 
     /// Retrieves the live actor handle assigned to a specific generation slot index, ensuring the slot has not been recycled.
+    #[must_use]
     pub fn handle_at(&self, index: u32) -> Option<MobjHandle> {
         match self.slots.get(index as usize)? {
             Slot::Occupied { generation, .. } => Some(MobjHandle {
@@ -641,7 +656,8 @@ impl MobjSlab {
     }
 
     /// `true` if no actors are alive.
-    pub fn is_empty(&self) -> bool {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
         self.len() == 0
     }
 }
@@ -652,6 +668,8 @@ impl Default for MobjSlab {
     }
 }
 
+// Summarises the slab; dumping every slot would swamp debug output.
+#[allow(clippy::missing_fields_in_debug)]
 impl core::fmt::Debug for MobjSlab {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("MobjSlab")
