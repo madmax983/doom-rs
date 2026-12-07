@@ -1401,6 +1401,23 @@ mod tests {
     }
 
     #[test]
+    fn tick_psprite_with_out_of_range_state_falls_back_to_null() {
+        let mut gs = make_game_state();
+        setup_psprites(&mut gs.player);
+        // A state index past the end of STATES, with tics at 0 so this tic
+        // transitions, must not panic and must clear the overlay.
+        gs.player.psprites[psprite_slots::WEAPON].state = StateNum(u16::MAX);
+        gs.player.psprites[psprite_slots::WEAPON].tics = 0;
+
+        tick_psprite_slot(&mut gs, psprite_slots::WEAPON, TicCmd::default(), None);
+
+        assert_eq!(
+            gs.player.psprites[psprite_slots::WEAPON].state,
+            StateNum::NULL
+        );
+    }
+
+    #[test]
     fn tick_psprites_resyncs_after_out_of_band_weapon_change() {
         let mut gs = make_game_state();
         setup_psprites(&mut gs.player);
