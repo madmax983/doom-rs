@@ -4262,6 +4262,13 @@ fn preprocess_argv(raw: Vec<String>) -> Result<Vec<String>> {
     Ok(translate_vanilla_args(expanded, commercial))
 }
 
+// mimalloc replaces the system allocator: the renderer clones and drops many
+// small per-patch buffers every frame, and glibc malloc dominated that cost.
+// See docs/adr/0007-mimalloc-allocator.md.
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     use clap::CommandFactory;
     use clap::FromArgMatches;

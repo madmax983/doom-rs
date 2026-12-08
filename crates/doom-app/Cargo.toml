@@ -26,6 +26,8 @@ thiserror     = { workspace = true }
 loom          = { version = "0.7", optional = true }
 log = "0.4.29"
 comfy-table = "7.2.2"
+# Global allocator; see docs/adr/0007-mimalloc-allocator.md.
+mimalloc = { version = "0.1", default-features = false, optional = true }
 
 [dev-dependencies]
 strum = "0.28.0"
@@ -33,6 +35,10 @@ loom = "0.7"
 tempfile = "3.10"
 
 [features]
+default = ["mimalloc"]
+# Use mimalloc as the global allocator (~40% faster timedemo than the
+# system allocator; see docs/adr/0007-mimalloc-allocator.md).
+mimalloc = ["dep:mimalloc"]
 loom = ["dep:loom", "doom-audio/loom"]
 sound_ripples = []
 # Compile in the native windowed presenter (`--present window`).
