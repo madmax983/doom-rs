@@ -3,7 +3,7 @@ use doom_game::finale::FinaleMission;
 use doom_wad::lump::LumpName;
 
 /// A picture lump: every column one solid post of `colour`.
-fn patch(width: u16, height: u16, colour: u8, left: i16, top: i16) -> Vec<u8> {
+pub fn patch(width: u16, height: u16, colour: u8, left: i16, top: i16) -> Vec<u8> {
     let w = usize::from(width);
     let h = usize::from(height);
     let col_len = h + 5;
@@ -28,7 +28,7 @@ fn patch(width: u16, height: u16, colour: u8, left: i16, top: i16) -> Vec<u8> {
     out
 }
 
-fn iwad(lumps: &[(&str, Vec<u8>)]) -> WadStack {
+pub fn iwad(lumps: &[(&str, Vec<u8>)]) -> WadStack {
     let mut data = Vec::new();
     data.extend_from_slice(b"IWAD");
     data.extend_from_slice(&i32::try_from(lumps.len()).expect("few lumps").to_le_bytes());

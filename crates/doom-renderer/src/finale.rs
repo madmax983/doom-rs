@@ -228,4 +228,4 @@ pub fn draw_sprite_frame(fb: &mut Framebuffer, x: i32, y: i32, frame: &SpriteFra
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

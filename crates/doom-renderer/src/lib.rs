@@ -17,6 +17,7 @@ pub mod fuzz;
 pub mod hud_messages;
 pub mod intermission;
 pub mod lighting;
+pub mod menu_message;
 pub mod menu_render;
 pub mod palette;
 pub mod palette_flash;
@@ -59,6 +60,7 @@ pub use lighting::{
     LightParams, compute_flat_light, compute_wall_light, compute_wall_light_with_falloff,
     light_to_colormap_index, shade_column, shade_pixel, shade_span,
 };
+pub use menu_message::{draw_menu_message, draw_message_text};
 pub use menu_render::{
     darken_framebuffer, draw_large_text, draw_menu, draw_menu_wad, draw_overlay_patch,
     draw_title_screen, draw_title_screen_wad,
