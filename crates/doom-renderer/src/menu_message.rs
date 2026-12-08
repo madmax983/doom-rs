@@ -114,8 +114,8 @@ mod tests {
         assert_eq!(fb.get_pixel(161, 93), Some(2));
         // "A" is 6 wide on the next line (y = 100): x = 160 - 3 = 157.
         assert_eq!(row(&fb, 100), (157..163).collect::<Vec<_>>());
-        assert!(row(&fb, 92).is_empty());
-        assert!(row(&fb, 107).is_empty());
+        assert_eq!(row(&fb, 92), Vec::<usize>::new());
+        assert_eq!(row(&fb, 107), Vec::<usize>::new());
     }
 
     #[test]
