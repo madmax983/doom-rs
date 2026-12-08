@@ -342,8 +342,8 @@ pub fn draw_menu_wad(
 
     // Title patch.
     if let Some(patch) = cache.get(layout.title_patch, wad) {
-        let p = patch.clone();
-        fb.draw_patch_vanilla(layout.title_x, layout.title_y, &p);
+        let p = patch;
+        fb.draw_patch_vanilla(layout.title_x, layout.title_y, p);
     }
 
     let items = menu.items();
@@ -370,8 +370,8 @@ pub fn draw_menu_wad(
                 if let Some(&patch_name) = layout.item_patches.get(i) {
                     if let Some(&y) = layout.item_ys.get(i) {
                         if let Some(patch) = cache.get(patch_name, wad) {
-                            let p = patch.clone();
-                            fb.draw_patch_vanilla(layout.items_x, y, &p);
+                            let p = patch;
+                            fb.draw_patch_vanilla(layout.items_x, y, p);
                         }
                     }
                 }
@@ -391,8 +391,8 @@ pub fn draw_menu_wad(
         .copied()
         .unwrap_or_else(|| layout.item_ys.first().copied().unwrap_or(60));
     if let Some(patch) = cache.get(skull_name, wad) {
-        let p = patch.clone();
-        fb.draw_patch_vanilla(layout.items_x - 32, cursor_y, &p);
+        let p = patch;
+        fb.draw_patch_vanilla(layout.items_x - 32, cursor_y, p);
     }
 }
 
@@ -411,10 +411,10 @@ pub fn draw_title_screen_wad(
     match title_screen.phase() {
         TitlePhase::Title => {
             if let Some(patch) = cache.get("TITLEPIC", wad) {
-                let p = patch.clone();
+                let p = patch;
                 // Widescreen WADs ship TITLEPIC wider than 320px; center it.
                 let x = (320 - i32::from(p.width)) / 2;
-                fb.draw_patch(x, 0, &p);
+                fb.draw_patch(x, 0, p);
             } else {
                 draw_title_pic(fb, font);
             }
@@ -422,9 +422,9 @@ pub fn draw_title_screen_wad(
         TitlePhase::Demo(_) => {}
         TitlePhase::Credits => {
             if let Some(patch) = cache.get("CREDIT", wad) {
-                let p = patch.clone();
+                let p = patch;
                 let x = (320 - i32::from(p.width)) / 2;
-                fb.draw_patch(x, 0, &p);
+                fb.draw_patch(x, 0, p);
             } else {
                 draw_credits_screen(fb, font);
             }
@@ -444,8 +444,8 @@ pub fn draw_overlay_patch(
     y: i32,
 ) -> bool {
     cache.get(name, wad).is_some_and(|patch| {
-        let p = patch.clone();
-        fb.draw_patch_centered(y, &p);
+        let p = patch;
+        fb.draw_patch_centered(y, p);
         true
     })
 }

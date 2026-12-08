@@ -1058,8 +1058,8 @@ pub fn draw_stnum(
                 "STTNUM7", "STTNUM8", "STTNUM9",
             ][digit as usize];
             if let Some(patch) = cache.get(name, wad) {
-                let p = patch.clone();
-                fb.draw_patch_vanilla(x, y, &p);
+                let p = patch;
+                fb.draw_patch_vanilla(x, y, p);
             }
         }
     }
@@ -1102,8 +1102,8 @@ pub fn draw_stysnum(
                 "STYSNUM7", "STYSNUM8", "STYSNUM9",
             ][digit as usize];
             if let Some(patch) = cache.get(name, wad) {
-                let p = patch.clone();
-                fb.draw_patch_vanilla(x, y, &p);
+                let p = patch;
+                fb.draw_patch_vanilla(x, y, p);
             }
         }
     }
@@ -1134,9 +1134,9 @@ pub fn draw_status_bar_wad(
     //    Widescreen WADs (Unity/KEX) ship a 576px-wide STBAR; vanilla is 320px.
     //    Either way, center it so the content aligns with our vanilla-coordinate elements.
     if let Some(patch) = cache.get("STBAR", wad) {
-        let p = patch.clone();
+        let p = patch;
         let bar_x = (320 - i32::from(p.width)) / 2;
-        fb.draw_patch(bar_x, BAR, &p);
+        fb.draw_patch(bar_x, BAR, p);
     }
 
     // 2. Ammo — right edge x=44, y=171, 3 digits. (ST_AMMOX=44)
@@ -1145,15 +1145,15 @@ pub fn draw_status_bar_wad(
     // 3. Health — right edge x=90, y=171, 3 digits + percent. (ST_HEALTHX=90)
     draw_stnum(fb, cache, wad, 90, AMY, data.health, 3);
     if let Some(pct) = cache.get("STTPRCNT", wad) {
-        let p = pct.clone();
-        fb.draw_patch_vanilla(90, AMY, &p);
+        let p = pct;
+        fb.draw_patch_vanilla(90, AMY, p);
     }
 
     // 4. Arms box — background at (104,168), weapon numbers in 3×2 grid.
     //    ST_ARMSBGX=104, ST_ARMSX=111, ST_ARMSXSPACE=12, ST_ARMSYSPACE=10
     if let Some(arms) = cache.get("STARMS", wad) {
-        let p = arms.clone();
-        fb.draw_patch_vanilla(104, BAR, &p);
+        let p = arms;
+        fb.draw_patch_vanilla(104, BAR, p);
     }
     let arm_xs = [111i32, 123, 135, 111, 123, 135];
     let arm_ys = [172i32, 172, 172, 182, 182, 182];
@@ -1166,8 +1166,8 @@ pub fn draw_status_bar_wad(
                 "STGNUM7", "STGNUM8", "STGNUM9",
             ][weapon_num];
             if let Some(patch) = cache.get(name, wad) {
-                let p = patch.clone();
-                fb.draw_patch_vanilla(arm_xs[slot], arm_ys[slot], &p);
+                let p = patch;
+                fb.draw_patch_vanilla(arm_xs[slot], arm_ys[slot], p);
             }
         }
     }
@@ -1175,15 +1175,15 @@ pub fn draw_status_bar_wad(
     // 5. Face mugshot — ST_FACEX=143, ST_FACEY=168.
     let face_name = face_patch_name(face.kind);
     if let Some(patch) = cache.get(face_name, wad) {
-        let p = patch.clone();
-        fb.draw_patch_vanilla(143, BAR, &p);
+        let p = patch;
+        fb.draw_patch_vanilla(143, BAR, p);
     }
 
     // 6. Armor — right edge x=221, y=171, 3 digits + percent. (ST_ARMORX=221)
     draw_stnum(fb, cache, wad, 221, AMY, data.armor, 3);
     if let Some(pct) = cache.get("STTPRCNT", wad) {
-        let p = pct.clone();
-        fb.draw_patch_vanilla(221, AMY, &p);
+        let p = pct;
+        fb.draw_patch_vanilla(221, AMY, p);
     }
 
     // 7. Keys — x=239, y=171/181/191. (ST_KEY0-2Y = 171,181,191)
@@ -1204,8 +1204,8 @@ pub fn draw_status_bar_wad(
                     "STKEYS0", "STKEYS1", "STKEYS2", "STKEYS3", "STKEYS4", "STKEYS5",
                 ][*idx];
                 if let Some(patch) = cache.get(name, wad) {
-                    let p = patch.clone();
-                    fb.draw_patch_vanilla(239, *ky, &p);
+                    let p = patch;
+                    fb.draw_patch_vanilla(239, *ky, p);
                 }
                 slot_used[slot] = true;
             }
