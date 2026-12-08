@@ -56,6 +56,46 @@ proptest  = "1"
 criterion = { version = "0.5", features = ["html_reports"] }
 
 # ---------------------------------------------------------------------------
+# Build profiles (rationale and measurements: docs/adr/0005-build-profiles.md)
+#
+# No profile enables fast-math or a non-baseline target CPU: demo sync needs
+# the playsim to be bit-exact on every machine, and LTO/codegen-unit settings
+# do not change float or integer semantics.
+# ---------------------------------------------------------------------------
+
+# `cargo build --release`: what players and the demo-sync harness run.
+# Thin LTO + one codegen unit gives the same timedemo speed as fat LTO with
+# about half the incremental relink time.
+[profile.release]
+lto           = "thin"
+codegen-units = 1
+panic         = "abort"
+
+# `cargo build --profile dist`: shipped binaries. Fat LTO and stripped symbols
+# for the smallest binary; slower to link, so not the everyday release build.
+[profile.dist]
+inherits = "release"
+lto      = "fat"
+strip    = true
+
+# `cargo build --profile profiling`: release codegen plus line tables, so
+# perf/flamegraph/samply can attribute samples to source lines.
+[profile.profiling]
+inherits = "release"
+debug    = "line-tables-only"
+strip    = "none"
+
+# `cargo test` (and `cargo llvm-cov`): optimise our own crates a little so the
+# renderer's pixel-level unit tests run in seconds instead of over a minute,
+# but leave third-party dependencies at opt-level 0 to keep clean builds fast.
+# Debug assertions and overflow checks stay on, as in `dev`.
+[profile.test]
+opt-level = 1
+
+[profile.test.package."*"]
+opt-level = 0
+
+# ---------------------------------------------------------------------------
 # Workspace-wide lint profile
 # ---------------------------------------------------------------------------
 [workspace.lints.rust]

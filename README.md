@@ -21,6 +21,9 @@ The engine is divided into several decoupled crates to ensure separation of conc
 
 - Requires `libasound2-dev` on Linux for audio support.
 - Use `cargo run --release` to run the game (it requires a WAD file).
+- Build profiles ([ADR 0005](docs/adr/0005-build-profiles.md)): `--release` for everyday
+  optimised builds, `--profile dist` for shipped binaries (fat LTO, stripped), and
+  `--profile profiling` for perf/flamegraph (release codegen plus line tables).
 - Use `cargo doc --open` to explore the extensive internal documentation.
 
 ### CI gates (`cargo xtask`)
