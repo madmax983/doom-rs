@@ -45,6 +45,17 @@ features (`loom`, `window`, `style_meter`, `telemetry`, `director`,
 5. **Coverage floor:** 87% of lines, just under the 88.2% measured baseline,
    so coverage can only rise. The lcov report is uploaded as an artifact.
 
+6. **Verus proofs (added 2026-12-08):** `cargo xtask verify [--install]`
+   runs `verus --crate-type lib` on every `crates/*/src/proofs.rs` (what the
+   `DOOM_VERIFY=1` build scripts do) and reports every failing file. The
+   Verus release is pinned in `xtask/verus-release.txt`; `--install`
+   downloads that release into `target/verus/<release>/` with `curl` and
+   `unzip` and installs the rustup toolchain named in its `version.json`.
+   `VERUS=<path>` overrides the binary. The `verify` CI job needs no other
+   job, caches `target/verus` keyed on the pin file, and `cargo xtask ci`
+   runs it last. Before this job, proofs were only checked by hand, and two
+   doom-game lemmas from M11 had in fact never verified.
+
 ## Consequences
 
 - New clippy lints on a new stable toolchain can turn CI red without a code
@@ -52,6 +63,8 @@ features (`loom`, `window`, `style_meter`, `telemetry`, `director`,
 - `cargo-hack` and `cargo-llvm-cov` are needed locally for `features` and
   `coverage`; the xtask names any missing plugin and how to install it.
 - Linux builds need `libasound2-dev` and `pkg-config` (cpal/ALSA).
+- Bumping the Verus pin can break proofs (new vstd, new solver); bump it in
+  its own PR and fix the proofs there.
 
 ```mermaid
 flowchart LR
@@ -59,4 +72,5 @@ flowchart LR
     clippy --> test
     clippy --> features
     clippy --> coverage
+    verify
 ```

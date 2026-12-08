@@ -3703,6 +3703,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8f18170d370334e244543d101772cd932a5038bf397f2b71438fb7ea2b1eef2"
 dependencies = [
  "anyhow",
+ "serde",
+ "serde_json",
  "shellexpand",
  "tempfile",
  "which",
