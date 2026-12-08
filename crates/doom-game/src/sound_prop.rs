@@ -33,6 +33,22 @@ pub enum SoundRequest {
         doom_types::Fixed16_16,
         doom_types::Fixed16_16,
     ),
+    /// Monster flinched (`A_Pain` → `info->painsound`).
+    /// Fields: (kind, `origin_handle`, `map_x`, `map_y`).
+    MonsterPain(
+        MobjKind,
+        MobjHandle,
+        doom_types::Fixed16_16,
+        doom_types::Fixed16_16,
+    ),
+    /// A fixed actor sound from a monster code pointer (`S_StartSound(mo, sfx)`).
+    /// Fields: (sound, `origin_handle`, `map_x`, `map_y`).
+    ActorSfx(
+        ActorSfx,
+        MobjHandle,
+        doom_types::Fixed16_16,
+        doom_types::Fixed16_16,
+    ),
     /// Player weapon actually fired this tic.
     PlayerWeaponFire(doom_types::weapons::WeaponType),
     /// Super shotgun break-open sound.
@@ -63,6 +79,59 @@ pub enum SoundRequest {
     /// An actor teleported; sound plays at the destination.
     /// Fields: (`map_x`, `map_y`).
     Teleport(doom_types::Fixed16_16, doom_types::Fixed16_16),
+}
+
+/// Fixed sounds started by monster code pointers in `p_enemy.c`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActorSfx {
+    /// `sfx_claw` — baron / knight / imp claw (`DSCLAW`).
+    Claw,
+    /// `sfx_skeswg` — revenant swing (`DSSKESWG`).
+    SkelSwing,
+    /// `sfx_skepch` — revenant punch (`DSSKEPCH`).
+    SkelPunch,
+    /// `sfx_manatk` — mancubus wind-up (`DSMANATK`).
+    MancubusAttack,
+    /// `sfx_metal` — cyberdemon / spider step (`DSMETAL`).
+    Metal,
+    /// `sfx_bspwlk` — arachnotron step (`DSBSPWLK`).
+    BabyWalk,
+    /// `sfx_hoof` — cyberdemon hoof (`DSHOOF`).
+    Hoof,
+    /// `sfx_sklatk` — lost soul charge (`DSSKLATK`).
+    SkullAttack,
+    /// `sfx_slop` — corpse resurrection (`DSSLOP`).
+    Slop,
+    /// `sfx_vilatk` — arch-vile attack wind-up (`DSVILATK`).
+    VileAttack,
+    /// `sfx_flamst` — arch-vile fire ignition (`DSFLAMST`).
+    FlameStart,
+    /// `sfx_flame` — arch-vile fire crackle (`DSFLAME`).
+    Flame,
+    /// `sfx_barexp` — arch-vile blast (`DSBAREXP`).
+    BarrelExplode,
+}
+
+impl ActorSfx {
+    /// The `DS*` lump that plays this sound.
+    #[must_use]
+    pub const fn lump(self) -> &'static str {
+        match self {
+            Self::Claw => "DSCLAW",
+            Self::SkelSwing => "DSSKESWG",
+            Self::SkelPunch => "DSSKEPCH",
+            Self::MancubusAttack => "DSMANATK",
+            Self::Metal => "DSMETAL",
+            Self::BabyWalk => "DSBSPWLK",
+            Self::Hoof => "DSHOOF",
+            Self::SkullAttack => "DSSKLATK",
+            Self::Slop => "DSSLOP",
+            Self::VileAttack => "DSVILATK",
+            Self::FlameStart => "DSFLAMST",
+            Self::Flame => "DSFLAME",
+            Self::BarrelExplode => "DSBAREXP",
+        }
+    }
 }
 
 /// Which pickup jingle an [`SoundRequest::ItemPickup`] maps to.
@@ -122,6 +191,8 @@ impl SoundRequest {
     ) -> Option<(doom_types::Fixed16_16, doom_types::Fixed16_16)> {
         match *self {
             Self::MonsterWake(_, _, x, y)
+            | Self::MonsterPain(_, _, x, y)
+            | Self::ActorSfx(_, _, x, y)
             | Self::MonsterAttack(_, _, x, y)
             | Self::MonsterDie(_, _, x, y)
             | Self::DoorOpen(_, x, y)
@@ -178,6 +249,8 @@ impl SoundRequest {
     ) -> Option<crate::mobj::MobjHandle> {
         match *self {
             Self::MonsterWake(_, handle, _, _)
+            | Self::MonsterPain(_, handle, _, _)
+            | Self::ActorSfx(_, handle, _, _)
             | Self::MonsterAttack(_, handle, _, _)
             | Self::MonsterDie(_, handle, _, _) => Some(handle),
             Self::PlayerWeaponFire(_)

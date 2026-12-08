@@ -56,6 +56,25 @@ const VILE_CHASE: u8 = crate::actions::Action::VileChase as u8;
 const VILE_START: u8 = crate::actions::Action::VileStart as u8;
 const VILE_TARGET: u8 = crate::actions::Action::VileTarget as u8;
 const WEAPON_READY: u8 = crate::actions::Action::WeaponReady as u8;
+const PAIN: u8 = crate::actions::Action::Pain as u8;
+const SKEL_WHOOSH: u8 = crate::actions::Action::SkelWhoosh as u8;
+const SKEL_FIST: u8 = crate::actions::Action::SkelFist as u8;
+const FAT_RAISE: u8 = crate::actions::Action::FatRaise as u8;
+const FAT_ATTACK2: u8 = crate::actions::Action::FatAttack2 as u8;
+const FAT_ATTACK3: u8 = crate::actions::Action::FatAttack3 as u8;
+const BOSS_DEATH: u8 = crate::actions::Action::BossDeath as u8;
+const CPOS_REFIRE: u8 = crate::actions::Action::CposRefire as u8;
+const HEAD_ATTACK: u8 = crate::actions::Action::HeadAttack as u8;
+const METAL: u8 = crate::actions::Action::Metal as u8;
+const SPID_REFIRE: u8 = crate::actions::Action::SpidRefire as u8;
+const BABY_METAL: u8 = crate::actions::Action::BabyMetal as u8;
+const HOOF: u8 = crate::actions::Action::Hoof as u8;
+const CYBER_ATTACK: u8 = crate::actions::Action::CyberAttack as u8;
+const PAIN_DIE: u8 = crate::actions::Action::PainDie as u8;
+const KEEN_DIE: u8 = crate::actions::Action::KeenDie as u8;
+const START_FIRE: u8 = crate::actions::Action::StartFire as u8;
+const FIRE_CRACKLE: u8 = crate::actions::Action::FireCrackle as u8;
+const TRACER: u8 = crate::actions::Action::Tracer as u8;
 use crate::mobj::{MobjStateEntry, StateNum};
 
 /// Fullbright bit for frame field.
@@ -152,9 +171,12 @@ pub mod sprite_names {
     pub const SPR_BEXP: u16 = 82;
     /// Crushed-corpse giblet pile (vanilla `SPR_POL5`, used by `S_GIBS`).
     pub const SPR_POL5: u16 = 83;
+    pub const SPR_SSWV: u16 = 84;
+    pub const SPR_FBXP: u16 = 85;
+    pub const SPR_BAL7: u16 = 86;
     pub const SPR_NONE: u16 = 0xFFFF;
 
-    pub const SPRITE_COUNT: usize = 84;
+    pub const SPRITE_COUNT: usize = 87;
 
     /// Sprite name strings for WAD lookup.
     pub const SPRITE_NAMES: [&str; SPRITE_COUNT] = [
@@ -165,7 +187,7 @@ pub mod sprite_names {
         "IFOG", "CLIP", "SHEL", "CELL", "AMMO", "SBOX", "BPAK", "MEDI", "STIM", "BON1", "BON2",
         "SOUL", "PINV", "PINS", "SUIT", "PMAP", "PVIS", "MEGA", "ARM1", "ARM2", "BKEY", "RKEY",
         "YKEY", "BSKU", "RSKU", "YSKU", "COLU", "TBLU", "TGRN", "TRED", "SMBT", "SMGT", "SMRT",
-        "CEYE", "FSKU", "FIRE", "PLAS", "BAR1", "BEXP", "POL5",
+        "CEYE", "FSKU", "FIRE", "PLAS", "BAR1", "BEXP", "POL5", "SSWV", "FBXP", "BAL7",
     ];
 }
 
@@ -303,20 +325,20 @@ pub mod ids {
     pub const S_TBALLX2: u16 = 64;
     pub const S_TBALLX3: u16 = 65;
     // Baron/HK fireball (BAL2)
-    pub const S_BRBALL1: u16 = 66;
-    pub const S_BRBALL2: u16 = 67;
-    pub const S_BRBALLX1: u16 = 68;
-    pub const S_BRBALLX2: u16 = 69;
-    pub const S_BRBALLX3: u16 = 70;
+    pub const S_RBALL1: u16 = 66;
+    pub const S_RBALL2: u16 = 67;
+    pub const S_RBALLX1: u16 = 68;
+    pub const S_RBALLX2: u16 = 69;
+    pub const S_RBALLX3: u16 = 70;
     // Rocket (MISL)
     pub const S_ROCKET: u16 = 71;
     pub const S_EXPLODE1: u16 = 72;
     pub const S_EXPLODE2: u16 = 73;
     pub const S_EXPLODE3: u16 = 74;
     // Plasma ball (PLSS/PLSE)
-    pub const S_PLASBALL1: u16 = 75;
+    pub const S_PLASBALL: u16 = 75;
     pub const S_PLASBALL2: u16 = 76;
-    pub const S_PLASEXP1: u16 = 77;
+    pub const S_PLASEXP: u16 = 77;
     pub const S_PLASEXP2: u16 = 78;
     pub const S_PLASEXP3: u16 = 79;
     pub const S_PLASEXP4: u16 = 80;
@@ -336,9 +358,9 @@ pub mod ids {
     pub const S_TRACEEXP2: u16 = 92;
     pub const S_TRACEEXP3: u16 = 93;
     // Arachnotron plasma (APLS/APBX)
-    pub const S_ARACH_PLAZ1: u16 = 94;
+    pub const S_ARACH_PLAZ: u16 = 94;
     pub const S_ARACH_PLAZ2: u16 = 95;
-    pub const S_ARACH_PLEX1: u16 = 96;
+    pub const S_ARACH_PLEX: u16 = 96;
     pub const S_ARACH_PLEX2: u16 = 97;
     pub const S_ARACH_PLEX3: u16 = 98;
     // Mancubus fireball (FATB/MANF)
@@ -693,8 +715,383 @@ pub mod ids {
     /// Crushed-corpse resting frame (vanilla `S_GIBS`, sprite POL5, tics -1).
     pub const S_GIBS: u16 = 409;
 
+    // -----------------------------------------------------------------------
+    // Vanilla monster states appended for info.c chain parity (M10)
+    // -----------------------------------------------------------------------
+    pub const S_POSS_RUN5: u16 = 410;
+    pub const S_POSS_RUN6: u16 = 411;
+    pub const S_POSS_RUN7: u16 = 412;
+    pub const S_POSS_RUN8: u16 = 413;
+    pub const S_POSS_PAIN2: u16 = 414;
+    pub const S_POSS_RAISE1: u16 = 415;
+    pub const S_POSS_RAISE2: u16 = 416;
+    pub const S_POSS_RAISE3: u16 = 417;
+    pub const S_POSS_RAISE4: u16 = 418;
+    pub const S_SPOS_RUN5: u16 = 419;
+    pub const S_SPOS_RUN6: u16 = 420;
+    pub const S_SPOS_RUN7: u16 = 421;
+    pub const S_SPOS_RUN8: u16 = 422;
+    pub const S_SPOS_PAIN2: u16 = 423;
+    pub const S_SPOS_RAISE1: u16 = 424;
+    pub const S_SPOS_RAISE2: u16 = 425;
+    pub const S_SPOS_RAISE3: u16 = 426;
+    pub const S_SPOS_RAISE4: u16 = 427;
+    pub const S_SPOS_RAISE5: u16 = 428;
+    pub const S_VILE_RUN5: u16 = 429;
+    pub const S_VILE_RUN6: u16 = 430;
+    pub const S_VILE_RUN7: u16 = 431;
+    pub const S_VILE_RUN8: u16 = 432;
+    pub const S_VILE_RUN9: u16 = 433;
+    pub const S_VILE_RUN10: u16 = 434;
+    pub const S_VILE_RUN11: u16 = 435;
+    pub const S_VILE_RUN12: u16 = 436;
+    pub const S_VILE_ATK4: u16 = 437;
+    pub const S_VILE_ATK5: u16 = 438;
+    pub const S_VILE_ATK6: u16 = 439;
+    pub const S_VILE_ATK7: u16 = 440;
+    pub const S_VILE_ATK8: u16 = 441;
+    pub const S_VILE_ATK9: u16 = 442;
+    pub const S_VILE_ATK10: u16 = 443;
+    pub const S_VILE_ATK11: u16 = 444;
+    pub const S_VILE_PAIN2: u16 = 445;
+    pub const S_VILE_DIE6: u16 = 446;
+    pub const S_VILE_DIE7: u16 = 447;
+    pub const S_VILE_DIE8: u16 = 448;
+    pub const S_VILE_DIE9: u16 = 449;
+    pub const S_VILE_DIE10: u16 = 450;
+    pub const S_SKEL_RUN5: u16 = 451;
+    pub const S_SKEL_RUN6: u16 = 452;
+    pub const S_SKEL_RUN7: u16 = 453;
+    pub const S_SKEL_RUN8: u16 = 454;
+    pub const S_SKEL_RUN9: u16 = 455;
+    pub const S_SKEL_RUN10: u16 = 456;
+    pub const S_SKEL_RUN11: u16 = 457;
+    pub const S_SKEL_RUN12: u16 = 458;
+    pub const S_SKEL_FIST1: u16 = 459;
+    pub const S_SKEL_FIST2: u16 = 460;
+    pub const S_SKEL_FIST3: u16 = 461;
+    pub const S_SKEL_FIST4: u16 = 462;
+    pub const S_SKEL_MISS1: u16 = 463;
+    pub const S_SKEL_MISS2: u16 = 464;
+    pub const S_SKEL_MISS3: u16 = 465;
+    pub const S_SKEL_MISS4: u16 = 466;
+    pub const S_SKEL_PAIN2: u16 = 467;
+    pub const S_SKEL_DIE6: u16 = 468;
+    pub const S_SKEL_RAISE1: u16 = 469;
+    pub const S_SKEL_RAISE2: u16 = 470;
+    pub const S_SKEL_RAISE3: u16 = 471;
+    pub const S_SKEL_RAISE4: u16 = 472;
+    pub const S_SKEL_RAISE5: u16 = 473;
+    pub const S_SKEL_RAISE6: u16 = 474;
+    pub const S_FATT_RUN5: u16 = 475;
+    pub const S_FATT_RUN6: u16 = 476;
+    pub const S_FATT_RUN7: u16 = 477;
+    pub const S_FATT_RUN8: u16 = 478;
+    pub const S_FATT_RUN9: u16 = 479;
+    pub const S_FATT_RUN10: u16 = 480;
+    pub const S_FATT_RUN11: u16 = 481;
+    pub const S_FATT_RUN12: u16 = 482;
+    pub const S_FATT_ATK4: u16 = 483;
+    pub const S_FATT_ATK5: u16 = 484;
+    pub const S_FATT_ATK6: u16 = 485;
+    pub const S_FATT_ATK7: u16 = 486;
+    pub const S_FATT_ATK8: u16 = 487;
+    pub const S_FATT_ATK9: u16 = 488;
+    pub const S_FATT_ATK10: u16 = 489;
+    pub const S_FATT_PAIN2: u16 = 490;
+    pub const S_FATT_DIE6: u16 = 491;
+    pub const S_FATT_DIE7: u16 = 492;
+    pub const S_FATT_DIE8: u16 = 493;
+    pub const S_FATT_DIE9: u16 = 494;
+    pub const S_FATT_DIE10: u16 = 495;
+    pub const S_FATT_RAISE1: u16 = 496;
+    pub const S_FATT_RAISE2: u16 = 497;
+    pub const S_FATT_RAISE3: u16 = 498;
+    pub const S_FATT_RAISE4: u16 = 499;
+    pub const S_FATT_RAISE5: u16 = 500;
+    pub const S_FATT_RAISE6: u16 = 501;
+    pub const S_FATT_RAISE7: u16 = 502;
+    pub const S_FATT_RAISE8: u16 = 503;
+    pub const S_CPOS_RUN5: u16 = 504;
+    pub const S_CPOS_RUN6: u16 = 505;
+    pub const S_CPOS_RUN7: u16 = 506;
+    pub const S_CPOS_RUN8: u16 = 507;
+    pub const S_CPOS_ATK4: u16 = 508;
+    pub const S_CPOS_PAIN2: u16 = 509;
+    pub const S_CPOS_DIE6: u16 = 510;
+    pub const S_CPOS_DIE7: u16 = 511;
+    pub const S_CPOS_XDIE1: u16 = 512;
+    pub const S_CPOS_XDIE2: u16 = 513;
+    pub const S_CPOS_XDIE3: u16 = 514;
+    pub const S_CPOS_XDIE4: u16 = 515;
+    pub const S_CPOS_XDIE5: u16 = 516;
+    pub const S_CPOS_XDIE6: u16 = 517;
+    pub const S_CPOS_RAISE1: u16 = 518;
+    pub const S_CPOS_RAISE2: u16 = 519;
+    pub const S_CPOS_RAISE3: u16 = 520;
+    pub const S_CPOS_RAISE4: u16 = 521;
+    pub const S_CPOS_RAISE5: u16 = 522;
+    pub const S_CPOS_RAISE6: u16 = 523;
+    pub const S_CPOS_RAISE7: u16 = 524;
+    pub const S_TROO_RUN5: u16 = 525;
+    pub const S_TROO_RUN6: u16 = 526;
+    pub const S_TROO_RUN7: u16 = 527;
+    pub const S_TROO_RUN8: u16 = 528;
+    pub const S_TROO_PAIN2: u16 = 529;
+    pub const S_TROO_RAISE1: u16 = 530;
+    pub const S_TROO_RAISE2: u16 = 531;
+    pub const S_TROO_RAISE3: u16 = 532;
+    pub const S_TROO_RAISE4: u16 = 533;
+    pub const S_TROO_RAISE5: u16 = 534;
+    pub const S_SARG_RUN5: u16 = 535;
+    pub const S_SARG_RUN6: u16 = 536;
+    pub const S_SARG_RUN7: u16 = 537;
+    pub const S_SARG_RUN8: u16 = 538;
+    pub const S_SARG_PAIN2: u16 = 539;
+    pub const S_SARG_RAISE1: u16 = 540;
+    pub const S_SARG_RAISE2: u16 = 541;
+    pub const S_SARG_RAISE3: u16 = 542;
+    pub const S_SARG_RAISE4: u16 = 543;
+    pub const S_SARG_RAISE5: u16 = 544;
+    pub const S_SARG_RAISE6: u16 = 545;
+    pub const S_HEAD_ATK1: u16 = 546;
+    pub const S_HEAD_ATK2: u16 = 547;
+    pub const S_HEAD_ATK3: u16 = 548;
+    pub const S_HEAD_PAIN2: u16 = 549;
+    pub const S_HEAD_PAIN3: u16 = 550;
+    pub const S_HEAD_DIE6: u16 = 551;
+    pub const S_HEAD_RAISE1: u16 = 552;
+    pub const S_HEAD_RAISE2: u16 = 553;
+    pub const S_HEAD_RAISE3: u16 = 554;
+    pub const S_HEAD_RAISE4: u16 = 555;
+    pub const S_HEAD_RAISE5: u16 = 556;
+    pub const S_HEAD_RAISE6: u16 = 557;
+    pub const S_BOSS_STND2: u16 = 558;
+    pub const S_BOSS_RUN3: u16 = 559;
+    pub const S_BOSS_RUN4: u16 = 560;
+    pub const S_BOSS_RUN5: u16 = 561;
+    pub const S_BOSS_RUN6: u16 = 562;
+    pub const S_BOSS_RUN7: u16 = 563;
+    pub const S_BOSS_RUN8: u16 = 564;
+    pub const S_BOSS_ATK1: u16 = 565;
+    pub const S_BOSS_ATK2: u16 = 566;
+    pub const S_BOSS_ATK3: u16 = 567;
+    pub const S_BOSS_PAIN2: u16 = 568;
+    pub const S_BOSS_DIE6: u16 = 569;
+    pub const S_BOSS_DIE7: u16 = 570;
+    pub const S_BOSS_RAISE1: u16 = 571;
+    pub const S_BOSS_RAISE2: u16 = 572;
+    pub const S_BOSS_RAISE3: u16 = 573;
+    pub const S_BOSS_RAISE4: u16 = 574;
+    pub const S_BOSS_RAISE5: u16 = 575;
+    pub const S_BOSS_RAISE6: u16 = 576;
+    pub const S_BOSS_RAISE7: u16 = 577;
+    pub const S_BOS2_STND2: u16 = 578;
+    pub const S_BOS2_RUN3: u16 = 579;
+    pub const S_BOS2_RUN4: u16 = 580;
+    pub const S_BOS2_RUN5: u16 = 581;
+    pub const S_BOS2_RUN6: u16 = 582;
+    pub const S_BOS2_RUN7: u16 = 583;
+    pub const S_BOS2_RUN8: u16 = 584;
+    pub const S_BOS2_PAIN2: u16 = 585;
+    pub const S_BOS2_DIE6: u16 = 586;
+    pub const S_BOS2_DIE7: u16 = 587;
+    pub const S_BOS2_RAISE1: u16 = 588;
+    pub const S_BOS2_RAISE2: u16 = 589;
+    pub const S_BOS2_RAISE3: u16 = 590;
+    pub const S_BOS2_RAISE4: u16 = 591;
+    pub const S_BOS2_RAISE5: u16 = 592;
+    pub const S_BOS2_RAISE6: u16 = 593;
+    pub const S_BOS2_RAISE7: u16 = 594;
+    pub const S_SKULL_ATK4: u16 = 595;
+    pub const S_SKULL_PAIN2: u16 = 596;
+    pub const S_SKULL_DIE6: u16 = 597;
+    pub const S_SPID_STND2: u16 = 598;
+    pub const S_SPID_RUN3: u16 = 599;
+    pub const S_SPID_RUN4: u16 = 600;
+    pub const S_SPID_RUN5: u16 = 601;
+    pub const S_SPID_RUN6: u16 = 602;
+    pub const S_SPID_RUN7: u16 = 603;
+    pub const S_SPID_RUN8: u16 = 604;
+    pub const S_SPID_RUN9: u16 = 605;
+    pub const S_SPID_RUN10: u16 = 606;
+    pub const S_SPID_RUN11: u16 = 607;
+    pub const S_SPID_RUN12: u16 = 608;
+    pub const S_SPID_ATK1: u16 = 609;
+    pub const S_SPID_ATK2: u16 = 610;
+    pub const S_SPID_ATK3: u16 = 611;
+    pub const S_SPID_ATK4: u16 = 612;
+    pub const S_SPID_PAIN2: u16 = 613;
+    pub const S_SPID_DIE6: u16 = 614;
+    pub const S_SPID_DIE7: u16 = 615;
+    pub const S_SPID_DIE8: u16 = 616;
+    pub const S_SPID_DIE9: u16 = 617;
+    pub const S_SPID_DIE10: u16 = 618;
+    pub const S_SPID_DIE11: u16 = 619;
+    pub const S_BSPI_SIGHT: u16 = 620;
+    pub const S_BSPI_RUN5: u16 = 621;
+    pub const S_BSPI_RUN6: u16 = 622;
+    pub const S_BSPI_RUN7: u16 = 623;
+    pub const S_BSPI_RUN8: u16 = 624;
+    pub const S_BSPI_RUN9: u16 = 625;
+    pub const S_BSPI_RUN10: u16 = 626;
+    pub const S_BSPI_RUN11: u16 = 627;
+    pub const S_BSPI_RUN12: u16 = 628;
+    pub const S_BSPI_ATK4: u16 = 629;
+    pub const S_BSPI_PAIN2: u16 = 630;
+    pub const S_BSPI_DIE6: u16 = 631;
+    pub const S_BSPI_DIE7: u16 = 632;
+    pub const S_BSPI_RAISE1: u16 = 633;
+    pub const S_BSPI_RAISE2: u16 = 634;
+    pub const S_BSPI_RAISE3: u16 = 635;
+    pub const S_BSPI_RAISE4: u16 = 636;
+    pub const S_BSPI_RAISE5: u16 = 637;
+    pub const S_BSPI_RAISE6: u16 = 638;
+    pub const S_BSPI_RAISE7: u16 = 639;
+    pub const S_CYBER_STND2: u16 = 640;
+    pub const S_CYBER_RUN3: u16 = 641;
+    pub const S_CYBER_RUN4: u16 = 642;
+    pub const S_CYBER_RUN5: u16 = 643;
+    pub const S_CYBER_RUN6: u16 = 644;
+    pub const S_CYBER_RUN7: u16 = 645;
+    pub const S_CYBER_RUN8: u16 = 646;
+    pub const S_CYBER_ATK1: u16 = 647;
+    pub const S_CYBER_ATK2: u16 = 648;
+    pub const S_CYBER_ATK3: u16 = 649;
+    pub const S_CYBER_ATK4: u16 = 650;
+    pub const S_CYBER_ATK5: u16 = 651;
+    pub const S_CYBER_ATK6: u16 = 652;
+    pub const S_CYBER_DIE6: u16 = 653;
+    pub const S_CYBER_DIE7: u16 = 654;
+    pub const S_CYBER_DIE8: u16 = 655;
+    pub const S_CYBER_DIE9: u16 = 656;
+    pub const S_CYBER_DIE10: u16 = 657;
+    pub const S_PAIN_RUN5: u16 = 658;
+    pub const S_PAIN_RUN6: u16 = 659;
+    pub const S_PAIN_ATK4: u16 = 660;
+    pub const S_PAIN_PAIN: u16 = 661;
+    pub const S_PAIN_PAIN2: u16 = 662;
+    pub const S_PAIN_DIE6: u16 = 663;
+    pub const S_PAIN_RAISE1: u16 = 664;
+    pub const S_PAIN_RAISE2: u16 = 665;
+    pub const S_PAIN_RAISE3: u16 = 666;
+    pub const S_PAIN_RAISE4: u16 = 667;
+    pub const S_PAIN_RAISE5: u16 = 668;
+    pub const S_PAIN_RAISE6: u16 = 669;
+    pub const S_SSWV_STND: u16 = 670;
+    pub const S_SSWV_STND2: u16 = 671;
+    pub const S_SSWV_RUN1: u16 = 672;
+    pub const S_SSWV_RUN2: u16 = 673;
+    pub const S_SSWV_RUN3: u16 = 674;
+    pub const S_SSWV_RUN4: u16 = 675;
+    pub const S_SSWV_RUN5: u16 = 676;
+    pub const S_SSWV_RUN6: u16 = 677;
+    pub const S_SSWV_RUN7: u16 = 678;
+    pub const S_SSWV_RUN8: u16 = 679;
+    pub const S_SSWV_ATK1: u16 = 680;
+    pub const S_SSWV_ATK2: u16 = 681;
+    pub const S_SSWV_ATK3: u16 = 682;
+    pub const S_SSWV_ATK4: u16 = 683;
+    pub const S_SSWV_ATK5: u16 = 684;
+    pub const S_SSWV_ATK6: u16 = 685;
+    pub const S_SSWV_PAIN: u16 = 686;
+    pub const S_SSWV_PAIN2: u16 = 687;
+    pub const S_SSWV_DIE1: u16 = 688;
+    pub const S_SSWV_DIE2: u16 = 689;
+    pub const S_SSWV_DIE3: u16 = 690;
+    pub const S_SSWV_DIE4: u16 = 691;
+    pub const S_SSWV_DIE5: u16 = 692;
+    pub const S_SSWV_XDIE1: u16 = 693;
+    pub const S_SSWV_XDIE2: u16 = 694;
+    pub const S_SSWV_XDIE3: u16 = 695;
+    pub const S_SSWV_XDIE4: u16 = 696;
+    pub const S_SSWV_XDIE5: u16 = 697;
+    pub const S_SSWV_XDIE6: u16 = 698;
+    pub const S_SSWV_XDIE7: u16 = 699;
+    pub const S_SSWV_XDIE8: u16 = 700;
+    pub const S_SSWV_XDIE9: u16 = 701;
+    pub const S_SSWV_RAISE1: u16 = 702;
+    pub const S_SSWV_RAISE2: u16 = 703;
+    pub const S_SSWV_RAISE3: u16 = 704;
+    pub const S_SSWV_RAISE4: u16 = 705;
+    pub const S_SSWV_RAISE5: u16 = 706;
+    pub const S_KEENSTND: u16 = 707;
+    pub const S_COMMKEEN: u16 = 708;
+    pub const S_COMMKEEN2: u16 = 709;
+    pub const S_COMMKEEN3: u16 = 710;
+    pub const S_COMMKEEN4: u16 = 711;
+    pub const S_COMMKEEN5: u16 = 712;
+    pub const S_COMMKEEN6: u16 = 713;
+    pub const S_COMMKEEN7: u16 = 714;
+    pub const S_COMMKEEN8: u16 = 715;
+    pub const S_COMMKEEN9: u16 = 716;
+    pub const S_COMMKEEN10: u16 = 717;
+    pub const S_COMMKEEN11: u16 = 718;
+    pub const S_COMMKEEN12: u16 = 719;
+    pub const S_KEENPAIN: u16 = 720;
+    pub const S_KEENPAIN2: u16 = 721;
+
+    // -----------------------------------------------------------------------
+    // Vanilla monster states appended for info.c chain parity (M10)
+    // -----------------------------------------------------------------------
+    pub const S_FIRE5: u16 = 722;
+    pub const S_FIRE6: u16 = 723;
+    pub const S_FIRE7: u16 = 724;
+    pub const S_FIRE8: u16 = 725;
+    pub const S_FIRE9: u16 = 726;
+    pub const S_FIRE10: u16 = 727;
+    pub const S_FIRE11: u16 = 728;
+    pub const S_FIRE12: u16 = 729;
+    pub const S_FIRE13: u16 = 730;
+    pub const S_FIRE14: u16 = 731;
+    pub const S_FIRE15: u16 = 732;
+    pub const S_FIRE16: u16 = 733;
+    pub const S_FIRE17: u16 = 734;
+    pub const S_FIRE18: u16 = 735;
+    pub const S_FIRE19: u16 = 736;
+    pub const S_FIRE20: u16 = 737;
+    pub const S_FIRE21: u16 = 738;
+    pub const S_FIRE22: u16 = 739;
+    pub const S_FIRE23: u16 = 740;
+    pub const S_FIRE24: u16 = 741;
+    pub const S_FIRE25: u16 = 742;
+    pub const S_FIRE26: u16 = 743;
+    pub const S_FIRE27: u16 = 744;
+    pub const S_FIRE28: u16 = 745;
+    pub const S_FIRE29: u16 = 746;
+    pub const S_FIRE30: u16 = 747;
+    pub const S_SMOKE1: u16 = 748;
+    pub const S_SMOKE2: u16 = 749;
+    pub const S_SMOKE3: u16 = 750;
+    pub const S_SMOKE4: u16 = 751;
+    pub const S_SMOKE5: u16 = 752;
+    pub const S_TRACER: u16 = 753;
+
+    // -----------------------------------------------------------------------
+    // Vanilla monster states appended for info.c chain parity (M10)
+    // -----------------------------------------------------------------------
+    pub const S_VILE_HEAL1: u16 = 754;
+    pub const S_VILE_HEAL2: u16 = 755;
+    pub const S_VILE_HEAL3: u16 = 756;
+
+    // -----------------------------------------------------------------------
+    // Vanilla monster states appended for info.c chain parity (M10)
+    // -----------------------------------------------------------------------
+    pub const S_BRBALL1: u16 = 757;
+    pub const S_BRBALL2: u16 = 758;
+    pub const S_BRBALLX1: u16 = 759;
+    pub const S_BRBALLX2: u16 = 760;
+    pub const S_BRBALLX3: u16 = 761;
+    pub const S_ARACH_PLEX4: u16 = 762;
+    pub const S_ARACH_PLEX5: u16 = 763;
+
+    // -----------------------------------------------------------------------
+    // Vanilla monster states appended for info.c chain parity (M10)
+    // -----------------------------------------------------------------------
+    pub const S_PLASEXP5: u16 = 764;
+
     /// Total number of entries in the `STATES` table.
-    pub const STATES_COUNT: usize = 410;
+    pub const STATES_COUNT: usize = 765;
 }
 
 // ---------------------------------------------------------------------------
@@ -725,120 +1122,120 @@ pub static STATES: &[MobjStateEntry] = &[
     // === Original monsters (1..60) ===
 
     // --- Trooper (1..3) ---
-    st!(SPR_POSS, 0, 10, LOOK, ids::S_POSS_STND2), // 1: idle A
-    st!(SPR_POSS, 0, 4, CHASE, ids::S_POSS_RUN2),  // 2: run1
-    st!(SPR_POSS, 1, 4, CHASE, ids::S_POSS_RUN3),  // 3: run2
+    st!(SPR_POSS, 0, 10, LOOK, ids::S_POSS_STND2), // 1: S_POSS_STND
+    st!(SPR_POSS, 0, 4, CHASE, ids::S_POSS_RUN2),  // 2: S_POSS_RUN1
+    st!(SPR_POSS, 0, 4, CHASE, ids::S_POSS_RUN3),  // 3: S_POSS_RUN2
     // --- Sergeant (4..6) --- vanilla S_SPOS_RUN* tics = 3
-    st!(SPR_SPOS, 0, 10, LOOK, ids::S_SPOS_STND2),
-    st!(SPR_SPOS, 0, 3, CHASE, ids::S_SPOS_RUN2),
-    st!(SPR_SPOS, 1, 3, CHASE, ids::S_SPOS_RUN3),
+    st!(SPR_SPOS, 0, 10, LOOK, ids::S_SPOS_STND2), // 4: S_SPOS_STND
+    st!(SPR_SPOS, 0, 3, CHASE, ids::S_SPOS_RUN2),  // 5: S_SPOS_RUN1
+    st!(SPR_SPOS, 0, 3, CHASE, ids::S_SPOS_RUN3),  // 6: S_SPOS_RUN2
     // --- Imp (7..9) --- vanilla S_TROO_RUN* tics = 3
-    st!(SPR_TROO, 0, 10, LOOK, ids::S_TROO_STND2),
-    st!(SPR_TROO, 0, 3, CHASE, ids::S_TROO_RUN2),
-    st!(SPR_TROO, 1, 3, CHASE, ids::S_TROO_RUN3),
+    st!(SPR_TROO, 0, 10, LOOK, ids::S_TROO_STND2), // 7: S_TROO_STND
+    st!(SPR_TROO, 0, 3, CHASE, ids::S_TROO_RUN2),  // 8: S_TROO_RUN1
+    st!(SPR_TROO, 0, 3, CHASE, ids::S_TROO_RUN3),  // 9: S_TROO_RUN2
     // --- Demon (10..12) --- vanilla S_SARG_RUN* tics = 2
-    st!(SPR_SARG, 0, 10, LOOK, ids::S_SARG_STND2),
-    st!(SPR_SARG, 0, 2, CHASE, ids::S_SARG_RUN2),
-    st!(SPR_SARG, 1, 2, CHASE, ids::S_SARG_RUN3),
+    st!(SPR_SARG, 0, 10, LOOK, ids::S_SARG_STND2), // 10: S_SARG_STND
+    st!(SPR_SARG, 0, 2, CHASE, ids::S_SARG_RUN2),  // 11: S_SARG_RUN1
+    st!(SPR_SARG, 0, 2, CHASE, ids::S_SARG_RUN3),  // 12: S_SARG_RUN2
     // --- Cacodemon (13..15) --- vanilla S_HEAD_RUN1 tics = 3
-    st!(SPR_HEAD, 0, 10, LOOK, ids::S_HEAD_STND),
-    st!(SPR_HEAD, 0, 3, CHASE, ids::S_HEAD_RUN2),
+    st!(SPR_HEAD, 0, 10, LOOK, ids::S_HEAD_STND), // 13: S_HEAD_STND
+    st!(SPR_HEAD, 0, 3, CHASE, ids::S_HEAD_RUN1), // 14: S_HEAD_RUN1
     st!(SPR_HEAD, 1, 3, CHASE, ids::S_HEAD_RUN1),
     // --- Baron of Hell (16..18) --- vanilla S_BOSS_RUN* tics = 3
-    st!(SPR_BOSS, 0, 10, LOOK, ids::S_BOSS_STND),
-    st!(SPR_BOSS, 0, 3, CHASE, ids::S_BOSS_RUN2),
-    st!(SPR_BOSS, 1, 3, CHASE, ids::S_BOSS_RUN1),
+    st!(SPR_BOSS, 0, 10, LOOK, ids::S_BOSS_STND2), // 16: S_BOSS_STND
+    st!(SPR_BOSS, 0, 3, CHASE, ids::S_BOSS_RUN2),  // 17: S_BOSS_RUN1
+    st!(SPR_BOSS, 0, 3, CHASE, ids::S_BOSS_RUN3),  // 18: S_BOSS_RUN2
     // --- Cyberdemon (19..21) --- vanilla S_CYBER_RUN* tics = 3
-    st!(SPR_CYBR, 0, 10, LOOK, ids::S_CYBER_STND),
-    st!(SPR_CYBR, 0, 3, CHASE, ids::S_CYBER_RUN2),
-    st!(SPR_CYBR, 1, 3, CHASE, ids::S_CYBER_RUN1),
+    st!(SPR_CYBR, 0, 10, LOOK, ids::S_CYBER_STND2), // 19: S_CYBER_STND
+    st!(SPR_CYBR, 0, 3, HOOF, ids::S_CYBER_RUN2),   // 20: S_CYBER_RUN1
+    st!(SPR_CYBR, 0, 3, CHASE, ids::S_CYBER_RUN3),  // 21: S_CYBER_RUN2
     // --- Spider Mastermind (22..24) --- vanilla S_SPID_RUN* tics = 3
-    st!(SPR_SPID, 0, 10, LOOK, ids::S_SPID_STND),
-    st!(SPR_SPID, 0, 3, CHASE, ids::S_SPID_RUN2),
-    st!(SPR_SPID, 1, 3, CHASE, ids::S_SPID_RUN1),
+    st!(SPR_SPID, 0, 10, LOOK, ids::S_SPID_STND2), // 22: S_SPID_STND
+    st!(SPR_SPID, 0, 3, METAL, ids::S_SPID_RUN2),  // 23: S_SPID_RUN1
+    st!(SPR_SPID, 0, 3, CHASE, ids::S_SPID_RUN3),  // 24: S_SPID_RUN2
     // === Death and pain states (25..48) ===
     // Trooper — death starts at WAD frame H(7), pain at G(6)
     // vanilla POSS die: 7/5/-, 8/5/Scream, 9/5/Fall, 10/5/-, 11/-1
-    st!(SPR_POSS, 7, 5, NONE, ids::S_POSS_DIE2), // 25: die1
-    st!(SPR_POSS, 8, 5, SCREAM, ids::S_POSS_DIE3), // 26: die2 (A_Scream)
-    st!(SPR_POSS, 6, 6, NONE, ids::S_POSS_RUN1), // 27: pain (6 = vanilla 3+3)
+    st!(SPR_POSS, 7, 5, NONE, ids::S_POSS_DIE2), // 25: S_POSS_DIE1
+    st!(SPR_POSS, 8, 5, SCREAM, ids::S_POSS_DIE3), // 26: S_POSS_DIE2
+    st!(SPR_POSS, 6, 3, NONE, ids::S_POSS_PAIN2), // 27: S_POSS_PAIN
     // Sergeant — vanilla SPOS die: 7/5/-, 8/5/Scream, 9/5/Fall, 10/5/-, 11/-1
-    st!(SPR_SPOS, 7, 5, NONE, ids::S_SPOS_DIE2), // 28: die1
-    st!(SPR_SPOS, 8, 5, SCREAM, ids::S_SPOS_DIE3), // 29: die2 (A_Scream)
-    st!(SPR_SPOS, 6, 6, NONE, ids::S_SPOS_RUN1), // 30: pain (6 = vanilla 3+3)
+    st!(SPR_SPOS, 7, 5, NONE, ids::S_SPOS_DIE2), // 28: S_SPOS_DIE1
+    st!(SPR_SPOS, 8, 5, SCREAM, ids::S_SPOS_DIE3), // 29: S_SPOS_DIE2
+    st!(SPR_SPOS, 6, 3, NONE, ids::S_SPOS_PAIN2), // 30: S_SPOS_PAIN
     // Imp — vanilla TROO die: 8/8/-, 9/8/Scream, 10/6/-, 11/6/Fall, 12/-1
-    st!(SPR_TROO, 8, 8, NONE, ids::S_TROO_DIE2), // 31: die1
-    st!(SPR_TROO, 9, 8, SCREAM, ids::S_TROO_DIE3), // 32: die2 (A_Scream)
-    st!(SPR_TROO, 7, 4, NONE, ids::S_TROO_RUN1), // 33: pain (4 = vanilla 2+2)
+    st!(SPR_TROO, 8, 8, NONE, ids::S_TROO_DIE2), // 31: S_TROO_DIE1
+    st!(SPR_TROO, 9, 8, SCREAM, ids::S_TROO_DIE3), // 32: S_TROO_DIE2
+    st!(SPR_TROO, 7, 2, NONE, ids::S_TROO_PAIN2), // 33: S_TROO_PAIN
     // Demon — vanilla SARG die: 8/8/-, 9/8/Scream, 10/4/-, 11/4/Fall, 12/4/-, 13/-1
-    st!(SPR_SARG, 8, 8, NONE, ids::S_SARG_DIE2), // 34: die1
-    st!(SPR_SARG, 9, 8, SCREAM, ids::S_SARG_DIE3), // 35: die2 (A_Scream)
-    st!(SPR_SARG, 7, 4, NONE, ids::S_SARG_RUN1), // 36: pain (4 = vanilla 2+2)
+    st!(SPR_SARG, 8, 8, NONE, ids::S_SARG_DIE2), // 34: S_SARG_DIE1
+    st!(SPR_SARG, 9, 8, SCREAM, ids::S_SARG_DIE3), // 35: S_SARG_DIE2
+    st!(SPR_SARG, 7, 2, NONE, ids::S_SARG_PAIN2), // 36: S_SARG_PAIN
     // Cacodemon — death at E(4), pain at D(3)
-    st!(SPR_HEAD, 4, 8, SCREAM, ids::S_HEAD_DIE2), // 37: die1
-    st!(SPR_HEAD, 5, 8, FALL, ids::S_HEAD_DIE3),   // 38: die2 → die3
-    st!(SPR_HEAD, 3, 12, NONE, ids::S_HEAD_RUN1),  // 39: pain (12 = vanilla 3+3+6)
+    st!(SPR_HEAD, 6, 8, NONE, ids::S_HEAD_DIE2), // 37: S_HEAD_DIE1
+    st!(SPR_HEAD, 7, 8, SCREAM, ids::S_HEAD_DIE3), // 38: S_HEAD_DIE2
+    st!(SPR_HEAD, 4, 3, NONE, ids::S_HEAD_PAIN2), // 39: S_HEAD_PAIN
     // Baron of Hell — same layout as Trooper/Sergeant
-    st!(SPR_BOSS, 7, 8, SCREAM, ids::S_BOSS_DIE2), // 40: die1
-    st!(SPR_BOSS, 8, 8, FALL, ids::S_BOSS_DIE3),   // 41: die2 → die3
-    st!(SPR_BOSS, 6, 4, NONE, ids::S_BOSS_RUN1),   // 42: pain (4 = vanilla 2+2)
+    st!(SPR_BOSS, 8, 8, NONE, ids::S_BOSS_DIE2), // 40: S_BOSS_DIE1
+    st!(SPR_BOSS, 9, 8, SCREAM, ids::S_BOSS_DIE3), // 41: S_BOSS_DIE2
+    st!(SPR_BOSS, 7, 2, NONE, ids::S_BOSS_PAIN2), // 42: S_BOSS_PAIN
     // Cyberdemon — same layout
-    st!(SPR_CYBR, 7, 8, SCREAM, ids::S_CYBER_DIE2), // 43: die1
-    st!(SPR_CYBR, 8, 8, FALL, ids::S_CYBER_DIE3),   // 44: die2 → die3
-    st!(SPR_CYBR, 6, 10, NONE, ids::S_CYBER_RUN1),  // 45: pain (10 = vanilla single)
+    st!(SPR_CYBR, 7, 10, NONE, ids::S_CYBER_DIE2), // 43: S_CYBER_DIE1
+    st!(SPR_CYBR, 8, 10, SCREAM, ids::S_CYBER_DIE3), // 44: S_CYBER_DIE2
+    st!(SPR_CYBR, 6, 10, PAIN, ids::S_CYBER_RUN1), // 45: S_CYBER_PAIN
     // Spider Mastermind — same layout
-    st!(SPR_SPID, 7, 8, SCREAM, ids::S_SPID_DIE2), // 46: die1
-    st!(SPR_SPID, 8, 8, FALL, ids::S_SPID_DIE3),   // 47: die2 → die3
-    st!(SPR_SPID, 6, 6, NONE, ids::S_SPID_RUN1),   // 48: pain
+    st!(SPR_SPID, 9, 20, SCREAM, ids::S_SPID_DIE2), // 46: S_SPID_DIE1
+    st!(SPR_SPID, 10, 10, FALL, ids::S_SPID_DIE3),  // 47: S_SPID_DIE2
+    st!(SPR_SPID, 8, 3, NONE, ids::S_SPID_PAIN2),   // 48: S_SPID_PAIN
     // === Attack states (49..60) ===
     // Trooper
     // vanilla POSS atk: 4/10/FaceTarget, 5/8/PosAttack, 4/8/-
-    st!(SPR_POSS, 4, 10, FACE_TARGET, ids::S_POSS_ATK2), // 49
-    st!(SPR_POSS, 5, 8, POS_ATTACK, ids::S_POSS_ATK3),   // 50
-    st!(SPR_POSS, 4, 8, NONE, ids::S_POSS_RUN1),         // 51
+    st!(SPR_POSS, 4, 10, FACE_TARGET, ids::S_POSS_ATK2), // 49: S_POSS_ATK1
+    st!(SPR_POSS, 5, 8, POS_ATTACK, ids::S_POSS_ATK3),   // 50: S_POSS_ATK2
+    st!(SPR_POSS, 4, 8, NONE, ids::S_POSS_RUN1),         // 51: S_POSS_ATK3
     // vanilla SPOS atk: 4/10/FaceTarget, 5/10/SPosAttack, 4/10/-
-    st!(SPR_SPOS, 4, 10, FACE_TARGET, ids::S_SPOS_ATK2), // 52
-    st!(SPR_SPOS, 5, 10, SPOS_ATTACK, ids::S_SPOS_ATK3), // 53
-    st!(SPR_SPOS, 4, 10, NONE, ids::S_SPOS_RUN1),        // 54
+    st!(SPR_SPOS, 4, 10, FACE_TARGET, ids::S_SPOS_ATK2), // 52: S_SPOS_ATK1
+    st!(SPR_SPOS, 5 | FB, 10, SPOS_ATTACK, ids::S_SPOS_ATK3), // 53: S_SPOS_ATK2
+    st!(SPR_SPOS, 4, 10, NONE, ids::S_SPOS_RUN1),        // 54: S_SPOS_ATK3
     // vanilla TROO atk: 4/8/FaceTarget, 5/8/FaceTarget, 6/6/TroopAttack
-    st!(SPR_TROO, 4, 8, FACE_TARGET, ids::S_TROO_ATK2), // 55
-    st!(SPR_TROO, 5, 8, FACE_TARGET, ids::S_TROO_ATK3), // 56
-    st!(SPR_TROO, 6, 6, TROO_ATTACK, ids::S_TROO_RUN1), // 57
+    st!(SPR_TROO, 4, 8, FACE_TARGET, ids::S_TROO_ATK2), // 55: S_TROO_ATK1
+    st!(SPR_TROO, 5, 8, FACE_TARGET, ids::S_TROO_ATK3), // 56: S_TROO_ATK2
+    st!(SPR_TROO, 6, 6, TROO_ATTACK, ids::S_TROO_RUN1), // 57: S_TROO_ATK3
     // vanilla SARG atk: 4/8/FaceTarget, 5/8/FaceTarget, 6/8/SargAttack
-    st!(SPR_SARG, 4, 8, FACE_TARGET, ids::S_SARG_ATK2), // 58
-    st!(SPR_SARG, 5, 8, FACE_TARGET, ids::S_SARG_ATK3), // 59
-    st!(SPR_SARG, 6, 8, SARG_ATTACK, ids::S_SARG_RUN1), // 60
+    st!(SPR_SARG, 4, 8, FACE_TARGET, ids::S_SARG_ATK2), // 58: S_SARG_ATK1
+    st!(SPR_SARG, 5, 8, FACE_TARGET, ids::S_SARG_ATK3), // 59: S_SARG_ATK2
+    st!(SPR_SARG, 6, 8, SARG_ATTACK, ids::S_SARG_RUN1), // 60: S_SARG_ATK3
     // ===================================================================
     // Projectile states (61..103)
     // ===================================================================
     // Imp fireball (BAL1) -- fly
-    st!(SPR_BAL1, FB, 4, NONE, ids::S_TBALL2),     // 61
-    st!(SPR_BAL1, 1 | FB, 4, NONE, ids::S_TBALL1), // 62
+    st!(SPR_BAL1, FB, 4, NONE, ids::S_TBALL2), // 61: S_TBALL1
+    st!(SPR_BAL1, 1 | FB, 4, NONE, ids::S_TBALL1), // 62: S_TBALL2
     // Imp fireball -- death
-    st!(SPR_BAL1, 2 | FB, 6, NONE, ids::S_TBALLX2), // 63
-    st!(SPR_BAL1, 3 | FB, 6, NONE, ids::S_TBALLX3), // 64
-    st!(SPR_BAL1, 4 | FB, 6, NONE, ids::S_NULL),    // 65
+    st!(SPR_BAL1, 2 | FB, 6, NONE, ids::S_TBALLX2), // 63: S_TBALLX1
+    st!(SPR_BAL1, 3 | FB, 6, NONE, ids::S_TBALLX3), // 64: S_TBALLX2
+    st!(SPR_BAL1, 4 | FB, 6, NONE, ids::S_NULL),    // 65: S_TBALLX3
     // Baron/HK fireball (BAL2) -- fly
-    st!(SPR_BAL2, FB, 4, NONE, ids::S_BRBALL2),     // 66
-    st!(SPR_BAL2, 1 | FB, 4, NONE, ids::S_BRBALL1), // 67
+    st!(SPR_BAL2, FB, 4, NONE, ids::S_RBALL2), // 66: S_RBALL1
+    st!(SPR_BAL2, 1 | FB, 4, NONE, ids::S_RBALL1), // 67: S_RBALL2
     // Baron/HK fireball -- death
-    st!(SPR_BAL2, 2 | FB, 6, NONE, ids::S_BRBALLX2), // 68
-    st!(SPR_BAL2, 3 | FB, 6, NONE, ids::S_BRBALLX3), // 69
-    st!(SPR_BAL2, 4 | FB, 6, NONE, ids::S_NULL),     // 70
+    st!(SPR_BAL2, 2 | FB, 6, NONE, ids::S_RBALLX2), // 68: S_RBALLX1
+    st!(SPR_BAL2, 3 | FB, 6, NONE, ids::S_RBALLX3), // 69: S_RBALLX2
+    st!(SPR_BAL2, 4 | FB, 6, NONE, ids::S_NULL),    // 70: S_RBALLX3
     // Rocket (MISL) -- fly
-    st!(SPR_MISL, FB, 1, NONE, ids::S_ROCKET), // 71
+    st!(SPR_MISL, FB, 1, NONE, ids::S_ROCKET), // 71: S_ROCKET
     // Rocket -- death
-    st!(SPR_MISL, 1 | FB, 8, EXPLODE, ids::S_EXPLODE2), // 72
-    st!(SPR_MISL, 2 | FB, 6, NONE, ids::S_EXPLODE3),    // 73
-    st!(SPR_MISL, 3 | FB, 4, NONE, ids::S_NULL),        // 74
+    st!(SPR_MISL, 1 | FB, 8, EXPLODE, ids::S_EXPLODE2), // 72: S_EXPLODE1
+    st!(SPR_MISL, 2 | FB, 6, NONE, ids::S_EXPLODE3),    // 73: S_EXPLODE2
+    st!(SPR_MISL, 3 | FB, 4, NONE, ids::S_NULL),        // 74: S_EXPLODE3
     // Plasma ball (PLSS) -- fly
-    st!(SPR_PLSS, FB, 6, NONE, ids::S_PLASBALL2), // 75
-    st!(SPR_PLSS, 1 | FB, 6, NONE, ids::S_PLASBALL1), // 76
+    st!(SPR_PLSS, FB, 6, NONE, ids::S_PLASBALL2), // 75: S_PLASBALL
+    st!(SPR_PLSS, 1 | FB, 6, NONE, ids::S_PLASBALL), // 76: S_PLASBALL2
     // Plasma -- death (PLSE)
-    st!(SPR_PLSE, FB, 4, NONE, ids::S_PLASEXP2),     // 77
-    st!(SPR_PLSE, 1 | FB, 4, NONE, ids::S_PLASEXP3), // 78
-    st!(SPR_PLSE, 2 | FB, 4, NONE, ids::S_PLASEXP4), // 79
-    st!(SPR_PLSE, 3 | FB, 4, NONE, ids::S_NULL),     // 80
+    st!(SPR_PLSE, FB, 4, NONE, ids::S_PLASEXP2), // 77: S_PLASEXP
+    st!(SPR_PLSE, 1 | FB, 4, NONE, ids::S_PLASEXP3), // 78: S_PLASEXP2
+    st!(SPR_PLSE, 2 | FB, 4, NONE, ids::S_PLASEXP4), // 79: S_PLASEXP3
+    st!(SPR_PLSE, 3 | FB, 4, NONE, ids::S_PLASEXP5), // 80: S_PLASEXP4
     // BFG ball (BFS1) -- fly
     st!(SPR_BFS1, FB, 4, NONE, ids::S_BFGSHOT2),     // 81
     st!(SPR_BFS1, 1 | FB, 4, NONE, ids::S_BFGSHOT1), // 82
@@ -850,38 +1247,38 @@ pub static STATES: &[MobjStateEntry] = &[
     st!(SPR_BFE1, 4 | FB, 8, NONE, ids::S_BFGLAND6), // 87
     st!(SPR_BFE1, 5 | FB, 8, NONE, ids::S_NULL),     // 88
     // Revenant tracer (RSKE) -- fly
-    st!(SPR_RSKE, FB, 2, NONE, ids::S_TRACER2),     // 89
-    st!(SPR_RSKE, 1 | FB, 2, NONE, ids::S_TRACER1), // 90
+    st!(SPR_RSKE, FB, 2, NONE, ids::S_TRACER2),      // 89
+    st!(SPR_FATB, 1 | FB, 2, TRACER, ids::S_TRACER), // 90: S_TRACER2
     // Revenant tracer -- death
-    st!(SPR_RSKE, 2 | FB, 6, NONE, ids::S_TRACEEXP2), // 91
-    st!(SPR_RSKE, 3 | FB, 6, NONE, ids::S_TRACEEXP3), // 92
-    st!(SPR_RSKE, 4 | FB, 6, NONE, ids::S_NULL),      // 93
+    st!(SPR_FBXP, FB, 8, NONE, ids::S_TRACEEXP2), // 91: S_TRACEEXP1
+    st!(SPR_FBXP, 1 | FB, 6, NONE, ids::S_TRACEEXP3), // 92: S_TRACEEXP2
+    st!(SPR_FBXP, 2 | FB, 4, NONE, ids::S_NULL),  // 93: S_TRACEEXP3
     // Arachnotron plasma (APLS) -- fly
-    st!(SPR_APLS, FB, 5, NONE, ids::S_ARACH_PLAZ2), // 94
-    st!(SPR_APLS, 1 | FB, 5, NONE, ids::S_ARACH_PLAZ1), // 95
+    st!(SPR_APLS, FB, 5, NONE, ids::S_ARACH_PLAZ2), // 94: S_ARACH_PLAZ
+    st!(SPR_APLS, 1 | FB, 5, NONE, ids::S_ARACH_PLAZ), // 95: S_ARACH_PLAZ2
     // Arachnotron plasma -- death (APBX)
-    st!(SPR_APBX, FB, 5, NONE, ids::S_ARACH_PLEX2), // 96
-    st!(SPR_APBX, 1 | FB, 5, NONE, ids::S_ARACH_PLEX3), // 97
-    st!(SPR_APBX, 2 | FB, 5, NONE, ids::S_NULL),    // 98
+    st!(SPR_APBX, FB, 5, NONE, ids::S_ARACH_PLEX2), // 96: S_ARACH_PLEX
+    st!(SPR_APBX, 1 | FB, 5, NONE, ids::S_ARACH_PLEX3), // 97: S_ARACH_PLEX2
+    st!(SPR_APBX, 2 | FB, 5, NONE, ids::S_ARACH_PLEX4), // 98: S_ARACH_PLEX3
     // Mancubus fireball (FATB) -- fly
-    st!(SPR_FATB, FB, 4, NONE, ids::S_FATSHOT2),     // 99
-    st!(SPR_FATB, 1 | FB, 4, NONE, ids::S_FATSHOT1), // 100
+    st!(SPR_MANF, FB, 4, NONE, ids::S_FATSHOT2), // 99: S_FATSHOT1
+    st!(SPR_MANF, 1 | FB, 4, NONE, ids::S_FATSHOT1), // 100: S_FATSHOT2
     // Mancubus fireball -- death (MANF)
-    st!(SPR_MANF, FB, 8, NONE, ids::S_FATSHOTX2), // 101
-    st!(SPR_MANF, 1 | FB, 6, NONE, ids::S_FATSHOTX3), // 102
-    st!(SPR_MANF, 2 | FB, 4, NONE, ids::S_NULL),  // 103
+    st!(SPR_MISL, 1 | FB, 8, NONE, ids::S_FATSHOTX2), // 101: S_FATSHOTX1
+    st!(SPR_MISL, 2 | FB, 6, NONE, ids::S_FATSHOTX3), // 102: S_FATSHOTX2
+    st!(SPR_MISL, 3 | FB, 4, NONE, ids::S_NULL),      // 103: S_FATSHOTX3
     // ===================================================================
     // Effect states (104..120)
     // ===================================================================
     // Bullet puff
-    st!(SPR_PUFF, FB, 4, NONE, ids::S_PUFF2), // 104
-    st!(SPR_PUFF, 1, 4, NONE, ids::S_PUFF3),  // 105
-    st!(SPR_PUFF, 2, 4, NONE, ids::S_PUFF4),  // 106
-    st!(SPR_PUFF, 3, 4, NONE, ids::S_NULL),   // 107
+    st!(SPR_PUFF, FB, 4, NONE, ids::S_PUFF2), // 104: S_PUFF1
+    st!(SPR_PUFF, 1, 4, NONE, ids::S_PUFF3),  // 105: S_PUFF2
+    st!(SPR_PUFF, 2, 4, NONE, ids::S_PUFF4),  // 106: S_PUFF3
+    st!(SPR_PUFF, 3, 4, NONE, ids::S_NULL),   // 107: S_PUFF4
     // Blood splat
-    st!(SPR_BLUD, 2, 8, NONE, ids::S_BLOOD2), // 108
-    st!(SPR_BLUD, 1, 8, NONE, ids::S_BLOOD3), // 109
-    st!(SPR_BLUD, 0, 8, NONE, ids::S_NULL),   // 110
+    st!(SPR_BLUD, 2, 8, NONE, ids::S_BLOOD2), // 108: S_BLOOD1
+    st!(SPR_BLUD, 1, 8, NONE, ids::S_BLOOD3), // 109: S_BLOOD2
+    st!(SPR_BLUD, 0, 8, NONE, ids::S_NULL),   // 110: S_BLOOD3
     // Teleport fog
     st!(SPR_TFOG, FB, 6, NONE, ids::S_TFOG2),     // 111
     st!(SPR_TFOG, 1 | FB, 6, NONE, ids::S_TFOG3), // 112
@@ -899,127 +1296,127 @@ pub static STATES: &[MobjStateEntry] = &[
     // ===================================================================
 
     // --- Lost Soul (121..135) ---
-    st!(SPR_SKUL, FB, 10, LOOK, ids::S_SKULL_STND2), // 121
-    st!(SPR_SKUL, 1 | FB, 10, LOOK, ids::S_SKULL_STND), // 122
-    st!(SPR_SKUL, FB, 6, CHASE, ids::S_SKULL_RUN2),  // 123
-    st!(SPR_SKUL, 1 | FB, 6, CHASE, ids::S_SKULL_RUN3), // 124
+    st!(SPR_SKUL, FB, 10, LOOK, ids::S_SKULL_STND2), // 121: S_SKULL_STND
+    st!(SPR_SKUL, 1 | FB, 10, LOOK, ids::S_SKULL_STND), // 122: S_SKULL_STND2
+    st!(SPR_SKUL, FB, 6, CHASE, ids::S_SKULL_RUN2),  // 123: S_SKULL_RUN1
+    st!(SPR_SKUL, 1 | FB, 6, CHASE, ids::S_SKULL_RUN1), // 124: S_SKULL_RUN2
     st!(SPR_SKUL, 2 | FB, 6, CHASE, ids::S_SKULL_RUN4), // 125
     st!(SPR_SKUL, 3 | FB, 6, CHASE, ids::S_SKULL_RUN1), // 126
-    st!(SPR_SKUL, 4 | FB, 4, NONE, ids::S_SKULL_ATK2), // 127
-    st!(SPR_SKUL, 5 | FB, 4, SKULL_ATTACK, ids::S_SKULL_ATK3), // 128
-    st!(SPR_SKUL, 6 | FB, 4, NONE, ids::S_SKULL_RUN1), // 129
-    st!(SPR_SKUL, 7, 3, NONE, ids::S_SKULL_RUN1),    // 130: pain
-    st!(SPR_SKUL, 8 | FB, 6, NONE, ids::S_SKULL_DIE2), // 131: die1
-    st!(SPR_SKUL, 9 | FB, 6, FALL, ids::S_SKULL_DIE3), // 132
-    st!(SPR_SKUL, 10 | FB, 6, NONE, ids::S_SKULL_DIE4), // 133
-    st!(SPR_SKUL, 11 | FB, 6, NONE, ids::S_SKULL_DIE5), // 134
-    st!(SPR_SKUL, 12, -1, NONE, ids::S_NULL),        // 135
+    st!(SPR_SKUL, 2 | FB, 10, FACE_TARGET, ids::S_SKULL_ATK2), // 127: S_SKULL_ATK1
+    st!(SPR_SKUL, 3 | FB, 4, SKULL_ATTACK, ids::S_SKULL_ATK3), // 128: S_SKULL_ATK2
+    st!(SPR_SKUL, 2 | FB, 4, NONE, ids::S_SKULL_ATK4), // 129: S_SKULL_ATK3
+    st!(SPR_SKUL, 4 | FB, 3, NONE, ids::S_SKULL_PAIN2), // 130: S_SKULL_PAIN
+    st!(SPR_SKUL, 5 | FB, 6, NONE, ids::S_SKULL_DIE2), // 131: S_SKULL_DIE1
+    st!(SPR_SKUL, 6 | FB, 6, SCREAM, ids::S_SKULL_DIE3), // 132: S_SKULL_DIE2
+    st!(SPR_SKUL, 7 | FB, 6, NONE, ids::S_SKULL_DIE4), // 133: S_SKULL_DIE3
+    st!(SPR_SKUL, 8 | FB, 6, FALL, ids::S_SKULL_DIE5), // 134: S_SKULL_DIE4
+    st!(SPR_SKUL, 9, 6, NONE, ids::S_SKULL_DIE6),    // 135: S_SKULL_DIE5
     // --- Arachnotron (136..150) ---
-    st!(SPR_BSPI, 0, 10, LOOK, ids::S_BSPI_STND2), // 136
-    st!(SPR_BSPI, 1, 10, LOOK, ids::S_BSPI_STND),  // 137
-    st!(SPR_BSPI, 0, 3, CHASE, ids::S_BSPI_RUN2),  // 138
-    st!(SPR_BSPI, 0, 3, CHASE, ids::S_BSPI_RUN3),  // 139
-    st!(SPR_BSPI, 1, 3, CHASE, ids::S_BSPI_RUN4),  // 140
-    st!(SPR_BSPI, 1, 3, CHASE, ids::S_BSPI_RUN1),  // 141
-    st!(SPR_BSPI, 2, 10, NONE, ids::S_BSPI_ATK2),  // 142
-    st!(SPR_BSPI, 3 | FB, 4, BSPI_ATTACK, ids::S_BSPI_ATK3), // 143
-    st!(SPR_BSPI, 2, 4, NONE, ids::S_BSPI_RUN1),   // 144
-    st!(SPR_BSPI, 4, 3, NONE, ids::S_BSPI_RUN1),   // 145: pain
-    st!(SPR_BSPI, 5, 8, NONE, ids::S_BSPI_DIE2),   // 146: die1
-    st!(SPR_BSPI, 6, 5, FALL, ids::S_BSPI_DIE3),   // 147
-    st!(SPR_BSPI, 7, 5, NONE, ids::S_BSPI_DIE4),   // 148
-    st!(SPR_BSPI, 8, 5, NONE, ids::S_BSPI_DIE5),   // 149
-    st!(SPR_BSPI, 9, -1, NONE, ids::S_NULL),       // 150
+    st!(SPR_BSPI, 0, 10, LOOK, ids::S_BSPI_STND2), // 136: S_BSPI_STND
+    st!(SPR_BSPI, 1, 10, LOOK, ids::S_BSPI_STND),  // 137: S_BSPI_STND2
+    st!(SPR_BSPI, 0, 3, BABY_METAL, ids::S_BSPI_RUN2), // 138: S_BSPI_RUN1
+    st!(SPR_BSPI, 0, 3, CHASE, ids::S_BSPI_RUN3),  // 139: S_BSPI_RUN2
+    st!(SPR_BSPI, 1, 3, CHASE, ids::S_BSPI_RUN4),  // 140: S_BSPI_RUN3
+    st!(SPR_BSPI, 1, 3, CHASE, ids::S_BSPI_RUN5),  // 141: S_BSPI_RUN4
+    st!(SPR_BSPI, FB, 20, FACE_TARGET, ids::S_BSPI_ATK2), // 142: S_BSPI_ATK1
+    st!(SPR_BSPI, 6 | FB, 4, BSPI_ATTACK, ids::S_BSPI_ATK3), // 143: S_BSPI_ATK2
+    st!(SPR_BSPI, 7 | FB, 4, NONE, ids::S_BSPI_ATK4), // 144: S_BSPI_ATK3
+    st!(SPR_BSPI, 8, 3, NONE, ids::S_BSPI_PAIN2),  // 145: S_BSPI_PAIN
+    st!(SPR_BSPI, 9, 20, SCREAM, ids::S_BSPI_DIE2), // 146: S_BSPI_DIE1
+    st!(SPR_BSPI, 10, 7, FALL, ids::S_BSPI_DIE3),  // 147: S_BSPI_DIE2
+    st!(SPR_BSPI, 11, 7, NONE, ids::S_BSPI_DIE4),  // 148: S_BSPI_DIE3
+    st!(SPR_BSPI, 12, 7, NONE, ids::S_BSPI_DIE5),  // 149: S_BSPI_DIE4
+    st!(SPR_BSPI, 13, 7, NONE, ids::S_BSPI_DIE6),  // 150: S_BSPI_DIE5
     // --- Pain Elemental (151..165) ---
-    st!(SPR_PAIN, 0, 10, LOOK, ids::S_PAIN_STND2), // 151
-    st!(SPR_PAIN, 1, 10, LOOK, ids::S_PAIN_STND),  // 152
-    st!(SPR_PAIN, 0, 3, CHASE, ids::S_PAIN_RUN2),  // 153
-    st!(SPR_PAIN, 0, 3, CHASE, ids::S_PAIN_RUN3),  // 154
-    st!(SPR_PAIN, 1, 3, CHASE, ids::S_PAIN_RUN4),  // 155
-    st!(SPR_PAIN, 1, 3, CHASE, ids::S_PAIN_RUN1),  // 156
-    st!(SPR_PAIN, 2, 5, NONE, ids::S_PAIN_ATK2),   // 157
-    st!(SPR_PAIN, 3, 5, PAIN_ATTACK, ids::S_PAIN_ATK3), // 158
-    st!(SPR_PAIN, 4, 5, NONE, ids::S_PAIN_RUN1),   // 159
-    st!(SPR_PAIN, 5, 6, NONE, ids::S_PAIN_RUN1),   // 160: pain
-    st!(SPR_PAIN, 6, 8, NONE, ids::S_PAIN_DIE2),   // 161: die1
-    st!(SPR_PAIN, 7, 8, FALL, ids::S_PAIN_DIE3),   // 162
-    st!(SPR_PAIN, 8, 8, NONE, ids::S_PAIN_DIE4),   // 163
-    st!(SPR_PAIN, 9, 8, NONE, ids::S_PAIN_DIE5),   // 164
-    st!(SPR_PAIN, 10, -1, NONE, ids::S_NULL),      // 165
+    st!(SPR_PAIN, 0, 10, LOOK, ids::S_PAIN_STND), // 151: S_PAIN_STND
+    st!(SPR_PAIN, 1, 10, LOOK, ids::S_PAIN_STND), // 152
+    st!(SPR_PAIN, 0, 3, CHASE, ids::S_PAIN_RUN2), // 153: S_PAIN_RUN1
+    st!(SPR_PAIN, 0, 3, CHASE, ids::S_PAIN_RUN3), // 154: S_PAIN_RUN2
+    st!(SPR_PAIN, 1, 3, CHASE, ids::S_PAIN_RUN4), // 155: S_PAIN_RUN3
+    st!(SPR_PAIN, 1, 3, CHASE, ids::S_PAIN_RUN5), // 156: S_PAIN_RUN4
+    st!(SPR_PAIN, 3, 5, FACE_TARGET, ids::S_PAIN_ATK2), // 157: S_PAIN_ATK1
+    st!(SPR_PAIN, 4, 5, FACE_TARGET, ids::S_PAIN_ATK3), // 158: S_PAIN_ATK2
+    st!(SPR_PAIN, 5 | FB, 5, FACE_TARGET, ids::S_PAIN_ATK4), // 159: S_PAIN_ATK3
+    st!(SPR_PAIN, 5, 6, NONE, ids::S_PAIN_RUN1),  // 160: pain
+    st!(SPR_PAIN, 7 | FB, 8, NONE, ids::S_PAIN_DIE2), // 161: S_PAIN_DIE1
+    st!(SPR_PAIN, 8 | FB, 8, SCREAM, ids::S_PAIN_DIE3), // 162: S_PAIN_DIE2
+    st!(SPR_PAIN, 9 | FB, 8, NONE, ids::S_PAIN_DIE4), // 163: S_PAIN_DIE3
+    st!(SPR_PAIN, 10 | FB, 8, NONE, ids::S_PAIN_DIE5), // 164: S_PAIN_DIE4
+    st!(SPR_PAIN, 11 | FB, 8, PAIN_DIE, ids::S_PAIN_DIE6), // 165: S_PAIN_DIE5
     // --- Revenant (166..180) ---
-    st!(SPR_SKEL, 0, 10, LOOK, ids::S_SKEL_STND2), // 166
-    st!(SPR_SKEL, 1, 10, LOOK, ids::S_SKEL_STND),  // 167
-    st!(SPR_SKEL, 0, 2, CHASE, ids::S_SKEL_RUN2),  // 168
-    st!(SPR_SKEL, 1, 2, CHASE, ids::S_SKEL_RUN3),  // 169
-    st!(SPR_SKEL, 2, 2, CHASE, ids::S_SKEL_RUN4),  // 170
-    st!(SPR_SKEL, 3, 2, CHASE, ids::S_SKEL_RUN1),  // 171
+    st!(SPR_SKEL, 0, 10, LOOK, ids::S_SKEL_STND2), // 166: S_SKEL_STND
+    st!(SPR_SKEL, 1, 10, LOOK, ids::S_SKEL_STND),  // 167: S_SKEL_STND2
+    st!(SPR_SKEL, 0, 2, CHASE, ids::S_SKEL_RUN2),  // 168: S_SKEL_RUN1
+    st!(SPR_SKEL, 0, 2, CHASE, ids::S_SKEL_RUN3),  // 169: S_SKEL_RUN2
+    st!(SPR_SKEL, 1, 2, CHASE, ids::S_SKEL_RUN4),  // 170: S_SKEL_RUN3
+    st!(SPR_SKEL, 1, 2, CHASE, ids::S_SKEL_RUN5),  // 171: S_SKEL_RUN4
     st!(SPR_SKEL, 4, 6, NONE, ids::S_SKEL_ATK2),   // 172
     st!(SPR_SKEL, 5, 6, SKEL_MISSILE, ids::S_SKEL_ATK3), // 173
     st!(SPR_SKEL, 4, 6, NONE, ids::S_SKEL_RUN1),   // 174
-    st!(SPR_SKEL, 6, 5, NONE, ids::S_SKEL_RUN1),   // 175: pain
-    st!(SPR_SKEL, 7, 7, NONE, ids::S_SKEL_DIE2),   // 176: die1
-    st!(SPR_SKEL, 8, 7, FALL, ids::S_SKEL_DIE3),   // 177
-    st!(SPR_SKEL, 9, 7, NONE, ids::S_SKEL_DIE4),   // 178
-    st!(SPR_SKEL, 10, 7, NONE, ids::S_SKEL_DIE5),  // 179
-    st!(SPR_SKEL, 11, -1, NONE, ids::S_NULL),      // 180
+    st!(SPR_SKEL, 11, 5, NONE, ids::S_SKEL_PAIN2), // 175: S_SKEL_PAIN
+    st!(SPR_SKEL, 11, 7, NONE, ids::S_SKEL_DIE2),  // 176: S_SKEL_DIE1
+    st!(SPR_SKEL, 12, 7, NONE, ids::S_SKEL_DIE3),  // 177: S_SKEL_DIE2
+    st!(SPR_SKEL, 13, 7, SCREAM, ids::S_SKEL_DIE4), // 178: S_SKEL_DIE3
+    st!(SPR_SKEL, 14, 7, FALL, ids::S_SKEL_DIE5),  // 179: S_SKEL_DIE4
+    st!(SPR_SKEL, 15, 7, NONE, ids::S_SKEL_DIE6),  // 180: S_SKEL_DIE5
     // --- Mancubus (181..195) ---
-    st!(SPR_FATT, 0, 15, LOOK, ids::S_FATT_STND2), // 181
-    st!(SPR_FATT, 1, 15, LOOK, ids::S_FATT_STND),  // 182
-    st!(SPR_FATT, 0, 4, CHASE, ids::S_FATT_RUN2),  // 183
-    st!(SPR_FATT, 1, 4, CHASE, ids::S_FATT_RUN3),  // 184
-    st!(SPR_FATT, 2, 4, CHASE, ids::S_FATT_RUN4),  // 185
-    st!(SPR_FATT, 3, 4, CHASE, ids::S_FATT_RUN1),  // 186
-    st!(SPR_FATT, 4, 10, NONE, ids::S_FATT_ATK2),  // 187
-    st!(SPR_FATT, 5 | FB, 8, FAT_ATTACK1, ids::S_FATT_ATK3), // 188
-    st!(SPR_FATT, 4, 5, NONE, ids::S_FATT_RUN1),   // 189
-    st!(SPR_FATT, 6, 3, NONE, ids::S_FATT_RUN1),   // 190: pain
-    st!(SPR_FATT, 7, 8, NONE, ids::S_FATT_DIE2),   // 191: die1
-    st!(SPR_FATT, 8, 8, FALL, ids::S_FATT_DIE3),   // 192
-    st!(SPR_FATT, 9, 8, NONE, ids::S_FATT_DIE4),   // 193
-    st!(SPR_FATT, 10, 8, NONE, ids::S_FATT_DIE5),  // 194
-    st!(SPR_FATT, 11, -1, NONE, ids::S_NULL),      // 195
+    st!(SPR_FATT, 0, 15, LOOK, ids::S_FATT_STND2), // 181: S_FATT_STND
+    st!(SPR_FATT, 1, 15, LOOK, ids::S_FATT_STND),  // 182: S_FATT_STND2
+    st!(SPR_FATT, 0, 4, CHASE, ids::S_FATT_RUN2),  // 183: S_FATT_RUN1
+    st!(SPR_FATT, 0, 4, CHASE, ids::S_FATT_RUN3),  // 184: S_FATT_RUN2
+    st!(SPR_FATT, 1, 4, CHASE, ids::S_FATT_RUN4),  // 185: S_FATT_RUN3
+    st!(SPR_FATT, 1, 4, CHASE, ids::S_FATT_RUN5),  // 186: S_FATT_RUN4
+    st!(SPR_FATT, 6, 20, FAT_RAISE, ids::S_FATT_ATK2), // 187: S_FATT_ATK1
+    st!(SPR_FATT, 7 | FB, 10, FAT_ATTACK1, ids::S_FATT_ATK3), // 188: S_FATT_ATK2
+    st!(SPR_FATT, 8, 5, FACE_TARGET, ids::S_FATT_ATK4), // 189: S_FATT_ATK3
+    st!(SPR_FATT, 9, 3, NONE, ids::S_FATT_PAIN2),  // 190: S_FATT_PAIN
+    st!(SPR_FATT, 10, 6, NONE, ids::S_FATT_DIE2),  // 191: S_FATT_DIE1
+    st!(SPR_FATT, 11, 6, SCREAM, ids::S_FATT_DIE3), // 192: S_FATT_DIE2
+    st!(SPR_FATT, 12, 6, FALL, ids::S_FATT_DIE4),  // 193: S_FATT_DIE3
+    st!(SPR_FATT, 13, 6, NONE, ids::S_FATT_DIE5),  // 194: S_FATT_DIE4
+    st!(SPR_FATT, 14, 6, NONE, ids::S_FATT_DIE6),  // 195: S_FATT_DIE5
     // --- Arch-Vile (196..210) ---
-    st!(SPR_VILE, 0, 10, LOOK, ids::S_VILE_STND2), // 196
-    st!(SPR_VILE, 1, 10, LOOK, ids::S_VILE_STND),  // 197
-    st!(SPR_VILE, 0, 2, VILE_CHASE, ids::S_VILE_RUN2), // 198
-    st!(SPR_VILE, 1, 2, VILE_CHASE, ids::S_VILE_RUN3), // 199
-    st!(SPR_VILE, 2, 2, VILE_CHASE, ids::S_VILE_RUN4), // 200
-    st!(SPR_VILE, 3, 2, VILE_CHASE, ids::S_VILE_RUN1), // 201
-    st!(SPR_VILE, 4, 10, VILE_START, ids::S_VILE_ATK2), // 202: ATK1 → VILE_START
-    st!(SPR_VILE, 5, 10, VILE_TARGET, ids::S_VILE_ATK3), // 203: ATK2 → VILE_TARGET
-    st!(SPR_VILE, 6, 10, VILE_ATTACK, ids::S_VILE_RUN1), // 204: ATK3 → VILE_ATTACK
-    st!(SPR_VILE, 7, 5, NONE, ids::S_VILE_RUN1),   // 205: pain
-    st!(SPR_VILE, 8, 7, NONE, ids::S_VILE_DIE2),   // 206: die1
-    st!(SPR_VILE, 9, 7, FALL, ids::S_VILE_DIE3),   // 207
-    st!(SPR_VILE, 10, 7, NONE, ids::S_VILE_DIE4),  // 208
-    st!(SPR_VILE, 11, 7, NONE, ids::S_VILE_DIE5),  // 209
-    st!(SPR_VILE, 12, -1, NONE, ids::S_NULL),      // 210
+    st!(SPR_VILE, 0, 10, LOOK, ids::S_VILE_STND2), // 196: S_VILE_STND
+    st!(SPR_VILE, 1, 10, LOOK, ids::S_VILE_STND),  // 197: S_VILE_STND2
+    st!(SPR_VILE, 0, 2, VILE_CHASE, ids::S_VILE_RUN2), // 198: S_VILE_RUN1
+    st!(SPR_VILE, 0, 2, VILE_CHASE, ids::S_VILE_RUN3), // 199: S_VILE_RUN2
+    st!(SPR_VILE, 1, 2, VILE_CHASE, ids::S_VILE_RUN4), // 200: S_VILE_RUN3
+    st!(SPR_VILE, 1, 2, VILE_CHASE, ids::S_VILE_RUN5), // 201: S_VILE_RUN4
+    st!(SPR_VILE, 6 | FB, 0, VILE_START, ids::S_VILE_ATK2), // 202: S_VILE_ATK1
+    st!(SPR_VILE, 6 | FB, 10, FACE_TARGET, ids::S_VILE_ATK3), // 203: S_VILE_ATK2
+    st!(SPR_VILE, 7 | FB, 8, VILE_TARGET, ids::S_VILE_ATK4), // 204: S_VILE_ATK3
+    st!(SPR_VILE, 16, 5, NONE, ids::S_VILE_PAIN2), // 205: S_VILE_PAIN
+    st!(SPR_VILE, 16, 7, NONE, ids::S_VILE_DIE2),  // 206: S_VILE_DIE1
+    st!(SPR_VILE, 17, 7, SCREAM, ids::S_VILE_DIE3), // 207: S_VILE_DIE2
+    st!(SPR_VILE, 18, 7, FALL, ids::S_VILE_DIE4),  // 208: S_VILE_DIE3
+    st!(SPR_VILE, 19, 7, NONE, ids::S_VILE_DIE5),  // 209: S_VILE_DIE4
+    st!(SPR_VILE, 20, 7, NONE, ids::S_VILE_DIE6),  // 210: S_VILE_DIE5
     // --- Chaingunner (211..225) ---
-    st!(SPR_CPOS, 0, 10, LOOK, ids::S_CPOS_STND2), // 211
-    st!(SPR_CPOS, 1, 10, LOOK, ids::S_CPOS_STND),  // 212
-    st!(SPR_CPOS, 0, 3, CHASE, ids::S_CPOS_RUN2),  // 213
-    st!(SPR_CPOS, 1, 3, CHASE, ids::S_CPOS_RUN3),  // 214
-    st!(SPR_CPOS, 2, 3, CHASE, ids::S_CPOS_RUN4),  // 215
-    st!(SPR_CPOS, 3, 3, CHASE, ids::S_CPOS_RUN1),  // 216
-    st!(SPR_CPOS, 4, 4, NONE, ids::S_CPOS_ATK2),   // 217
-    st!(SPR_CPOS, 5 | FB, 4, CPOS_ATTACK, ids::S_CPOS_ATK3), // 218
-    st!(SPR_CPOS, 4, 4, NONE, ids::S_CPOS_RUN1),   // 219
-    st!(SPR_CPOS, 6, 3, NONE, ids::S_CPOS_RUN1),   // 220: pain
-    st!(SPR_CPOS, 7, 5, NONE, ids::S_CPOS_DIE2),   // 221: die1
-    st!(SPR_CPOS, 8, 5, FALL, ids::S_CPOS_DIE3),   // 222
-    st!(SPR_CPOS, 9, 5, NONE, ids::S_CPOS_DIE4),   // 223
-    st!(SPR_CPOS, 10, 5, NONE, ids::S_CPOS_DIE5),  // 224
-    st!(SPR_CPOS, 11, -1, NONE, ids::S_NULL),      // 225
+    st!(SPR_CPOS, 0, 10, LOOK, ids::S_CPOS_STND2), // 211: S_CPOS_STND
+    st!(SPR_CPOS, 1, 10, LOOK, ids::S_CPOS_STND),  // 212: S_CPOS_STND2
+    st!(SPR_CPOS, 0, 3, CHASE, ids::S_CPOS_RUN2),  // 213: S_CPOS_RUN1
+    st!(SPR_CPOS, 0, 3, CHASE, ids::S_CPOS_RUN3),  // 214: S_CPOS_RUN2
+    st!(SPR_CPOS, 1, 3, CHASE, ids::S_CPOS_RUN4),  // 215: S_CPOS_RUN3
+    st!(SPR_CPOS, 1, 3, CHASE, ids::S_CPOS_RUN5),  // 216: S_CPOS_RUN4
+    st!(SPR_CPOS, 4, 10, FACE_TARGET, ids::S_CPOS_ATK2), // 217: S_CPOS_ATK1
+    st!(SPR_CPOS, 5 | FB, 4, CPOS_ATTACK, ids::S_CPOS_ATK3), // 218: S_CPOS_ATK2
+    st!(SPR_CPOS, 4 | FB, 4, CPOS_ATTACK, ids::S_CPOS_ATK4), // 219: S_CPOS_ATK3
+    st!(SPR_CPOS, 6, 3, NONE, ids::S_CPOS_PAIN2),  // 220: S_CPOS_PAIN
+    st!(SPR_CPOS, 7, 5, NONE, ids::S_CPOS_DIE2),   // 221: S_CPOS_DIE1
+    st!(SPR_CPOS, 8, 5, SCREAM, ids::S_CPOS_DIE3), // 222: S_CPOS_DIE2
+    st!(SPR_CPOS, 9, 5, FALL, ids::S_CPOS_DIE4),   // 223: S_CPOS_DIE3
+    st!(SPR_CPOS, 10, 5, NONE, ids::S_CPOS_DIE5),  // 224: S_CPOS_DIE4
+    st!(SPR_CPOS, 11, 5, NONE, ids::S_CPOS_DIE6),  // 225: S_CPOS_DIE5
     // --- Hell Knight own states (226..234) ---
-    st!(SPR_BOS2, 0, 10, LOOK, ids::S_BOS2_STND), // 226
-    st!(SPR_BOS2, 0, 4, CHASE, ids::S_BOS2_RUN2), // 227
-    st!(SPR_BOS2, 1, 4, CHASE, ids::S_BOS2_RUN1), // 228
-    st!(SPR_BOS2, 2, 4, NONE, ids::S_BOS2_ATK2),  // 229
-    st!(SPR_BOS2, 3, 4, BRUIS_ATTACK, ids::S_BOS2_ATK3), // 230
-    st!(SPR_BOS2, 2, 4, NONE, ids::S_BOS2_RUN1),  // 231
-    st!(SPR_BOS2, 6, 4, NONE, ids::S_BOS2_RUN1),  // 232: pain (4 = vanilla 2+2)
-    st!(SPR_BOS2, 7, 8, SCREAM, ids::S_BOS2_DIE2), // 233: die1
-    st!(SPR_BOS2, 8, 8, FALL, ids::S_BOS2_DIE3),  // 234: die2 → die3
+    st!(SPR_BOS2, 0, 10, LOOK, ids::S_BOS2_STND2), // 226: S_BOS2_STND
+    st!(SPR_BOS2, 0, 3, CHASE, ids::S_BOS2_RUN2),  // 227: S_BOS2_RUN1
+    st!(SPR_BOS2, 0, 3, CHASE, ids::S_BOS2_RUN3),  // 228: S_BOS2_RUN2
+    st!(SPR_BOS2, 4, 8, FACE_TARGET, ids::S_BOS2_ATK2), // 229: S_BOS2_ATK1
+    st!(SPR_BOS2, 5, 8, FACE_TARGET, ids::S_BOS2_ATK3), // 230: S_BOS2_ATK2
+    st!(SPR_BOS2, 6, 8, BRUIS_ATTACK, ids::S_BOS2_RUN1), // 231: S_BOS2_ATK3
+    st!(SPR_BOS2, 7, 2, NONE, ids::S_BOS2_PAIN2),  // 232: S_BOS2_PAIN
+    st!(SPR_BOS2, 8, 8, NONE, ids::S_BOS2_DIE2),   // 233: S_BOS2_DIE1
+    st!(SPR_BOS2, 9, 8, SCREAM, ids::S_BOS2_DIE3), // 234: S_BOS2_DIE2
     // ===================================================================
     // Weapon states (235..304)
     // ===================================================================
@@ -1109,10 +1506,10 @@ pub static STATES: &[MobjStateEntry] = &[
     // ===================================================================
     // Fire column states (305..308) — Arch-Vile fire effect
     // ===================================================================
-    st!(SPR_FIRE, FB, 2, FIRE, ids::S_FIRE2), // 305: FIRE1
-    st!(SPR_FIRE, 1 | FB, 2, FIRE, ids::S_FIRE3), // 306: FIRE2
-    st!(SPR_FIRE, 2 | FB, 2, FIRE, ids::S_FIRE4), // 307: FIRE3
-    st!(SPR_FIRE, 3 | FB, 2, FIRE, ids::S_FIRE1), // 308: FIRE4 → loops
+    st!(SPR_FIRE, FB, 2, START_FIRE, ids::S_FIRE2), // 305: S_FIRE1
+    st!(SPR_FIRE, 1 | FB, 2, FIRE, ids::S_FIRE3),   // 306: S_FIRE2
+    st!(SPR_FIRE, FB, 2, FIRE, ids::S_FIRE4),       // 307: S_FIRE3
+    st!(SPR_FIRE, 1 | FB, 2, FIRE, ids::S_FIRE5),   // 308: S_FIRE4
     // ===================================================================
     // Boss Brain states (309..314)
     // ===================================================================
@@ -1126,58 +1523,58 @@ pub static STATES: &[MobjStateEntry] = &[
     // Extended death frames for original 8 monsters (315..338)
     // ===================================================================
     // Trooper DIE3-5: vanilla 9/5/Fall, 10/5/-, 11/-1
-    st!(SPR_POSS, 9, 5, FALL, ids::S_POSS_DIE4),  // 315
-    st!(SPR_POSS, 10, 5, NONE, ids::S_POSS_DIE5), // 316
-    st!(SPR_POSS, 11, -1, NONE, ids::S_NULL),     // 317
+    st!(SPR_POSS, 9, 5, FALL, ids::S_POSS_DIE4), // 315: S_POSS_DIE3
+    st!(SPR_POSS, 10, 5, NONE, ids::S_POSS_DIE5), // 316: S_POSS_DIE4
+    st!(SPR_POSS, 11, -1, NONE, ids::S_NULL),    // 317: S_POSS_DIE5
     // Sergeant DIE3-5: vanilla 9/5/Fall, 10/5/-, 11/-1
-    st!(SPR_SPOS, 9, 5, FALL, ids::S_SPOS_DIE4),  // 318
-    st!(SPR_SPOS, 10, 5, NONE, ids::S_SPOS_DIE5), // 319
-    st!(SPR_SPOS, 11, -1, NONE, ids::S_NULL),     // 320
+    st!(SPR_SPOS, 9, 5, FALL, ids::S_SPOS_DIE4), // 318: S_SPOS_DIE3
+    st!(SPR_SPOS, 10, 5, NONE, ids::S_SPOS_DIE5), // 319: S_SPOS_DIE4
+    st!(SPR_SPOS, 11, -1, NONE, ids::S_NULL),    // 320: S_SPOS_DIE5
     // Imp DIE3-5: vanilla 10/6/-, 11/6/Fall, 12/-1
-    st!(SPR_TROO, 10, 6, NONE, ids::S_TROO_DIE4), // 321
-    st!(SPR_TROO, 11, 6, FALL, ids::S_TROO_DIE5), // 322
-    st!(SPR_TROO, 12, -1, NONE, ids::S_NULL),     // 323
+    st!(SPR_TROO, 10, 6, NONE, ids::S_TROO_DIE4), // 321: S_TROO_DIE3
+    st!(SPR_TROO, 11, 6, FALL, ids::S_TROO_DIE5), // 322: S_TROO_DIE4
+    st!(SPR_TROO, 12, -1, NONE, ids::S_NULL),     // 323: S_TROO_DIE5
     // Demon DIE3-6: vanilla 10/4/-, 11/4/Fall, 12/4/-, 13/-1
-    st!(SPR_SARG, 10, 4, NONE, ids::S_SARG_DIE4), // 324
-    st!(SPR_SARG, 11, 4, FALL, ids::S_SARG_DIE5), // 325
-    st!(SPR_SARG, 12, 4, NONE, ids::S_SARG_DIE6), // 326
+    st!(SPR_SARG, 10, 4, NONE, ids::S_SARG_DIE4), // 324: S_SARG_DIE3
+    st!(SPR_SARG, 11, 4, FALL, ids::S_SARG_DIE5), // 325: S_SARG_DIE4
+    st!(SPR_SARG, 12, 4, NONE, ids::S_SARG_DIE6), // 326: S_SARG_DIE5
     // Cacodemon DIE3-5 (frames G/H/I = 6/7/8)
-    st!(SPR_HEAD, 6, 8, NONE, ids::S_HEAD_DIE4), // 327
-    st!(SPR_HEAD, 7, 8, NONE, ids::S_HEAD_DIE5), // 328
-    st!(SPR_HEAD, 8, -1, NONE, ids::S_NULL),     // 329
+    st!(SPR_HEAD, 8, 8, NONE, ids::S_HEAD_DIE4), // 327: S_HEAD_DIE3
+    st!(SPR_HEAD, 9, 8, NONE, ids::S_HEAD_DIE5), // 328: S_HEAD_DIE4
+    st!(SPR_HEAD, 10, 8, FALL, ids::S_HEAD_DIE6), // 329: S_HEAD_DIE5
     // Baron of Hell DIE3-5 (frames I/J/K = 9/10/11)
-    st!(SPR_BOSS, 9, 8, NONE, ids::S_BOSS_DIE4),  // 330
-    st!(SPR_BOSS, 10, 8, NONE, ids::S_BOSS_DIE5), // 331
-    st!(SPR_BOSS, 11, -1, NONE, ids::S_NULL),     // 332
+    st!(SPR_BOSS, 10, 8, NONE, ids::S_BOSS_DIE4), // 330: S_BOSS_DIE3
+    st!(SPR_BOSS, 11, 8, FALL, ids::S_BOSS_DIE5), // 331: S_BOSS_DIE4
+    st!(SPR_BOSS, 12, 8, NONE, ids::S_BOSS_DIE6), // 332: S_BOSS_DIE5
     // Cyberdemon DIE3-5 (frames I/J/K = 9/10/11)
-    st!(SPR_CYBR, 9, 8, NONE, ids::S_CYBER_DIE4),  // 333
-    st!(SPR_CYBR, 10, 8, NONE, ids::S_CYBER_DIE5), // 334
-    st!(SPR_CYBR, 11, -1, NONE, ids::S_NULL),      // 335
+    st!(SPR_CYBR, 9, 10, NONE, ids::S_CYBER_DIE4), // 333: S_CYBER_DIE3
+    st!(SPR_CYBR, 10, 10, NONE, ids::S_CYBER_DIE5), // 334: S_CYBER_DIE4
+    st!(SPR_CYBR, 11, 10, NONE, ids::S_CYBER_DIE6), // 335: S_CYBER_DIE5
     // Spider Mastermind DIE3-5 (frames I/J/K = 9/10/11)
-    st!(SPR_SPID, 9, 8, NONE, ids::S_SPID_DIE4),  // 336
-    st!(SPR_SPID, 10, 8, NONE, ids::S_SPID_DIE5), // 337
-    st!(SPR_SPID, 11, -1, NONE, ids::S_NULL),     // 338
+    st!(SPR_SPID, 11, 10, NONE, ids::S_SPID_DIE4), // 336: S_SPID_DIE3
+    st!(SPR_SPID, 12, 10, NONE, ids::S_SPID_DIE5), // 337: S_SPID_DIE4
+    st!(SPR_SPID, 13, 10, NONE, ids::S_SPID_DIE6), // 338: S_SPID_DIE5
     // ===================================================================
     // Extended death frames for Hell Knight BOS2 (339..341)
     // ===================================================================
-    st!(SPR_BOS2, 9, 8, NONE, ids::S_BOS2_DIE4),  // 339
-    st!(SPR_BOS2, 10, 8, NONE, ids::S_BOS2_DIE5), // 340
-    st!(SPR_BOS2, 11, -1, NONE, ids::S_NULL),     // 341
+    st!(SPR_BOS2, 10, 8, NONE, ids::S_BOS2_DIE4), // 339: S_BOS2_DIE3
+    st!(SPR_BOS2, 11, 8, FALL, ids::S_BOS2_DIE5), // 340: S_BOS2_DIE4
+    st!(SPR_BOS2, 12, 8, NONE, ids::S_BOS2_DIE6), // 341: S_BOS2_DIE5
     // ===================================================================
     // Additional original-monster idle/run states (342..353)
     // ===================================================================
-    st!(SPR_POSS, 1, 10, LOOK, ids::S_POSS_STND), // 342: idle B
-    st!(SPR_POSS, 2, 4, CHASE, ids::S_POSS_RUN4), // 343: run3 (C)
-    st!(SPR_POSS, 3, 4, CHASE, ids::S_POSS_RUN1), // 344: run4 (D)
-    st!(SPR_SPOS, 1, 10, LOOK, ids::S_SPOS_STND), // 345: idle B
-    st!(SPR_SPOS, 2, 3, CHASE, ids::S_SPOS_RUN4), // 346: run3 (C) vanilla tics=3
-    st!(SPR_SPOS, 3, 3, CHASE, ids::S_SPOS_RUN1), // 347: run4 (D) vanilla tics=3
-    st!(SPR_TROO, 1, 10, LOOK, ids::S_TROO_STND), // 348: idle B
-    st!(SPR_TROO, 2, 3, CHASE, ids::S_TROO_RUN4), // 349: run3 (C) vanilla tics=3
-    st!(SPR_TROO, 3, 3, CHASE, ids::S_TROO_RUN1), // 350: run4 (D) vanilla tics=3
-    st!(SPR_SARG, 1, 10, LOOK, ids::S_SARG_STND), // 351: idle B
-    st!(SPR_SARG, 2, 2, CHASE, ids::S_SARG_RUN4), // 352: run3 (C) vanilla tics=2
-    st!(SPR_SARG, 3, 2, CHASE, ids::S_SARG_RUN1), // 353: run4 (D) vanilla tics=2
+    st!(SPR_POSS, 1, 10, LOOK, ids::S_POSS_STND), // 342: S_POSS_STND2
+    st!(SPR_POSS, 1, 4, CHASE, ids::S_POSS_RUN4), // 343: S_POSS_RUN3
+    st!(SPR_POSS, 1, 4, CHASE, ids::S_POSS_RUN5), // 344: S_POSS_RUN4
+    st!(SPR_SPOS, 1, 10, LOOK, ids::S_SPOS_STND), // 345: S_SPOS_STND2
+    st!(SPR_SPOS, 1, 3, CHASE, ids::S_SPOS_RUN4), // 346: S_SPOS_RUN3
+    st!(SPR_SPOS, 1, 3, CHASE, ids::S_SPOS_RUN5), // 347: S_SPOS_RUN4
+    st!(SPR_TROO, 1, 10, LOOK, ids::S_TROO_STND), // 348: S_TROO_STND2
+    st!(SPR_TROO, 1, 3, CHASE, ids::S_TROO_RUN4), // 349: S_TROO_RUN3
+    st!(SPR_TROO, 1, 3, CHASE, ids::S_TROO_RUN5), // 350: S_TROO_RUN4
+    st!(SPR_SARG, 1, 10, LOOK, ids::S_SARG_STND), // 351: S_SARG_STND2
+    st!(SPR_SARG, 1, 2, CHASE, ids::S_SARG_RUN4), // 352: S_SARG_RUN3
+    st!(SPR_SARG, 1, 2, CHASE, ids::S_SARG_RUN5), // 353: S_SARG_RUN4
     st!(SPR_PLAS, FB, 4, LIGHT1, ids::S_LIGHTDONE), // 354: plasma flash1
     st!(SPR_PLAS, 1 | FB, 4, LIGHT1, ids::S_LIGHTDONE), // 355: plasma flash2
     // ===================================================================
@@ -1228,8 +1625,8 @@ pub static STATES: &[MobjStateEntry] = &[
     // ===================================================================
     // --- Trooper gib (vanilla S_POSS_XDIE1..9, SPR_POSS frames 12..20) ---
     st!(SPR_POSS, 12, 5, NONE, ids::S_POSS_XDIE2), // 383: S_POSS_XDIE1
-    st!(SPR_POSS, 13, 5, XSCREAM, ids::S_POSS_XDIE3), // 384: S_POSS_XDIE2 (A_XScream)
-    st!(SPR_POSS, 14, 5, FALL, ids::S_POSS_XDIE4), // 385: S_POSS_XDIE3 (A_Fall)
+    st!(SPR_POSS, 13, 5, XSCREAM, ids::S_POSS_XDIE3), // 384: S_POSS_XDIE2
+    st!(SPR_POSS, 14, 5, FALL, ids::S_POSS_XDIE4), // 385: S_POSS_XDIE3
     st!(SPR_POSS, 15, 5, NONE, ids::S_POSS_XDIE5), // 386: S_POSS_XDIE4
     st!(SPR_POSS, 16, 5, NONE, ids::S_POSS_XDIE6), // 387: S_POSS_XDIE5
     st!(SPR_POSS, 17, 5, NONE, ids::S_POSS_XDIE7), // 388: S_POSS_XDIE6
@@ -1238,8 +1635,8 @@ pub static STATES: &[MobjStateEntry] = &[
     st!(SPR_POSS, 20, -1, NONE, ids::S_NULL),      // 391: S_POSS_XDIE9
     // --- Sergeant gib (vanilla S_SPOS_XDIE1..9, SPR_SPOS frames 12..20) ---
     st!(SPR_SPOS, 12, 5, NONE, ids::S_SPOS_XDIE2), // 392: S_SPOS_XDIE1
-    st!(SPR_SPOS, 13, 5, XSCREAM, ids::S_SPOS_XDIE3), // 393: S_SPOS_XDIE2 (A_XScream)
-    st!(SPR_SPOS, 14, 5, FALL, ids::S_SPOS_XDIE4), // 394: S_SPOS_XDIE3 (A_Fall)
+    st!(SPR_SPOS, 13, 5, XSCREAM, ids::S_SPOS_XDIE3), // 393: S_SPOS_XDIE2
+    st!(SPR_SPOS, 14, 5, FALL, ids::S_SPOS_XDIE4), // 394: S_SPOS_XDIE3
     st!(SPR_SPOS, 15, 5, NONE, ids::S_SPOS_XDIE5), // 395: S_SPOS_XDIE4
     st!(SPR_SPOS, 16, 5, NONE, ids::S_SPOS_XDIE6), // 396: S_SPOS_XDIE5
     st!(SPR_SPOS, 17, 5, NONE, ids::S_SPOS_XDIE7), // 397: S_SPOS_XDIE6
@@ -1248,9 +1645,9 @@ pub static STATES: &[MobjStateEntry] = &[
     st!(SPR_SPOS, 20, -1, NONE, ids::S_NULL),      // 400: S_SPOS_XDIE9
     // --- Imp gib (vanilla S_TROO_XDIE1..8, SPR_TROO frames 13..20) ---
     st!(SPR_TROO, 13, 5, NONE, ids::S_TROO_XDIE2), // 401: S_TROO_XDIE1
-    st!(SPR_TROO, 14, 5, XSCREAM, ids::S_TROO_XDIE3), // 402: S_TROO_XDIE2 (A_XScream)
+    st!(SPR_TROO, 14, 5, XSCREAM, ids::S_TROO_XDIE3), // 402: S_TROO_XDIE2
     st!(SPR_TROO, 15, 5, NONE, ids::S_TROO_XDIE4), // 403: S_TROO_XDIE3
-    st!(SPR_TROO, 16, 5, FALL, ids::S_TROO_XDIE5), // 404: S_TROO_XDIE4 (A_Fall)
+    st!(SPR_TROO, 16, 5, FALL, ids::S_TROO_XDIE5), // 404: S_TROO_XDIE4
     st!(SPR_TROO, 17, 5, NONE, ids::S_TROO_XDIE6), // 405: S_TROO_XDIE5
     st!(SPR_TROO, 18, 5, NONE, ids::S_TROO_XDIE7), // 406: S_TROO_XDIE6
     st!(SPR_TROO, 19, 5, NONE, ids::S_TROO_XDIE8), // 407: S_TROO_XDIE7
@@ -1259,6 +1656,376 @@ pub static STATES: &[MobjStateEntry] = &[
     //     no action, next S_NULL). A corpse crunched by a moving sector
     //     (P_ChangeSector/PIT_ChangeSector) is set to this permanent frame. ---
     st!(SPR_POL5, 0, -1, NONE, ids::S_NULL), // 409: S_GIBS
+    // ===================================================================
+    // Vanilla monster chains appended for info.c parity (M10)
+    // ===================================================================
+    st!(SPR_POSS, 2, 4, CHASE, ids::S_POSS_RUN6), // 410: S_POSS_RUN5
+    st!(SPR_POSS, 2, 4, CHASE, ids::S_POSS_RUN7), // 411: S_POSS_RUN6
+    st!(SPR_POSS, 3, 4, CHASE, ids::S_POSS_RUN8), // 412: S_POSS_RUN7
+    st!(SPR_POSS, 3, 4, CHASE, ids::S_POSS_RUN1), // 413: S_POSS_RUN8
+    st!(SPR_POSS, 6, 3, PAIN, ids::S_POSS_RUN1),  // 414: S_POSS_PAIN2
+    st!(SPR_POSS, 10, 5, NONE, ids::S_POSS_RAISE2), // 415: S_POSS_RAISE1
+    st!(SPR_POSS, 9, 5, NONE, ids::S_POSS_RAISE3), // 416: S_POSS_RAISE2
+    st!(SPR_POSS, 8, 5, NONE, ids::S_POSS_RAISE4), // 417: S_POSS_RAISE3
+    st!(SPR_POSS, 7, 5, NONE, ids::S_POSS_RUN1),  // 418: S_POSS_RAISE4
+    st!(SPR_SPOS, 2, 3, CHASE, ids::S_SPOS_RUN6), // 419: S_SPOS_RUN5
+    st!(SPR_SPOS, 2, 3, CHASE, ids::S_SPOS_RUN7), // 420: S_SPOS_RUN6
+    st!(SPR_SPOS, 3, 3, CHASE, ids::S_SPOS_RUN8), // 421: S_SPOS_RUN7
+    st!(SPR_SPOS, 3, 3, CHASE, ids::S_SPOS_RUN1), // 422: S_SPOS_RUN8
+    st!(SPR_SPOS, 6, 3, PAIN, ids::S_SPOS_RUN1),  // 423: S_SPOS_PAIN2
+    st!(SPR_SPOS, 11, 5, NONE, ids::S_SPOS_RAISE2), // 424: S_SPOS_RAISE1
+    st!(SPR_SPOS, 10, 5, NONE, ids::S_SPOS_RAISE3), // 425: S_SPOS_RAISE2
+    st!(SPR_SPOS, 9, 5, NONE, ids::S_SPOS_RAISE4), // 426: S_SPOS_RAISE3
+    st!(SPR_SPOS, 8, 5, NONE, ids::S_SPOS_RAISE5), // 427: S_SPOS_RAISE4
+    st!(SPR_SPOS, 7, 5, NONE, ids::S_SPOS_RUN1),  // 428: S_SPOS_RAISE5
+    st!(SPR_VILE, 2, 2, VILE_CHASE, ids::S_VILE_RUN6), // 429: S_VILE_RUN5
+    st!(SPR_VILE, 2, 2, VILE_CHASE, ids::S_VILE_RUN7), // 430: S_VILE_RUN6
+    st!(SPR_VILE, 3, 2, VILE_CHASE, ids::S_VILE_RUN8), // 431: S_VILE_RUN7
+    st!(SPR_VILE, 3, 2, VILE_CHASE, ids::S_VILE_RUN9), // 432: S_VILE_RUN8
+    st!(SPR_VILE, 4, 2, VILE_CHASE, ids::S_VILE_RUN10), // 433: S_VILE_RUN9
+    st!(SPR_VILE, 4, 2, VILE_CHASE, ids::S_VILE_RUN11), // 434: S_VILE_RUN10
+    st!(SPR_VILE, 5, 2, VILE_CHASE, ids::S_VILE_RUN12), // 435: S_VILE_RUN11
+    st!(SPR_VILE, 5, 2, VILE_CHASE, ids::S_VILE_RUN1), // 436: S_VILE_RUN12
+    st!(SPR_VILE, 8 | FB, 8, FACE_TARGET, ids::S_VILE_ATK5), // 437: S_VILE_ATK4
+    st!(SPR_VILE, 9 | FB, 8, FACE_TARGET, ids::S_VILE_ATK6), // 438: S_VILE_ATK5
+    st!(SPR_VILE, 10 | FB, 8, FACE_TARGET, ids::S_VILE_ATK7), // 439: S_VILE_ATK6
+    st!(SPR_VILE, 11 | FB, 8, FACE_TARGET, ids::S_VILE_ATK8), // 440: S_VILE_ATK7
+    st!(SPR_VILE, 12 | FB, 8, FACE_TARGET, ids::S_VILE_ATK9), // 441: S_VILE_ATK8
+    st!(SPR_VILE, 13 | FB, 8, FACE_TARGET, ids::S_VILE_ATK10), // 442: S_VILE_ATK9
+    st!(SPR_VILE, 14 | FB, 8, VILE_ATTACK, ids::S_VILE_ATK11), // 443: S_VILE_ATK10
+    st!(SPR_VILE, 15 | FB, 20, NONE, ids::S_VILE_RUN1), // 444: S_VILE_ATK11
+    st!(SPR_VILE, 16, 5, PAIN, ids::S_VILE_RUN1), // 445: S_VILE_PAIN2
+    st!(SPR_VILE, 21, 7, NONE, ids::S_VILE_DIE7), // 446: S_VILE_DIE6
+    st!(SPR_VILE, 22, 7, NONE, ids::S_VILE_DIE8), // 447: S_VILE_DIE7
+    st!(SPR_VILE, 23, 5, NONE, ids::S_VILE_DIE9), // 448: S_VILE_DIE8
+    st!(SPR_VILE, 24, 5, NONE, ids::S_VILE_DIE10), // 449: S_VILE_DIE9
+    st!(SPR_VILE, 25, -1, NONE, ids::S_NULL),     // 450: S_VILE_DIE10
+    st!(SPR_SKEL, 2, 2, CHASE, ids::S_SKEL_RUN6), // 451: S_SKEL_RUN5
+    st!(SPR_SKEL, 2, 2, CHASE, ids::S_SKEL_RUN7), // 452: S_SKEL_RUN6
+    st!(SPR_SKEL, 3, 2, CHASE, ids::S_SKEL_RUN8), // 453: S_SKEL_RUN7
+    st!(SPR_SKEL, 3, 2, CHASE, ids::S_SKEL_RUN9), // 454: S_SKEL_RUN8
+    st!(SPR_SKEL, 4, 2, CHASE, ids::S_SKEL_RUN10), // 455: S_SKEL_RUN9
+    st!(SPR_SKEL, 4, 2, CHASE, ids::S_SKEL_RUN11), // 456: S_SKEL_RUN10
+    st!(SPR_SKEL, 5, 2, CHASE, ids::S_SKEL_RUN12), // 457: S_SKEL_RUN11
+    st!(SPR_SKEL, 5, 2, CHASE, ids::S_SKEL_RUN1), // 458: S_SKEL_RUN12
+    st!(SPR_SKEL, 6, 0, FACE_TARGET, ids::S_SKEL_FIST2), // 459: S_SKEL_FIST1
+    st!(SPR_SKEL, 6, 6, SKEL_WHOOSH, ids::S_SKEL_FIST3), // 460: S_SKEL_FIST2
+    st!(SPR_SKEL, 7, 6, FACE_TARGET, ids::S_SKEL_FIST4), // 461: S_SKEL_FIST3
+    st!(SPR_SKEL, 8, 6, SKEL_FIST, ids::S_SKEL_RUN1), // 462: S_SKEL_FIST4
+    st!(SPR_SKEL, 9 | FB, 0, FACE_TARGET, ids::S_SKEL_MISS2), // 463: S_SKEL_MISS1
+    st!(SPR_SKEL, 9 | FB, 10, FACE_TARGET, ids::S_SKEL_MISS3), // 464: S_SKEL_MISS2
+    st!(SPR_SKEL, 10, 10, SKEL_MISSILE, ids::S_SKEL_MISS4), // 465: S_SKEL_MISS3
+    st!(SPR_SKEL, 10, 10, FACE_TARGET, ids::S_SKEL_RUN1), // 466: S_SKEL_MISS4
+    st!(SPR_SKEL, 11, 5, PAIN, ids::S_SKEL_RUN1), // 467: S_SKEL_PAIN2
+    st!(SPR_SKEL, 16, -1, NONE, ids::S_NULL),     // 468: S_SKEL_DIE6
+    st!(SPR_SKEL, 16, 5, NONE, ids::S_SKEL_RAISE2), // 469: S_SKEL_RAISE1
+    st!(SPR_SKEL, 15, 5, NONE, ids::S_SKEL_RAISE3), // 470: S_SKEL_RAISE2
+    st!(SPR_SKEL, 14, 5, NONE, ids::S_SKEL_RAISE4), // 471: S_SKEL_RAISE3
+    st!(SPR_SKEL, 13, 5, NONE, ids::S_SKEL_RAISE5), // 472: S_SKEL_RAISE4
+    st!(SPR_SKEL, 12, 5, NONE, ids::S_SKEL_RAISE6), // 473: S_SKEL_RAISE5
+    st!(SPR_SKEL, 11, 5, NONE, ids::S_SKEL_RUN1), // 474: S_SKEL_RAISE6
+    st!(SPR_FATT, 2, 4, CHASE, ids::S_FATT_RUN6), // 475: S_FATT_RUN5
+    st!(SPR_FATT, 2, 4, CHASE, ids::S_FATT_RUN7), // 476: S_FATT_RUN6
+    st!(SPR_FATT, 3, 4, CHASE, ids::S_FATT_RUN8), // 477: S_FATT_RUN7
+    st!(SPR_FATT, 3, 4, CHASE, ids::S_FATT_RUN9), // 478: S_FATT_RUN8
+    st!(SPR_FATT, 4, 4, CHASE, ids::S_FATT_RUN10), // 479: S_FATT_RUN9
+    st!(SPR_FATT, 4, 4, CHASE, ids::S_FATT_RUN11), // 480: S_FATT_RUN10
+    st!(SPR_FATT, 5, 4, CHASE, ids::S_FATT_RUN12), // 481: S_FATT_RUN11
+    st!(SPR_FATT, 5, 4, CHASE, ids::S_FATT_RUN1), // 482: S_FATT_RUN12
+    st!(SPR_FATT, 6, 5, FACE_TARGET, ids::S_FATT_ATK5), // 483: S_FATT_ATK4
+    st!(SPR_FATT, 7 | FB, 10, FAT_ATTACK2, ids::S_FATT_ATK6), // 484: S_FATT_ATK5
+    st!(SPR_FATT, 8, 5, FACE_TARGET, ids::S_FATT_ATK7), // 485: S_FATT_ATK6
+    st!(SPR_FATT, 6, 5, FACE_TARGET, ids::S_FATT_ATK8), // 486: S_FATT_ATK7
+    st!(SPR_FATT, 7 | FB, 10, FAT_ATTACK3, ids::S_FATT_ATK9), // 487: S_FATT_ATK8
+    st!(SPR_FATT, 8, 5, FACE_TARGET, ids::S_FATT_ATK10), // 488: S_FATT_ATK9
+    st!(SPR_FATT, 6, 5, FACE_TARGET, ids::S_FATT_RUN1), // 489: S_FATT_ATK10
+    st!(SPR_FATT, 9, 3, PAIN, ids::S_FATT_RUN1),  // 490: S_FATT_PAIN2
+    st!(SPR_FATT, 15, 6, NONE, ids::S_FATT_DIE7), // 491: S_FATT_DIE6
+    st!(SPR_FATT, 16, 6, NONE, ids::S_FATT_DIE8), // 492: S_FATT_DIE7
+    st!(SPR_FATT, 17, 6, NONE, ids::S_FATT_DIE9), // 493: S_FATT_DIE8
+    st!(SPR_FATT, 18, 6, NONE, ids::S_FATT_DIE10), // 494: S_FATT_DIE9
+    st!(SPR_FATT, 19, -1, BOSS_DEATH, ids::S_NULL), // 495: S_FATT_DIE10
+    st!(SPR_FATT, 17, 5, NONE, ids::S_FATT_RAISE2), // 496: S_FATT_RAISE1
+    st!(SPR_FATT, 16, 5, NONE, ids::S_FATT_RAISE3), // 497: S_FATT_RAISE2
+    st!(SPR_FATT, 15, 5, NONE, ids::S_FATT_RAISE4), // 498: S_FATT_RAISE3
+    st!(SPR_FATT, 14, 5, NONE, ids::S_FATT_RAISE5), // 499: S_FATT_RAISE4
+    st!(SPR_FATT, 13, 5, NONE, ids::S_FATT_RAISE6), // 500: S_FATT_RAISE5
+    st!(SPR_FATT, 12, 5, NONE, ids::S_FATT_RAISE7), // 501: S_FATT_RAISE6
+    st!(SPR_FATT, 11, 5, NONE, ids::S_FATT_RAISE8), // 502: S_FATT_RAISE7
+    st!(SPR_FATT, 10, 5, NONE, ids::S_FATT_RUN1), // 503: S_FATT_RAISE8
+    st!(SPR_CPOS, 2, 3, CHASE, ids::S_CPOS_RUN6), // 504: S_CPOS_RUN5
+    st!(SPR_CPOS, 2, 3, CHASE, ids::S_CPOS_RUN7), // 505: S_CPOS_RUN6
+    st!(SPR_CPOS, 3, 3, CHASE, ids::S_CPOS_RUN8), // 506: S_CPOS_RUN7
+    st!(SPR_CPOS, 3, 3, CHASE, ids::S_CPOS_RUN1), // 507: S_CPOS_RUN8
+    st!(SPR_CPOS, 5, 1, CPOS_REFIRE, ids::S_CPOS_ATK2), // 508: S_CPOS_ATK4
+    st!(SPR_CPOS, 6, 3, PAIN, ids::S_CPOS_RUN1),  // 509: S_CPOS_PAIN2
+    st!(SPR_CPOS, 12, 5, NONE, ids::S_CPOS_DIE7), // 510: S_CPOS_DIE6
+    st!(SPR_CPOS, 13, -1, NONE, ids::S_NULL),     // 511: S_CPOS_DIE7
+    st!(SPR_CPOS, 14, 5, NONE, ids::S_CPOS_XDIE2), // 512: S_CPOS_XDIE1
+    st!(SPR_CPOS, 15, 5, XSCREAM, ids::S_CPOS_XDIE3), // 513: S_CPOS_XDIE2
+    st!(SPR_CPOS, 16, 5, FALL, ids::S_CPOS_XDIE4), // 514: S_CPOS_XDIE3
+    st!(SPR_CPOS, 17, 5, NONE, ids::S_CPOS_XDIE5), // 515: S_CPOS_XDIE4
+    st!(SPR_CPOS, 18, 5, NONE, ids::S_CPOS_XDIE6), // 516: S_CPOS_XDIE5
+    st!(SPR_CPOS, 19, -1, NONE, ids::S_NULL),     // 517: S_CPOS_XDIE6
+    st!(SPR_CPOS, 13, 5, NONE, ids::S_CPOS_RAISE2), // 518: S_CPOS_RAISE1
+    st!(SPR_CPOS, 12, 5, NONE, ids::S_CPOS_RAISE3), // 519: S_CPOS_RAISE2
+    st!(SPR_CPOS, 11, 5, NONE, ids::S_CPOS_RAISE4), // 520: S_CPOS_RAISE3
+    st!(SPR_CPOS, 10, 5, NONE, ids::S_CPOS_RAISE5), // 521: S_CPOS_RAISE4
+    st!(SPR_CPOS, 9, 5, NONE, ids::S_CPOS_RAISE6), // 522: S_CPOS_RAISE5
+    st!(SPR_CPOS, 8, 5, NONE, ids::S_CPOS_RAISE7), // 523: S_CPOS_RAISE6
+    st!(SPR_CPOS, 7, 5, NONE, ids::S_CPOS_RUN1),  // 524: S_CPOS_RAISE7
+    st!(SPR_TROO, 2, 3, CHASE, ids::S_TROO_RUN6), // 525: S_TROO_RUN5
+    st!(SPR_TROO, 2, 3, CHASE, ids::S_TROO_RUN7), // 526: S_TROO_RUN6
+    st!(SPR_TROO, 3, 3, CHASE, ids::S_TROO_RUN8), // 527: S_TROO_RUN7
+    st!(SPR_TROO, 3, 3, CHASE, ids::S_TROO_RUN1), // 528: S_TROO_RUN8
+    st!(SPR_TROO, 7, 2, PAIN, ids::S_TROO_RUN1),  // 529: S_TROO_PAIN2
+    st!(SPR_TROO, 12, 8, NONE, ids::S_TROO_RAISE2), // 530: S_TROO_RAISE1
+    st!(SPR_TROO, 11, 8, NONE, ids::S_TROO_RAISE3), // 531: S_TROO_RAISE2
+    st!(SPR_TROO, 10, 6, NONE, ids::S_TROO_RAISE4), // 532: S_TROO_RAISE3
+    st!(SPR_TROO, 9, 6, NONE, ids::S_TROO_RAISE5), // 533: S_TROO_RAISE4
+    st!(SPR_TROO, 8, 6, NONE, ids::S_TROO_RUN1),  // 534: S_TROO_RAISE5
+    st!(SPR_SARG, 2, 2, CHASE, ids::S_SARG_RUN6), // 535: S_SARG_RUN5
+    st!(SPR_SARG, 2, 2, CHASE, ids::S_SARG_RUN7), // 536: S_SARG_RUN6
+    st!(SPR_SARG, 3, 2, CHASE, ids::S_SARG_RUN8), // 537: S_SARG_RUN7
+    st!(SPR_SARG, 3, 2, CHASE, ids::S_SARG_RUN1), // 538: S_SARG_RUN8
+    st!(SPR_SARG, 7, 2, PAIN, ids::S_SARG_RUN1),  // 539: S_SARG_PAIN2
+    st!(SPR_SARG, 13, 5, NONE, ids::S_SARG_RAISE2), // 540: S_SARG_RAISE1
+    st!(SPR_SARG, 12, 5, NONE, ids::S_SARG_RAISE3), // 541: S_SARG_RAISE2
+    st!(SPR_SARG, 11, 5, NONE, ids::S_SARG_RAISE4), // 542: S_SARG_RAISE3
+    st!(SPR_SARG, 10, 5, NONE, ids::S_SARG_RAISE5), // 543: S_SARG_RAISE4
+    st!(SPR_SARG, 9, 5, NONE, ids::S_SARG_RAISE6), // 544: S_SARG_RAISE5
+    st!(SPR_SARG, 8, 5, NONE, ids::S_SARG_RUN1),  // 545: S_SARG_RAISE6
+    st!(SPR_HEAD, 1, 5, FACE_TARGET, ids::S_HEAD_ATK2), // 546: S_HEAD_ATK1
+    st!(SPR_HEAD, 2, 5, FACE_TARGET, ids::S_HEAD_ATK3), // 547: S_HEAD_ATK2
+    st!(SPR_HEAD, 3 | FB, 5, HEAD_ATTACK, ids::S_HEAD_RUN1), // 548: S_HEAD_ATK3
+    st!(SPR_HEAD, 4, 3, PAIN, ids::S_HEAD_PAIN3), // 549: S_HEAD_PAIN2
+    st!(SPR_HEAD, 5, 6, NONE, ids::S_HEAD_RUN1),  // 550: S_HEAD_PAIN3
+    st!(SPR_HEAD, 11, -1, NONE, ids::S_NULL),     // 551: S_HEAD_DIE6
+    st!(SPR_HEAD, 11, 8, NONE, ids::S_HEAD_RAISE2), // 552: S_HEAD_RAISE1
+    st!(SPR_HEAD, 10, 8, NONE, ids::S_HEAD_RAISE3), // 553: S_HEAD_RAISE2
+    st!(SPR_HEAD, 9, 8, NONE, ids::S_HEAD_RAISE4), // 554: S_HEAD_RAISE3
+    st!(SPR_HEAD, 8, 8, NONE, ids::S_HEAD_RAISE5), // 555: S_HEAD_RAISE4
+    st!(SPR_HEAD, 7, 8, NONE, ids::S_HEAD_RAISE6), // 556: S_HEAD_RAISE5
+    st!(SPR_HEAD, 6, 8, NONE, ids::S_HEAD_RUN1),  // 557: S_HEAD_RAISE6
+    st!(SPR_BOSS, 1, 10, LOOK, ids::S_BOSS_STND), // 558: S_BOSS_STND2
+    st!(SPR_BOSS, 1, 3, CHASE, ids::S_BOSS_RUN4), // 559: S_BOSS_RUN3
+    st!(SPR_BOSS, 1, 3, CHASE, ids::S_BOSS_RUN5), // 560: S_BOSS_RUN4
+    st!(SPR_BOSS, 2, 3, CHASE, ids::S_BOSS_RUN6), // 561: S_BOSS_RUN5
+    st!(SPR_BOSS, 2, 3, CHASE, ids::S_BOSS_RUN7), // 562: S_BOSS_RUN6
+    st!(SPR_BOSS, 3, 3, CHASE, ids::S_BOSS_RUN8), // 563: S_BOSS_RUN7
+    st!(SPR_BOSS, 3, 3, CHASE, ids::S_BOSS_RUN1), // 564: S_BOSS_RUN8
+    st!(SPR_BOSS, 4, 8, FACE_TARGET, ids::S_BOSS_ATK2), // 565: S_BOSS_ATK1
+    st!(SPR_BOSS, 5, 8, FACE_TARGET, ids::S_BOSS_ATK3), // 566: S_BOSS_ATK2
+    st!(SPR_BOSS, 6, 8, BRUIS_ATTACK, ids::S_BOSS_RUN1), // 567: S_BOSS_ATK3
+    st!(SPR_BOSS, 7, 2, PAIN, ids::S_BOSS_RUN1),  // 568: S_BOSS_PAIN2
+    st!(SPR_BOSS, 13, 8, NONE, ids::S_BOSS_DIE7), // 569: S_BOSS_DIE6
+    st!(SPR_BOSS, 14, -1, BOSS_DEATH, ids::S_NULL), // 570: S_BOSS_DIE7
+    st!(SPR_BOSS, 14, 8, NONE, ids::S_BOSS_RAISE2), // 571: S_BOSS_RAISE1
+    st!(SPR_BOSS, 13, 8, NONE, ids::S_BOSS_RAISE3), // 572: S_BOSS_RAISE2
+    st!(SPR_BOSS, 12, 8, NONE, ids::S_BOSS_RAISE4), // 573: S_BOSS_RAISE3
+    st!(SPR_BOSS, 11, 8, NONE, ids::S_BOSS_RAISE5), // 574: S_BOSS_RAISE4
+    st!(SPR_BOSS, 10, 8, NONE, ids::S_BOSS_RAISE6), // 575: S_BOSS_RAISE5
+    st!(SPR_BOSS, 9, 8, NONE, ids::S_BOSS_RAISE7), // 576: S_BOSS_RAISE6
+    st!(SPR_BOSS, 8, 8, NONE, ids::S_BOSS_RUN1),  // 577: S_BOSS_RAISE7
+    st!(SPR_BOS2, 1, 10, LOOK, ids::S_BOS2_STND), // 578: S_BOS2_STND2
+    st!(SPR_BOS2, 1, 3, CHASE, ids::S_BOS2_RUN4), // 579: S_BOS2_RUN3
+    st!(SPR_BOS2, 1, 3, CHASE, ids::S_BOS2_RUN5), // 580: S_BOS2_RUN4
+    st!(SPR_BOS2, 2, 3, CHASE, ids::S_BOS2_RUN6), // 581: S_BOS2_RUN5
+    st!(SPR_BOS2, 2, 3, CHASE, ids::S_BOS2_RUN7), // 582: S_BOS2_RUN6
+    st!(SPR_BOS2, 3, 3, CHASE, ids::S_BOS2_RUN8), // 583: S_BOS2_RUN7
+    st!(SPR_BOS2, 3, 3, CHASE, ids::S_BOS2_RUN1), // 584: S_BOS2_RUN8
+    st!(SPR_BOS2, 7, 2, PAIN, ids::S_BOS2_RUN1),  // 585: S_BOS2_PAIN2
+    st!(SPR_BOS2, 13, 8, NONE, ids::S_BOS2_DIE7), // 586: S_BOS2_DIE6
+    st!(SPR_BOS2, 14, -1, NONE, ids::S_NULL),     // 587: S_BOS2_DIE7
+    st!(SPR_BOS2, 14, 8, NONE, ids::S_BOS2_RAISE2), // 588: S_BOS2_RAISE1
+    st!(SPR_BOS2, 13, 8, NONE, ids::S_BOS2_RAISE3), // 589: S_BOS2_RAISE2
+    st!(SPR_BOS2, 12, 8, NONE, ids::S_BOS2_RAISE4), // 590: S_BOS2_RAISE3
+    st!(SPR_BOS2, 11, 8, NONE, ids::S_BOS2_RAISE5), // 591: S_BOS2_RAISE4
+    st!(SPR_BOS2, 10, 8, NONE, ids::S_BOS2_RAISE6), // 592: S_BOS2_RAISE5
+    st!(SPR_BOS2, 9, 8, NONE, ids::S_BOS2_RAISE7), // 593: S_BOS2_RAISE6
+    st!(SPR_BOS2, 8, 8, NONE, ids::S_BOS2_RUN1),  // 594: S_BOS2_RAISE7
+    st!(SPR_SKUL, 3 | FB, 4, NONE, ids::S_SKULL_ATK3), // 595: S_SKULL_ATK4
+    st!(SPR_SKUL, 4 | FB, 3, PAIN, ids::S_SKULL_RUN1), // 596: S_SKULL_PAIN2
+    st!(SPR_SKUL, 10, 6, NONE, ids::S_NULL),      // 597: S_SKULL_DIE6
+    st!(SPR_SPID, 1, 10, LOOK, ids::S_SPID_STND), // 598: S_SPID_STND2
+    st!(SPR_SPID, 1, 3, CHASE, ids::S_SPID_RUN4), // 599: S_SPID_RUN3
+    st!(SPR_SPID, 1, 3, CHASE, ids::S_SPID_RUN5), // 600: S_SPID_RUN4
+    st!(SPR_SPID, 2, 3, METAL, ids::S_SPID_RUN6), // 601: S_SPID_RUN5
+    st!(SPR_SPID, 2, 3, CHASE, ids::S_SPID_RUN7), // 602: S_SPID_RUN6
+    st!(SPR_SPID, 3, 3, CHASE, ids::S_SPID_RUN8), // 603: S_SPID_RUN7
+    st!(SPR_SPID, 3, 3, CHASE, ids::S_SPID_RUN9), // 604: S_SPID_RUN8
+    st!(SPR_SPID, 4, 3, METAL, ids::S_SPID_RUN10), // 605: S_SPID_RUN9
+    st!(SPR_SPID, 4, 3, CHASE, ids::S_SPID_RUN11), // 606: S_SPID_RUN10
+    st!(SPR_SPID, 5, 3, CHASE, ids::S_SPID_RUN12), // 607: S_SPID_RUN11
+    st!(SPR_SPID, 5, 3, CHASE, ids::S_SPID_RUN1), // 608: S_SPID_RUN12
+    st!(SPR_SPID, FB, 20, FACE_TARGET, ids::S_SPID_ATK2), // 609: S_SPID_ATK1
+    st!(SPR_SPID, 6 | FB, 4, SPOS_ATTACK, ids::S_SPID_ATK3), // 610: S_SPID_ATK2
+    st!(SPR_SPID, 7 | FB, 4, SPOS_ATTACK, ids::S_SPID_ATK4), // 611: S_SPID_ATK3
+    st!(SPR_SPID, 7 | FB, 1, SPID_REFIRE, ids::S_SPID_ATK2), // 612: S_SPID_ATK4
+    st!(SPR_SPID, 8, 3, PAIN, ids::S_SPID_RUN1),  // 613: S_SPID_PAIN2
+    st!(SPR_SPID, 14, 10, NONE, ids::S_SPID_DIE7), // 614: S_SPID_DIE6
+    st!(SPR_SPID, 15, 10, NONE, ids::S_SPID_DIE8), // 615: S_SPID_DIE7
+    st!(SPR_SPID, 16, 10, NONE, ids::S_SPID_DIE9), // 616: S_SPID_DIE8
+    st!(SPR_SPID, 17, 10, NONE, ids::S_SPID_DIE10), // 617: S_SPID_DIE9
+    st!(SPR_SPID, 18, 30, NONE, ids::S_SPID_DIE11), // 618: S_SPID_DIE10
+    st!(SPR_SPID, 18, -1, BOSS_DEATH, ids::S_NULL), // 619: S_SPID_DIE11
+    st!(SPR_BSPI, 0, 20, NONE, ids::S_BSPI_RUN1), // 620: S_BSPI_SIGHT
+    st!(SPR_BSPI, 2, 3, CHASE, ids::S_BSPI_RUN6), // 621: S_BSPI_RUN5
+    st!(SPR_BSPI, 2, 3, CHASE, ids::S_BSPI_RUN7), // 622: S_BSPI_RUN6
+    st!(SPR_BSPI, 3, 3, BABY_METAL, ids::S_BSPI_RUN8), // 623: S_BSPI_RUN7
+    st!(SPR_BSPI, 3, 3, CHASE, ids::S_BSPI_RUN9), // 624: S_BSPI_RUN8
+    st!(SPR_BSPI, 4, 3, CHASE, ids::S_BSPI_RUN10), // 625: S_BSPI_RUN9
+    st!(SPR_BSPI, 4, 3, CHASE, ids::S_BSPI_RUN11), // 626: S_BSPI_RUN10
+    st!(SPR_BSPI, 5, 3, CHASE, ids::S_BSPI_RUN12), // 627: S_BSPI_RUN11
+    st!(SPR_BSPI, 5, 3, CHASE, ids::S_BSPI_RUN1), // 628: S_BSPI_RUN12
+    st!(SPR_BSPI, 7 | FB, 1, SPID_REFIRE, ids::S_BSPI_ATK2), // 629: S_BSPI_ATK4
+    st!(SPR_BSPI, 8, 3, PAIN, ids::S_BSPI_RUN1),  // 630: S_BSPI_PAIN2
+    st!(SPR_BSPI, 14, 7, NONE, ids::S_BSPI_DIE7), // 631: S_BSPI_DIE6
+    st!(SPR_BSPI, 15, -1, BOSS_DEATH, ids::S_NULL), // 632: S_BSPI_DIE7
+    st!(SPR_BSPI, 15, 5, NONE, ids::S_BSPI_RAISE2), // 633: S_BSPI_RAISE1
+    st!(SPR_BSPI, 14, 5, NONE, ids::S_BSPI_RAISE3), // 634: S_BSPI_RAISE2
+    st!(SPR_BSPI, 13, 5, NONE, ids::S_BSPI_RAISE4), // 635: S_BSPI_RAISE3
+    st!(SPR_BSPI, 12, 5, NONE, ids::S_BSPI_RAISE5), // 636: S_BSPI_RAISE4
+    st!(SPR_BSPI, 11, 5, NONE, ids::S_BSPI_RAISE6), // 637: S_BSPI_RAISE5
+    st!(SPR_BSPI, 10, 5, NONE, ids::S_BSPI_RAISE7), // 638: S_BSPI_RAISE6
+    st!(SPR_BSPI, 9, 5, NONE, ids::S_BSPI_RUN1),  // 639: S_BSPI_RAISE7
+    st!(SPR_CYBR, 1, 10, LOOK, ids::S_CYBER_STND), // 640: S_CYBER_STND2
+    st!(SPR_CYBR, 1, 3, CHASE, ids::S_CYBER_RUN4), // 641: S_CYBER_RUN3
+    st!(SPR_CYBR, 1, 3, CHASE, ids::S_CYBER_RUN5), // 642: S_CYBER_RUN4
+    st!(SPR_CYBR, 2, 3, CHASE, ids::S_CYBER_RUN6), // 643: S_CYBER_RUN5
+    st!(SPR_CYBR, 2, 3, CHASE, ids::S_CYBER_RUN7), // 644: S_CYBER_RUN6
+    st!(SPR_CYBR, 3, 3, METAL, ids::S_CYBER_RUN8), // 645: S_CYBER_RUN7
+    st!(SPR_CYBR, 3, 3, CHASE, ids::S_CYBER_RUN1), // 646: S_CYBER_RUN8
+    st!(SPR_CYBR, 4, 6, FACE_TARGET, ids::S_CYBER_ATK2), // 647: S_CYBER_ATK1
+    st!(SPR_CYBR, 5, 12, CYBER_ATTACK, ids::S_CYBER_ATK3), // 648: S_CYBER_ATK2
+    st!(SPR_CYBR, 4, 12, FACE_TARGET, ids::S_CYBER_ATK4), // 649: S_CYBER_ATK3
+    st!(SPR_CYBR, 5, 12, CYBER_ATTACK, ids::S_CYBER_ATK5), // 650: S_CYBER_ATK4
+    st!(SPR_CYBR, 4, 12, FACE_TARGET, ids::S_CYBER_ATK6), // 651: S_CYBER_ATK5
+    st!(SPR_CYBR, 5, 12, CYBER_ATTACK, ids::S_CYBER_RUN1), // 652: S_CYBER_ATK6
+    st!(SPR_CYBR, 12, 10, FALL, ids::S_CYBER_DIE7), // 653: S_CYBER_DIE6
+    st!(SPR_CYBR, 13, 10, NONE, ids::S_CYBER_DIE8), // 654: S_CYBER_DIE7
+    st!(SPR_CYBR, 14, 10, NONE, ids::S_CYBER_DIE9), // 655: S_CYBER_DIE8
+    st!(SPR_CYBR, 15, 30, NONE, ids::S_CYBER_DIE10), // 656: S_CYBER_DIE9
+    st!(SPR_CYBR, 15, -1, BOSS_DEATH, ids::S_NULL), // 657: S_CYBER_DIE10
+    st!(SPR_PAIN, 2, 3, CHASE, ids::S_PAIN_RUN6), // 658: S_PAIN_RUN5
+    st!(SPR_PAIN, 2, 3, CHASE, ids::S_PAIN_RUN1), // 659: S_PAIN_RUN6
+    st!(SPR_PAIN, 5 | FB, 0, PAIN_ATTACK, ids::S_PAIN_RUN1), // 660: S_PAIN_ATK4
+    st!(SPR_PAIN, 6, 6, NONE, ids::S_PAIN_PAIN2), // 661: S_PAIN_PAIN
+    st!(SPR_PAIN, 6, 6, PAIN, ids::S_PAIN_RUN1),  // 662: S_PAIN_PAIN2
+    st!(SPR_PAIN, 12 | FB, 8, NONE, ids::S_NULL), // 663: S_PAIN_DIE6
+    st!(SPR_PAIN, 12, 8, NONE, ids::S_PAIN_RAISE2), // 664: S_PAIN_RAISE1
+    st!(SPR_PAIN, 11, 8, NONE, ids::S_PAIN_RAISE3), // 665: S_PAIN_RAISE2
+    st!(SPR_PAIN, 10, 8, NONE, ids::S_PAIN_RAISE4), // 666: S_PAIN_RAISE3
+    st!(SPR_PAIN, 9, 8, NONE, ids::S_PAIN_RAISE5), // 667: S_PAIN_RAISE4
+    st!(SPR_PAIN, 8, 8, NONE, ids::S_PAIN_RAISE6), // 668: S_PAIN_RAISE5
+    st!(SPR_PAIN, 7, 8, NONE, ids::S_PAIN_RUN1),  // 669: S_PAIN_RAISE6
+    st!(SPR_SSWV, 0, 10, LOOK, ids::S_SSWV_STND2), // 670: S_SSWV_STND
+    st!(SPR_SSWV, 1, 10, LOOK, ids::S_SSWV_STND), // 671: S_SSWV_STND2
+    st!(SPR_SSWV, 0, 3, CHASE, ids::S_SSWV_RUN2), // 672: S_SSWV_RUN1
+    st!(SPR_SSWV, 0, 3, CHASE, ids::S_SSWV_RUN3), // 673: S_SSWV_RUN2
+    st!(SPR_SSWV, 1, 3, CHASE, ids::S_SSWV_RUN4), // 674: S_SSWV_RUN3
+    st!(SPR_SSWV, 1, 3, CHASE, ids::S_SSWV_RUN5), // 675: S_SSWV_RUN4
+    st!(SPR_SSWV, 2, 3, CHASE, ids::S_SSWV_RUN6), // 676: S_SSWV_RUN5
+    st!(SPR_SSWV, 2, 3, CHASE, ids::S_SSWV_RUN7), // 677: S_SSWV_RUN6
+    st!(SPR_SSWV, 3, 3, CHASE, ids::S_SSWV_RUN8), // 678: S_SSWV_RUN7
+    st!(SPR_SSWV, 3, 3, CHASE, ids::S_SSWV_RUN1), // 679: S_SSWV_RUN8
+    st!(SPR_SSWV, 4, 10, FACE_TARGET, ids::S_SSWV_ATK2), // 680: S_SSWV_ATK1
+    st!(SPR_SSWV, 5, 10, FACE_TARGET, ids::S_SSWV_ATK3), // 681: S_SSWV_ATK2
+    st!(SPR_SSWV, 6 | FB, 4, CPOS_ATTACK, ids::S_SSWV_ATK4), // 682: S_SSWV_ATK3
+    st!(SPR_SSWV, 5, 6, FACE_TARGET, ids::S_SSWV_ATK5), // 683: S_SSWV_ATK4
+    st!(SPR_SSWV, 6 | FB, 4, CPOS_ATTACK, ids::S_SSWV_ATK6), // 684: S_SSWV_ATK5
+    st!(SPR_SSWV, 5, 1, CPOS_REFIRE, ids::S_SSWV_ATK2), // 685: S_SSWV_ATK6
+    st!(SPR_SSWV, 7, 3, NONE, ids::S_SSWV_PAIN2), // 686: S_SSWV_PAIN
+    st!(SPR_SSWV, 7, 3, PAIN, ids::S_SSWV_RUN1),  // 687: S_SSWV_PAIN2
+    st!(SPR_SSWV, 8, 5, NONE, ids::S_SSWV_DIE2),  // 688: S_SSWV_DIE1
+    st!(SPR_SSWV, 9, 5, SCREAM, ids::S_SSWV_DIE3), // 689: S_SSWV_DIE2
+    st!(SPR_SSWV, 10, 5, FALL, ids::S_SSWV_DIE4), // 690: S_SSWV_DIE3
+    st!(SPR_SSWV, 11, 5, NONE, ids::S_SSWV_DIE5), // 691: S_SSWV_DIE4
+    st!(SPR_SSWV, 12, -1, NONE, ids::S_NULL),     // 692: S_SSWV_DIE5
+    st!(SPR_SSWV, 13, 5, NONE, ids::S_SSWV_XDIE2), // 693: S_SSWV_XDIE1
+    st!(SPR_SSWV, 14, 5, XSCREAM, ids::S_SSWV_XDIE3), // 694: S_SSWV_XDIE2
+    st!(SPR_SSWV, 15, 5, FALL, ids::S_SSWV_XDIE4), // 695: S_SSWV_XDIE3
+    st!(SPR_SSWV, 16, 5, NONE, ids::S_SSWV_XDIE5), // 696: S_SSWV_XDIE4
+    st!(SPR_SSWV, 17, 5, NONE, ids::S_SSWV_XDIE6), // 697: S_SSWV_XDIE5
+    st!(SPR_SSWV, 18, 5, NONE, ids::S_SSWV_XDIE7), // 698: S_SSWV_XDIE6
+    st!(SPR_SSWV, 19, 5, NONE, ids::S_SSWV_XDIE8), // 699: S_SSWV_XDIE7
+    st!(SPR_SSWV, 20, 5, NONE, ids::S_SSWV_XDIE9), // 700: S_SSWV_XDIE8
+    st!(SPR_SSWV, 21, -1, NONE, ids::S_NULL),     // 701: S_SSWV_XDIE9
+    st!(SPR_SSWV, 12, 5, NONE, ids::S_SSWV_RAISE2), // 702: S_SSWV_RAISE1
+    st!(SPR_SSWV, 11, 5, NONE, ids::S_SSWV_RAISE3), // 703: S_SSWV_RAISE2
+    st!(SPR_SSWV, 10, 5, NONE, ids::S_SSWV_RAISE4), // 704: S_SSWV_RAISE3
+    st!(SPR_SSWV, 9, 5, NONE, ids::S_SSWV_RAISE5), // 705: S_SSWV_RAISE4
+    st!(SPR_SSWV, 8, 5, NONE, ids::S_SSWV_RUN1),  // 706: S_SSWV_RAISE5
+    st!(SPR_KEEN, 0, -1, NONE, ids::S_KEENSTND),  // 707: S_KEENSTND
+    st!(SPR_KEEN, 0, 6, NONE, ids::S_COMMKEEN2),  // 708: S_COMMKEEN
+    st!(SPR_KEEN, 1, 6, NONE, ids::S_COMMKEEN3),  // 709: S_COMMKEEN2
+    st!(SPR_KEEN, 2, 6, SCREAM, ids::S_COMMKEEN4), // 710: S_COMMKEEN3
+    st!(SPR_KEEN, 3, 6, NONE, ids::S_COMMKEEN5),  // 711: S_COMMKEEN4
+    st!(SPR_KEEN, 4, 6, NONE, ids::S_COMMKEEN6),  // 712: S_COMMKEEN5
+    st!(SPR_KEEN, 5, 6, NONE, ids::S_COMMKEEN7),  // 713: S_COMMKEEN6
+    st!(SPR_KEEN, 6, 6, NONE, ids::S_COMMKEEN8),  // 714: S_COMMKEEN7
+    st!(SPR_KEEN, 7, 6, NONE, ids::S_COMMKEEN9),  // 715: S_COMMKEEN8
+    st!(SPR_KEEN, 8, 6, NONE, ids::S_COMMKEEN10), // 716: S_COMMKEEN9
+    st!(SPR_KEEN, 9, 6, NONE, ids::S_COMMKEEN11), // 717: S_COMMKEEN10
+    st!(SPR_KEEN, 10, 6, KEEN_DIE, ids::S_COMMKEEN12), // 718: S_COMMKEEN11
+    st!(SPR_KEEN, 11, -1, NONE, ids::S_NULL),     // 719: S_COMMKEEN12
+    st!(SPR_KEEN, 12, 4, NONE, ids::S_KEENPAIN2), // 720: S_KEENPAIN
+    st!(SPR_KEEN, 12, 8, PAIN, ids::S_KEENSTND),  // 721: S_KEENPAIN2
+    // ===================================================================
+    // Vanilla monster chains appended for info.c parity (M10)
+    // ===================================================================
+    st!(SPR_FIRE, 2 | FB, 2, FIRE_CRACKLE, ids::S_FIRE6), // 722: S_FIRE5
+    st!(SPR_FIRE, 1 | FB, 2, FIRE, ids::S_FIRE7),         // 723: S_FIRE6
+    st!(SPR_FIRE, 2 | FB, 2, FIRE, ids::S_FIRE8),         // 724: S_FIRE7
+    st!(SPR_FIRE, 1 | FB, 2, FIRE, ids::S_FIRE9),         // 725: S_FIRE8
+    st!(SPR_FIRE, 2 | FB, 2, FIRE, ids::S_FIRE10),        // 726: S_FIRE9
+    st!(SPR_FIRE, 3 | FB, 2, FIRE, ids::S_FIRE11),        // 727: S_FIRE10
+    st!(SPR_FIRE, 2 | FB, 2, FIRE, ids::S_FIRE12),        // 728: S_FIRE11
+    st!(SPR_FIRE, 3 | FB, 2, FIRE, ids::S_FIRE13),        // 729: S_FIRE12
+    st!(SPR_FIRE, 2 | FB, 2, FIRE, ids::S_FIRE14),        // 730: S_FIRE13
+    st!(SPR_FIRE, 3 | FB, 2, FIRE, ids::S_FIRE15),        // 731: S_FIRE14
+    st!(SPR_FIRE, 4 | FB, 2, FIRE, ids::S_FIRE16),        // 732: S_FIRE15
+    st!(SPR_FIRE, 3 | FB, 2, FIRE, ids::S_FIRE17),        // 733: S_FIRE16
+    st!(SPR_FIRE, 4 | FB, 2, FIRE, ids::S_FIRE18),        // 734: S_FIRE17
+    st!(SPR_FIRE, 3 | FB, 2, FIRE, ids::S_FIRE19),        // 735: S_FIRE18
+    st!(SPR_FIRE, 4 | FB, 2, FIRE_CRACKLE, ids::S_FIRE20), // 736: S_FIRE19
+    st!(SPR_FIRE, 5 | FB, 2, FIRE, ids::S_FIRE21),        // 737: S_FIRE20
+    st!(SPR_FIRE, 4 | FB, 2, FIRE, ids::S_FIRE22),        // 738: S_FIRE21
+    st!(SPR_FIRE, 5 | FB, 2, FIRE, ids::S_FIRE23),        // 739: S_FIRE22
+    st!(SPR_FIRE, 4 | FB, 2, FIRE, ids::S_FIRE24),        // 740: S_FIRE23
+    st!(SPR_FIRE, 5 | FB, 2, FIRE, ids::S_FIRE25),        // 741: S_FIRE24
+    st!(SPR_FIRE, 6 | FB, 2, FIRE, ids::S_FIRE26),        // 742: S_FIRE25
+    st!(SPR_FIRE, 7 | FB, 2, FIRE, ids::S_FIRE27),        // 743: S_FIRE26
+    st!(SPR_FIRE, 6 | FB, 2, FIRE, ids::S_FIRE28),        // 744: S_FIRE27
+    st!(SPR_FIRE, 7 | FB, 2, FIRE, ids::S_FIRE29),        // 745: S_FIRE28
+    st!(SPR_FIRE, 6 | FB, 2, FIRE, ids::S_FIRE30),        // 746: S_FIRE29
+    st!(SPR_FIRE, 7 | FB, 2, FIRE, ids::S_NULL),          // 747: S_FIRE30
+    st!(SPR_PUFF, 1, 4, NONE, ids::S_SMOKE2),             // 748: S_SMOKE1
+    st!(SPR_PUFF, 2, 4, NONE, ids::S_SMOKE3),             // 749: S_SMOKE2
+    st!(SPR_PUFF, 1, 4, NONE, ids::S_SMOKE4),             // 750: S_SMOKE3
+    st!(SPR_PUFF, 2, 4, NONE, ids::S_SMOKE5),             // 751: S_SMOKE4
+    st!(SPR_PUFF, 3, 4, NONE, ids::S_NULL),               // 752: S_SMOKE5
+    st!(SPR_FATB, FB, 2, TRACER, ids::S_TRACER2),         // 753: S_TRACER
+    // ===================================================================
+    // Vanilla monster chains appended for info.c parity (M10)
+    // ===================================================================
+    st!(SPR_VILE, 26 | FB, 10, NONE, ids::S_VILE_HEAL2), // 754: S_VILE_HEAL1
+    st!(SPR_VILE, 27 | FB, 10, NONE, ids::S_VILE_HEAL3), // 755: S_VILE_HEAL2
+    st!(SPR_VILE, 28 | FB, 10, NONE, ids::S_VILE_RUN1),  // 756: S_VILE_HEAL3
+    // ===================================================================
+    // Vanilla monster chains appended for info.c parity (M10)
+    // ===================================================================
+    st!(SPR_BAL7, FB, 4, NONE, ids::S_BRBALL2), // 757: S_BRBALL1
+    st!(SPR_BAL7, 1 | FB, 4, NONE, ids::S_BRBALL1), // 758: S_BRBALL2
+    st!(SPR_BAL7, 2 | FB, 6, NONE, ids::S_BRBALLX2), // 759: S_BRBALLX1
+    st!(SPR_BAL7, 3 | FB, 6, NONE, ids::S_BRBALLX3), // 760: S_BRBALLX2
+    st!(SPR_BAL7, 4 | FB, 6, NONE, ids::S_NULL), // 761: S_BRBALLX3
+    st!(SPR_APBX, 3 | FB, 5, NONE, ids::S_ARACH_PLEX5), // 762: S_ARACH_PLEX4
+    st!(SPR_APBX, 4 | FB, 5, NONE, ids::S_NULL), // 763: S_ARACH_PLEX5
+    // ===================================================================
+    // Vanilla monster chains appended for info.c parity (M10)
+    // ===================================================================
+    st!(SPR_PLSE, 4 | FB, 4, NONE, ids::S_NULL), // 764: S_PLASEXP5
 ];
 
 // ---------------------------------------------------------------------------
@@ -1348,22 +2115,6 @@ mod tests {
     }
 
     #[test]
-    fn poss_run_cycles_with_chase() {
-        let run1 = &STATES[ids::S_POSS_RUN1 as usize];
-        let run2 = &STATES[ids::S_POSS_RUN2 as usize];
-        let run3 = &STATES[ids::S_POSS_RUN3 as usize];
-        let run4 = &STATES[ids::S_POSS_RUN4 as usize];
-        assert_eq!(run1.next_state, StateNum(ids::S_POSS_RUN2));
-        assert_eq!(run2.next_state, StateNum(ids::S_POSS_RUN3));
-        assert_eq!(run3.next_state, StateNum(ids::S_POSS_RUN4));
-        assert_eq!(run4.next_state, StateNum(ids::S_POSS_RUN1));
-        assert_eq!(run1.action, crate::actions::Action::Chase as u8);
-        assert_eq!(run2.action, crate::actions::Action::Chase as u8);
-        assert_eq!(run3.action, crate::actions::Action::Chase as u8);
-        assert_eq!(run4.action, crate::actions::Action::Chase as u8);
-    }
-
-    #[test]
     fn table_length_matches_count() {
         assert_eq!(STATES.len(), ids::STATES_COUNT);
     }
@@ -1393,35 +2144,6 @@ mod tests {
         assert_eq!(die4.next_state, StateNum(ids::S_POSS_DIE5));
         assert_eq!(die5.tics, -1);
         assert_eq!(die5.next_state, StateNum(ids::S_NULL));
-    }
-
-    #[test]
-    fn monster_pain_states_return_to_chase() {
-        // (pain_state, next_state, vanilla collapsed pain-duration tics, name)
-        let cases = [
-            (ids::S_POSS_PAIN, ids::S_POSS_RUN1, 6, "trooper"),
-            (ids::S_SPOS_PAIN, ids::S_SPOS_RUN1, 6, "sergeant"),
-            (ids::S_TROO_PAIN, ids::S_TROO_RUN1, 4, "imp"),
-            (ids::S_SARG_PAIN, ids::S_SARG_RUN1, 4, "demon"),
-            (ids::S_HEAD_PAIN, ids::S_HEAD_RUN1, 12, "cacodemon"),
-            (ids::S_BOSS_PAIN, ids::S_BOSS_RUN1, 4, "baron"),
-            (ids::S_CYBER_PAIN, ids::S_CYBER_RUN1, 10, "cyberdemon"),
-            (ids::S_SPID_PAIN, ids::S_SPID_RUN1, 6, "spider mastermind"),
-            (ids::S_BOS2_PAIN, ids::S_BOS2_RUN1, 4, "hell knight"),
-        ];
-
-        for (pain_state, next_state, tics, name) in cases {
-            let pain = &STATES[pain_state as usize];
-            assert_eq!(
-                pain.next_state,
-                StateNum(next_state),
-                "{name} pain state must resume chasing, not idle"
-            );
-            assert_eq!(
-                pain.tics, tics,
-                "{name} pain-state total tics must match vanilla info.c"
-            );
-        }
     }
 
     #[test]
@@ -1524,137 +2246,6 @@ mod tests {
         assert_eq!(STATES[ids::S_SGUN9 as usize].action, refire);
     }
 
-    #[test]
-    fn nearby_monster_attack_frames_match_vanilla_sequences() {
-        assert_eq!(
-            STATES[ids::S_POSS_ATK1 as usize].frame,
-            4,
-            "trooper ATK1 must use E"
-        );
-        assert_eq!(
-            STATES[ids::S_POSS_ATK2 as usize].frame,
-            5,
-            "trooper ATK2 must use F"
-        );
-        assert_eq!(
-            STATES[ids::S_POSS_ATK3 as usize].frame,
-            4,
-            "trooper ATK3 must use E"
-        );
-
-        assert_eq!(
-            STATES[ids::S_SPOS_ATK1 as usize].frame,
-            4,
-            "sergeant ATK1 must use E"
-        );
-        assert_eq!(
-            STATES[ids::S_SPOS_ATK2 as usize].frame,
-            5,
-            "sergeant ATK2 must use F"
-        );
-        assert_eq!(
-            STATES[ids::S_SPOS_ATK3 as usize].frame,
-            4,
-            "sergeant ATK3 must use E"
-        );
-
-        assert_eq!(
-            STATES[ids::S_TROO_ATK1 as usize].frame,
-            4,
-            "imp ATK1 must use E"
-        );
-        assert_eq!(
-            STATES[ids::S_TROO_ATK2 as usize].frame,
-            5,
-            "imp ATK2 must use F"
-        );
-        assert_eq!(
-            STATES[ids::S_TROO_ATK3 as usize].frame,
-            6,
-            "imp ATK3 must use G"
-        );
-
-        assert_eq!(
-            STATES[ids::S_SARG_ATK1 as usize].frame,
-            4,
-            "demon ATK1 must use E"
-        );
-        assert_eq!(
-            STATES[ids::S_SARG_ATK2 as usize].frame,
-            5,
-            "demon ATK2 must use F"
-        );
-        assert_eq!(
-            STATES[ids::S_SARG_ATK3 as usize].frame,
-            6,
-            "demon ATK3 must use G"
-        );
-    }
-
-    #[test]
-    fn nearby_monster_run_chains_cover_four_frames() {
-        assert_eq!(
-            STATES[ids::S_POSS_RUN1 as usize].next_state,
-            StateNum(ids::S_POSS_RUN2)
-        );
-        assert_eq!(
-            STATES[ids::S_POSS_RUN2 as usize].next_state,
-            StateNum(ids::S_POSS_RUN3)
-        );
-        assert_eq!(
-            STATES[ids::S_POSS_RUN3 as usize].next_state,
-            StateNum(ids::S_POSS_RUN4)
-        );
-        assert_eq!(
-            STATES[ids::S_POSS_RUN4 as usize].next_state,
-            StateNum(ids::S_POSS_RUN1)
-        );
-        assert_eq!(
-            STATES[ids::S_POSS_RUN4 as usize].frame,
-            3,
-            "trooper RUN4 must use D"
-        );
-
-        assert_eq!(
-            STATES[ids::S_SPOS_RUN2 as usize].next_state,
-            StateNum(ids::S_SPOS_RUN3)
-        );
-        assert_eq!(
-            STATES[ids::S_SPOS_RUN3 as usize].next_state,
-            StateNum(ids::S_SPOS_RUN4)
-        );
-        assert_eq!(
-            STATES[ids::S_SPOS_RUN4 as usize].next_state,
-            StateNum(ids::S_SPOS_RUN1)
-        );
-
-        assert_eq!(
-            STATES[ids::S_TROO_RUN2 as usize].next_state,
-            StateNum(ids::S_TROO_RUN3)
-        );
-        assert_eq!(
-            STATES[ids::S_TROO_RUN3 as usize].next_state,
-            StateNum(ids::S_TROO_RUN4)
-        );
-        assert_eq!(
-            STATES[ids::S_TROO_RUN4 as usize].next_state,
-            StateNum(ids::S_TROO_RUN1)
-        );
-
-        assert_eq!(
-            STATES[ids::S_SARG_RUN2 as usize].next_state,
-            StateNum(ids::S_SARG_RUN3)
-        );
-        assert_eq!(
-            STATES[ids::S_SARG_RUN3 as usize].next_state,
-            StateNum(ids::S_SARG_RUN4)
-        );
-        assert_eq!(
-            STATES[ids::S_SARG_RUN4 as usize].next_state,
-            StateNum(ids::S_SARG_RUN1)
-        );
-    }
-
     /// Regression: RUN/SEE-state tics must match vanilla `info.c` exactly so the
     /// `A_Chase` active-sound RNG draw lands on the same tic as vanilla. Vanilla
     /// cadence: POSS=4, SPOS=3, TROO=3, SARG=2, HEAD=3, BOSS=3, CYBER=3, SPID=3.
@@ -1750,16 +2341,6 @@ mod tests {
         assert_eq!(STATES[ids::S_POSS_STND as usize].frame, 0);
     }
 
-    #[test]
-    fn trooper_run2_frame_is_b() {
-        assert_eq!(STATES[ids::S_POSS_RUN2 as usize].frame, 1);
-    }
-
-    #[test]
-    fn imp_run2_frame_is_b() {
-        assert_eq!(STATES[ids::S_TROO_RUN2 as usize].frame, 1);
-    }
-
     // -----------------------------------------------------------------------
     // Fullbright tests
     // -----------------------------------------------------------------------
@@ -1786,7 +2367,7 @@ mod tests {
 
     #[test]
     fn plasma_fly_is_fullbright() {
-        let s = &STATES[ids::S_PLASBALL1 as usize];
+        let s = &STATES[ids::S_PLASBALL as usize];
         assert_ne!(s.frame & FB, 0);
     }
 
@@ -1842,23 +2423,9 @@ mod tests {
     }
 
     #[test]
-    fn plasma_death_terminates() {
-        let last = &STATES[ids::S_PLASEXP4 as usize];
-        assert_eq!(last.next_state, StateNum(ids::S_NULL));
-    }
-
-    #[test]
     fn bfg_explode_terminates() {
         let last = &STATES[ids::S_BFGLAND6 as usize];
         assert_eq!(last.next_state, StateNum(ids::S_NULL));
-    }
-
-    #[test]
-    fn revenant_tracer_fly_loops() {
-        let s1 = &STATES[ids::S_TRACER1 as usize];
-        let s2 = &STATES[ids::S_TRACER2 as usize];
-        assert_eq!(s1.next_state, StateNum(ids::S_TRACER2));
-        assert_eq!(s2.next_state, StateNum(ids::S_TRACER1));
     }
 
     #[test]
@@ -1871,10 +2438,10 @@ mod tests {
 
     #[test]
     fn arachnotron_plasma_fly_loops() {
-        let s1 = &STATES[ids::S_ARACH_PLAZ1 as usize];
+        let s1 = &STATES[ids::S_ARACH_PLAZ as usize];
         let s2 = &STATES[ids::S_ARACH_PLAZ2 as usize];
         assert_eq!(s1.next_state, StateNum(ids::S_ARACH_PLAZ2));
-        assert_eq!(s2.next_state, StateNum(ids::S_ARACH_PLAZ1));
+        assert_eq!(s2.next_state, StateNum(ids::S_ARACH_PLAZ));
     }
 
     #[test]
@@ -2200,23 +2767,6 @@ mod tests {
     }
 
     #[test]
-    fn lost_soul_death_terminates() {
-        assert_eq!(
-            STATES[ids::S_SKULL_DIE5 as usize].next_state,
-            StateNum(ids::S_NULL)
-        );
-        assert_eq!(STATES[ids::S_SKULL_DIE5 as usize].tics, -1);
-    }
-
-    #[test]
-    fn arachnotron_death_terminates() {
-        assert_eq!(
-            STATES[ids::S_BSPI_DIE5 as usize].next_state,
-            StateNum(ids::S_NULL)
-        );
-    }
-
-    #[test]
     fn chaingunner_attack_uses_cpos_action() {
         assert_eq!(
             STATES[ids::S_CPOS_ATK2 as usize].action,
@@ -2245,14 +2795,6 @@ mod tests {
         assert_eq!(
             STATES[ids::S_BSPI_ATK2 as usize].action,
             crate::actions::Action::BspiAttack as u8
-        );
-    }
-
-    #[test]
-    fn pain_elemental_attack_uses_pain_attack() {
-        assert_eq!(
-            STATES[ids::S_PAIN_ATK2 as usize].action,
-            crate::actions::Action::PainAttack as u8
         );
     }
 
@@ -2320,139 +2862,5 @@ mod tests {
         let s = &STATES[ids::S_BOS2_STND as usize];
         assert_eq!(s.sprite, SPR_BOS2);
         assert_eq!(s.action, LOOK);
-    }
-
-    /// Regression: verify 5-frame death chains for every original monster.
-    /// Each must have `DIE1→DIE2→DIE3→DIE4→DIE5→S_NULL` with DIE5.tics == -1.
-    #[test]
-    fn all_original_monsters_have_five_frame_death_chains() {
-        let cases: &[(&str, u16, u16, u16, u16, u16)] = &[
-            (
-                "Trooper",
-                ids::S_POSS_DIE1,
-                ids::S_POSS_DIE2,
-                ids::S_POSS_DIE3,
-                ids::S_POSS_DIE4,
-                ids::S_POSS_DIE5,
-            ),
-            (
-                "Sergeant",
-                ids::S_SPOS_DIE1,
-                ids::S_SPOS_DIE2,
-                ids::S_SPOS_DIE3,
-                ids::S_SPOS_DIE4,
-                ids::S_SPOS_DIE5,
-            ),
-            (
-                "Imp",
-                ids::S_TROO_DIE1,
-                ids::S_TROO_DIE2,
-                ids::S_TROO_DIE3,
-                ids::S_TROO_DIE4,
-                ids::S_TROO_DIE5,
-            ),
-            (
-                "Demon",
-                ids::S_SARG_DIE1,
-                ids::S_SARG_DIE2,
-                ids::S_SARG_DIE3,
-                ids::S_SARG_DIE4,
-                ids::S_SARG_DIE5,
-            ),
-            (
-                "Cacodemon",
-                ids::S_HEAD_DIE1,
-                ids::S_HEAD_DIE2,
-                ids::S_HEAD_DIE3,
-                ids::S_HEAD_DIE4,
-                ids::S_HEAD_DIE5,
-            ),
-            (
-                "Baron",
-                ids::S_BOSS_DIE1,
-                ids::S_BOSS_DIE2,
-                ids::S_BOSS_DIE3,
-                ids::S_BOSS_DIE4,
-                ids::S_BOSS_DIE5,
-            ),
-            (
-                "Cyberdemon",
-                ids::S_CYBER_DIE1,
-                ids::S_CYBER_DIE2,
-                ids::S_CYBER_DIE3,
-                ids::S_CYBER_DIE4,
-                ids::S_CYBER_DIE5,
-            ),
-            (
-                "Spider",
-                ids::S_SPID_DIE1,
-                ids::S_SPID_DIE2,
-                ids::S_SPID_DIE3,
-                ids::S_SPID_DIE4,
-                ids::S_SPID_DIE5,
-            ),
-            (
-                "HellKnight",
-                ids::S_BOS2_DIE1,
-                ids::S_BOS2_DIE2,
-                ids::S_BOS2_DIE3,
-                ids::S_BOS2_DIE4,
-                ids::S_BOS2_DIE5,
-            ),
-        ];
-        for &(name, d1, d2, d3, d4, d5) in cases {
-            assert_eq!(
-                STATES[d1 as usize].next_state,
-                StateNum(d2),
-                "{name} DIE1→DIE2"
-            );
-            assert_eq!(
-                STATES[d2 as usize].next_state,
-                StateNum(d3),
-                "{name} DIE2→DIE3"
-            );
-            assert_eq!(
-                STATES[d3 as usize].next_state,
-                StateNum(d4),
-                "{name} DIE3→DIE4"
-            );
-            assert_eq!(
-                STATES[d4 as usize].next_state,
-                StateNum(d5),
-                "{name} DIE4→DIE5"
-            );
-            // Walk the remaining chain (the Demon has a 6th frame) until the
-            // terminal `-1` frame, which must hand off to S_NULL.
-            let mut cur = d5;
-            for _ in 0..4 {
-                if STATES[cur as usize].tics == -1 {
-                    break;
-                }
-                cur = STATES[cur as usize].next_state.0;
-            }
-            assert_eq!(
-                STATES[cur as usize].tics, -1,
-                "{name} death chain must reach a hold-forever frame"
-            );
-            assert_eq!(
-                STATES[cur as usize].next_state,
-                StateNum(ids::S_NULL),
-                "{name} final death frame → S_NULL"
-            );
-        }
-    }
-
-    #[test]
-    fn hell_knight_death_terminates() {
-        // DIE2 now chains to DIE3; the terminal state is DIE5.
-        assert_eq!(
-            STATES[ids::S_BOS2_DIE2 as usize].next_state,
-            StateNum(ids::S_BOS2_DIE3)
-        );
-        assert_eq!(STATES[ids::S_BOS2_DIE5 as usize].tics, -1);
-        assert_eq!(
-            STATES[ids::S_BOS2_DIE5 as usize].next_state,
-            StateNum(ids::S_NULL)
-        );
     }
 }

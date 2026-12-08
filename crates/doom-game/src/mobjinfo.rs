@@ -31,8 +31,10 @@ pub struct MobjInfo {
     pub mass: i32,
     /// Behavior flags (`flags::MF_*` bitmask).
     pub flags: u32,
-    /// Probability of flinching when hit (0..=255, 255 = always).
-    pub pain_chance: u8,
+    /// Probability of flinching when hit: the pain state is entered when
+    /// `P_Random() < pain_chance`, so `256` (lost soul, Keen) means always and
+    /// `0` never. Vanilla `info.c` stores this as an `int`.
+    pub pain_chance: i32,
     /// Idle spawn state (`A_Look` runs here).
     pub spawn_state: StateNum,
     /// First chase state (`A_Chase` runs here), entered when the monster sees
@@ -96,7 +98,9 @@ pub const fn reactiontime(kind: MobjKind) -> i32 {
         | MobjKind::ArchVile
         | MobjKind::SpiderMastermind
         | MobjKind::Cyberdemon
-        | MobjKind::WolfSS => 8,
+        | MobjKind::WolfSS
+        | MobjKind::Chaingunner
+        | MobjKind::CommanderKeen => 8,
         _ => 0,
     }
 }
@@ -140,7 +144,7 @@ const ITEM: MobjInfo = MobjInfo {
 /// Actor property table.  Index with `MobjKind as usize`.
 ///
 /// Based on Doom's `mobjinfo[]` in `info.c`.
-pub static MOBJINFO: [MobjInfo; 76] = [
+pub static MOBJINFO: [MobjInfo; 77] = [
     // -----------------------------------------------------------------------
     // 0: Player
     // -----------------------------------------------------------------------
@@ -181,7 +185,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         xdeath_state: sn(ids::S_POSS_XDIE1),
         melee_state: sn(ids::S_NULL),
         missile_state: sn(ids::S_POSS_ATK1),
-        raise_state: sn(ids::S_POSS_STND),
+        raise_state: sn(ids::S_POSS_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 2: Sergeant (Shotgun Guy) — MT_SHOTGUY
@@ -201,7 +205,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         xdeath_state: sn(ids::S_SPOS_XDIE1),
         melee_state: sn(ids::S_NULL),
         missile_state: sn(ids::S_SPOS_ATK1),
-        raise_state: sn(ids::S_SPOS_STND),
+        raise_state: sn(ids::S_SPOS_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 3: Imp — MT_TROOP
@@ -221,7 +225,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         xdeath_state: sn(ids::S_TROO_XDIE1),
         melee_state: sn(ids::S_TROO_ATK1),
         missile_state: sn(ids::S_TROO_ATK1),
-        raise_state: sn(ids::S_TROO_STND),
+        raise_state: sn(ids::S_TROO_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 4: Demon (Pink Demon) — MT_SERGEANT
@@ -241,7 +245,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_SARG_ATK1),
         missile_state: sn(ids::S_NULL),
-        raise_state: sn(ids::S_SARG_STND),
+        raise_state: sn(ids::S_SARG_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 5: Spectre — same as Demon + MF_SHADOW
@@ -261,7 +265,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_SARG_ATK1),
         missile_state: sn(ids::S_NULL),
-        raise_state: sn(ids::S_SARG_STND),
+        raise_state: sn(ids::S_SARG_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 6: Lost Soul — MT_SKULL
@@ -272,8 +276,10 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         radius: fixed(16),
         height: fixed(56),
         mass: 50,
-        flags: MF_FLOAT_MONSTER | flags::MF_SKULLFLY,
-        pain_chance: 0,
+        // Vanilla MT_SKULL is not MF_COUNTKILL (lost souls never count toward
+        // the kill percentage) and only gains MF_SKULLFLY when it charges.
+        flags: flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_FLOAT | flags::MF_NOGRAVITY,
+        pain_chance: 256,
         spawn_state: sn(ids::S_SKULL_STND),
         see_state: sn(ids::S_SKULL_RUN1),
         pain_state: sn(ids::S_SKULL_PAIN),
@@ -300,8 +306,8 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         death_state: sn(ids::S_HEAD_DIE1),
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_NULL),
-        raise_state: sn(ids::S_HEAD_STND),
+        missile_state: sn(ids::S_HEAD_ATK1),
+        raise_state: sn(ids::S_HEAD_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 8: Baron of Hell — MT_BRUISER
@@ -319,12 +325,12 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         pain_state: sn(ids::S_BOSS_PAIN),
         death_state: sn(ids::S_BOSS_DIE1),
         xdeath_state: sn(ids::S_NULL),
-        melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_NULL),
-        raise_state: sn(ids::S_BOSS_STND),
+        melee_state: sn(ids::S_BOSS_ATK1),
+        missile_state: sn(ids::S_BOSS_ATK1),
+        raise_state: sn(ids::S_BOSS_RAISE1),
     },
     // -----------------------------------------------------------------------
-    // 9: Hell Knight — own BOS2 states
+    // 9: Hell Knight — MT_KNIGHT
     // -----------------------------------------------------------------------
     MobjInfo {
         spawn_health: 500,
@@ -339,9 +345,9 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         pain_state: sn(ids::S_BOS2_PAIN),
         death_state: sn(ids::S_BOS2_DIE1),
         xdeath_state: sn(ids::S_NULL),
-        melee_state: sn(ids::S_NULL),
+        melee_state: sn(ids::S_BOS2_ATK1),
         missile_state: sn(ids::S_BOS2_ATK1),
-        raise_state: sn(ids::S_BOS2_STND),
+        raise_state: sn(ids::S_BOS2_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 10: Arachnotron — MT_BABY
@@ -355,13 +361,13 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         flags: MF_MONSTER,
         pain_chance: 128,
         spawn_state: sn(ids::S_BSPI_STND),
-        see_state: sn(ids::S_BSPI_RUN1),
+        see_state: sn(ids::S_BSPI_SIGHT),
         pain_state: sn(ids::S_BSPI_PAIN),
         death_state: sn(ids::S_BSPI_DIE1),
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_NULL),
         missile_state: sn(ids::S_BSPI_ATK1),
-        raise_state: sn(ids::S_NULL),
+        raise_state: sn(ids::S_BSPI_RAISE1),
     },
     // 11: Pain Elemental
     MobjInfo {
@@ -374,12 +380,12 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         pain_chance: 128,
         spawn_state: sn(ids::S_PAIN_STND),
         see_state: sn(ids::S_PAIN_RUN1),
-        pain_state: sn(ids::S_PAIN_PAIN1),
+        pain_state: sn(ids::S_PAIN_PAIN),
         death_state: sn(ids::S_PAIN_DIE1),
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_NULL),
         missile_state: sn(ids::S_PAIN_ATK1),
-        raise_state: sn(ids::S_NULL),
+        raise_state: sn(ids::S_PAIN_RAISE1),
     },
     // 12: Revenant
     MobjInfo {
@@ -395,9 +401,9 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         pain_state: sn(ids::S_SKEL_PAIN),
         death_state: sn(ids::S_SKEL_DIE1),
         xdeath_state: sn(ids::S_NULL),
-        melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_SKEL_ATK1),
-        raise_state: sn(ids::S_NULL),
+        melee_state: sn(ids::S_SKEL_FIST1),
+        missile_state: sn(ids::S_SKEL_MISS1),
+        raise_state: sn(ids::S_SKEL_RAISE1),
     },
     // 13: Mancubus
     MobjInfo {
@@ -415,7 +421,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_NULL),
         missile_state: sn(ids::S_FATT_ATK1),
-        raise_state: sn(ids::S_FATT_STND),
+        raise_state: sn(ids::S_FATT_RAISE1),
     },
     // 14: ArchVile
     MobjInfo {
@@ -441,7 +447,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         speed: fixed(12),
         radius: fixed(128),
         height: fixed(100),
-        mass: i32::MAX,
+        mass: 1000,
         flags: MF_MONSTER,
         pain_chance: 40,
         spawn_state: sn(ids::S_SPID_STND),
@@ -450,7 +456,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         death_state: sn(ids::S_SPID_DIE1),
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_NULL),
+        missile_state: sn(ids::S_SPID_ATK1),
         raise_state: sn(ids::S_NULL),
     },
     // 16: Cyberdemon — MT_CYBORG
@@ -459,7 +465,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         speed: fixed(16),
         radius: fixed(40),
         height: fixed(110),
-        mass: i32::MAX,
+        mass: 1000,
         flags: MF_MONSTER,
         pain_chance: 20,
         spawn_state: sn(ids::S_CYBER_STND),
@@ -468,10 +474,10 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         death_state: sn(ids::S_CYBER_DIE1),
         xdeath_state: sn(ids::S_NULL),
         melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_NULL),
+        missile_state: sn(ids::S_CYBER_ATK1),
         raise_state: sn(ids::S_NULL),
     },
-    // 17: Wolf SS — reuses Trooper states
+    // 17: Wolf SS — MT_WOLFSS
     MobjInfo {
         spawn_health: 50,
         speed: fixed(8),
@@ -480,35 +486,37 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         mass: 100,
         flags: MF_MONSTER,
         pain_chance: 170,
-        spawn_state: sn(ids::S_POSS_STND),
-        see_state: sn(ids::S_POSS_RUN1),
-        pain_state: sn(ids::S_NULL),
-        death_state: sn(ids::S_NULL),
-        // Vanilla MT_WOLFSS has S_SSWV_XDIE1, but doom-rs stubs WolfSS with
-        // Trooper states (death_state = S_NULL) and has no SSWV states; S_NULL.
-        xdeath_state: sn(ids::S_NULL),
+        spawn_state: sn(ids::S_SSWV_STND),
+        see_state: sn(ids::S_SSWV_RUN1),
+        pain_state: sn(ids::S_SSWV_PAIN),
+        death_state: sn(ids::S_SSWV_DIE1),
+        xdeath_state: sn(ids::S_SSWV_XDIE1),
         melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_NULL),
-        raise_state: sn(ids::S_NULL),
+        missile_state: sn(ids::S_SSWV_ATK1),
+        raise_state: sn(ids::S_SSWV_RAISE1),
     },
     // -----------------------------------------------------------------------
     // 18..=26: Projectiles and visual effects
     // -----------------------------------------------------------------------
     // 18: BulletPuff
     MobjInfo {
+        spawn_health: 1000,
         flags: flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY,
         spawn_state: sn(ids::S_PUFF1),
         ..ITEM
     },
     // 19: Blood
     MobjInfo {
+        spawn_health: 1000,
         flags: flags::MF_NOBLOCKMAP,
         spawn_state: sn(ids::S_BLOOD1),
         ..ITEM
     },
-    // 20: SmokeTrail
+    // 20: SmokeTrail — MT_SMOKE (revenant tracer exhaust)
     MobjInfo {
+        spawn_health: 1000,
         flags: flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY,
+        spawn_state: sn(ids::S_SMOKE1),
         ..ITEM
     },
     // 21: SpawnFire
@@ -518,7 +526,9 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     },
     // 22: Rocket
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(20),
+        radius: fixed(11),
         height: fixed(8),
         mass: 100,
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
@@ -528,12 +538,14 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     },
     // 23: PlasmaBall
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(25),
+        radius: fixed(13),
         height: fixed(8),
         mass: 100,
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
-        spawn_state: sn(ids::S_PLASBALL1),
-        death_state: sn(ids::S_PLASEXP1),
+        spawn_state: sn(ids::S_PLASBALL),
+        death_state: sn(ids::S_PLASEXP),
         ..ITEM
     },
     // 24: BfgBall
@@ -548,21 +560,25 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     },
     // 25: ArachPlaz
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(25),
+        radius: fixed(13),
         height: fixed(8),
         mass: 100,
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
-        spawn_state: sn(ids::S_ARACH_PLAZ1),
-        death_state: sn(ids::S_ARACH_PLEX1),
+        spawn_state: sn(ids::S_ARACH_PLAZ),
+        death_state: sn(ids::S_ARACH_PLEX),
         ..ITEM
     },
     // 26: Tracer (Revenant missile)
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(10),
+        radius: fixed(11),
         height: fixed(8),
         mass: 100,
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
-        spawn_state: sn(ids::S_TRACER1),
+        spawn_state: sn(ids::S_TRACER),
         death_state: sn(ids::S_TRACEEXP1),
         ..ITEM
     },
@@ -682,9 +698,20 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     }, // 65: BossBrain
     MobjInfo {
         spawn_health: 100,
-        flags: flags::MF_SOLID | flags::MF_SHOOTABLE,
+        radius: fixed(16),
+        height: fixed(72),
+        mass: 10_000_000,
+        flags: flags::MF_SOLID
+            | flags::MF_SPAWNCEILING
+            | flags::MF_NOGRAVITY
+            | flags::MF_SHOOTABLE
+            | flags::MF_COUNTKILL,
+        pain_chance: 256,
+        spawn_state: sn(ids::S_KEENSTND),
+        pain_state: sn(ids::S_KEENPAIN),
+        death_state: sn(ids::S_COMMKEEN),
         ..ITEM
-    }, // 66: CommanderKeen
+    }, // 66: CommanderKeen — MT_KEEN
     // -----------------------------------------------------------------------
     // 67..=71: Additional projectiles (Batch 21)
     // -----------------------------------------------------------------------
@@ -701,6 +728,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     },
     // 68: ImpFireball
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(10),
         radius: fixed(6),
         height: fixed(8),
@@ -712,17 +740,19 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     },
     // 69: CacoFireball
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(10),
         radius: fixed(6),
         height: fixed(8),
         mass: 100,
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
-        spawn_state: sn(ids::S_TBALL1),
-        death_state: sn(ids::S_TBALLX1),
+        spawn_state: sn(ids::S_RBALL1),
+        death_state: sn(ids::S_RBALLX1),
         ..ITEM
     },
     // 70: BaronBall
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(15),
         radius: fixed(6),
         height: fixed(8),
@@ -734,6 +764,7 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     },
     // 71: FatShot (Mancubus fireball)
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(20),
         radius: fixed(6),
         height: fixed(8),
@@ -756,9 +787,11 @@ pub static MOBJINFO: [MobjInfo; 76] = [
     // -----------------------------------------------------------------------
     // 74..=75: Arch-Vile fire and Boss Brain cube
     // -----------------------------------------------------------------------
-    // 74: VileFire — visual effect that tracks the Arch-Vile's target
+    // 74: VileFire — MT_FIRE, tracks the Arch-Vile's target
     MobjInfo {
+        spawn_health: 1000,
         flags: flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY,
+        spawn_state: sn(ids::S_FIRE1),
         ..ITEM
     },
     // 75: BossCube — cube projectile spawned by the Boss Brain
@@ -766,6 +799,26 @@ pub static MOBJINFO: [MobjInfo; 76] = [
         speed: fixed(15),
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
         ..ITEM
+    },
+    // -----------------------------------------------------------------------
+    // 76: Chaingunner (Heavy Weapon Dude) — MT_CHAINGUY
+    // -----------------------------------------------------------------------
+    MobjInfo {
+        spawn_health: 70,
+        speed: fixed(8),
+        radius: fixed(20),
+        height: fixed(56),
+        mass: 100,
+        flags: MF_MONSTER,
+        pain_chance: 170,
+        spawn_state: sn(ids::S_CPOS_STND),
+        see_state: sn(ids::S_CPOS_RUN1),
+        pain_state: sn(ids::S_CPOS_PAIN),
+        death_state: sn(ids::S_CPOS_DIE1),
+        xdeath_state: sn(ids::S_CPOS_XDIE1),
+        melee_state: sn(ids::S_NULL),
+        missile_state: sn(ids::S_CPOS_ATK1),
+        raise_state: sn(ids::S_CPOS_RAISE1),
     },
 ];
 
@@ -780,9 +833,9 @@ mod tests {
 
     #[test]
     fn table_covers_all_kinds() {
-        // MobjKind::BossCube = 75 → table must have 76 entries.
-        assert_eq!(MOBJINFO.len(), 76);
-        assert_eq!(MobjKind::BossCube as usize, 75);
+        // MobjKind::Chaingunner = 76 → table must have 77 entries.
+        assert_eq!(MOBJINFO.len(), 77);
+        assert_eq!(MobjKind::Chaingunner as usize, 76);
     }
 
     #[test]
@@ -803,9 +856,10 @@ mod tests {
     }
 
     #[test]
-    fn cyberdemon_is_immovable() {
+    fn cyberdemon_has_vanilla_mass() {
+        // Vanilla MT_CYBORG mass is 1000 (heavy, but thrust still applies).
         let info = &MOBJINFO[MobjKind::Cyberdemon as usize];
-        assert_eq!(info.mass, i32::MAX);
+        assert_eq!(info.mass, 1000);
         assert_eq!(info.spawn_health, 4000);
     }
 

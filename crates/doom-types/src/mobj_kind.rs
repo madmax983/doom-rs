@@ -354,4 +354,9 @@ pub enum MobjKind {
     ///
     /// The cubic projectile launched by the Icon of Sin, which travels to a target location and materializes into a random demon.
     BossCube = 75,
+    /// Chaingunner (Heavy Weapon Dude).
+    ///
+    /// Doom II former commando (`MT_CHAINGUY`, `DoomEd` 65) who fires a sustained
+    /// chaingun burst, re-checking line of sight between shots (`A_CPosRefire`).
+    Chaingunner = 76,
 }

@@ -395,6 +395,7 @@ pub fn damage_mobj_source(
         let drop = match kind {
             MobjKind::Trooper | MobjKind::WolfSS => Some(MobjKind::Clip),
             MobjKind::Sergeant => Some(MobjKind::Shotgun),
+            MobjKind::Chaingunner => Some(MobjKind::Chaingun),
             _ => None,
         };
         if let Some(drop_kind) = drop {
@@ -440,7 +441,7 @@ pub fn damage_mobj_source(
         // UNCONDITIONAL for every non-lethal hit (even painchance==0 or an
         // absent painstate) — only whether the pain state is entered is gated.
         // -------------------------------------------------------------------
-        let (pain_sn, pain_chance, skullfly): (StateNum, u8, bool) = {
+        let (pain_sn, pain_chance, skullfly): (StateNum, i32, bool) = {
             let Some(mo) = gs.mobjslab.get(target) else {
                 return;
             };
@@ -455,18 +456,15 @@ pub fn damage_mobj_source(
         // Vanilla: `if ((P_Random() < painchance) && !SKULLFLY) { flags |=
         // MF_JUSTHIT; P_SetMobjState(painstate); }`. MF_JUSTHIT ("fight back!")
         // is set ONLY when the pain roll succeeds — not on every hit.
-        if roll < pain_chance && !skullfly {
+        if i32::from(roll) < pain_chance && !skullfly {
             if let Some(mo) = gs.mobjslab.get_mut(target) {
                 mo.flags |= flags::MF_JUSTHIT;
             }
-            if pain_sn != StateNum::NULL
-                && let Some(entry) = crate::states::STATES.get(pain_sn.0 as usize)
-            {
-                let new_tics = entry.tics;
-                if let Some(mo) = gs.mobjslab.get_mut(target) {
-                    mo.state = pain_sn;
-                    mo.tics = new_tics;
-                }
+            // Vanilla `P_SetMobjState(target, painstate)` fires the pain state's
+            // entry action (the cyberdemon's single pain frame runs `A_Pain`).
+            // No pain state draws RNG or needs the level.
+            if pain_sn != StateNum::NULL {
+                crate::tic::p_set_mobj_state(gs, target, pain_sn, None);
             }
         }
 
@@ -813,7 +811,7 @@ fn p_path_traverse(
 // ---------------------------------------------------------------------------
 
 /// Port of `P_SpawnPuff` (`p_mobj.c:881`).  `attackrange` is raw fixed.
-fn p_spawn_puff(
+pub(crate) fn p_spawn_puff(
     gs: &mut GameState,
     level: Option<&Level>,
     x: i32,
@@ -1591,7 +1589,7 @@ mod tests {
         let pain_chance = crate::mobjinfo::MOBJINFO[MobjKind::Trooper as usize].pain_chance;
         for idx in 0..=255u32 {
             gs.rng.set_index(idx);
-            if gs.rng.clone().next_byte() < pain_chance {
+            if i32::from(gs.rng.clone().next_byte()) < pain_chance {
                 break;
             }
         }
@@ -1614,7 +1612,15 @@ mod tests {
         let spawn_state = info.spawn_state;
         let pain_state = info.pain_state;
         let see_state = info.see_state;
-        let pain_tics = crate::states::STATES[pain_state.0 as usize].tics as usize;
+        // Vanilla pain is a two-frame chain (PAIN, then PAIN2 running A_Pain)
+        // that hands off to the see state; sum the whole chain.
+        let mut pain_tics = 0usize;
+        let mut sn = pain_state;
+        while sn != see_state {
+            let st = &crate::states::STATES[sn.0 as usize];
+            pain_tics += usize::try_from(st.tics).expect("pain frames have finite tics");
+            sn = st.next_state;
+        }
 
         gs.rng.set_index(0); // 0 < 200, so the trooper definitely enters pain.
         damage_mobj(&mut gs, trooper, player, 5);
@@ -1994,7 +2000,7 @@ mod tests {
     // Pain chance RNG integration tests
     // -----------------------------------------------------------------------
 
-    /// Spawn a Wolf SS (kind 17): has `pain_chance=170` but `pain_state=S_NULL`.
+    /// Spawn a Wolf SS (kind 17): vanilla `painchance=170`, `painstate=S_SSWV_PAIN`.
     fn spawn_wolfss(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
         use crate::mobjinfo::MOBJINFO;
         use crate::states::STATES;
@@ -2110,27 +2116,18 @@ mod tests {
     }
 
     #[test]
-    fn pain_chance_with_no_pain_state_skips_check() {
-        // Wolf SS has pain_state=S_NULL but pain_chance=170.
-        // Non-lethal damage should NOT change state to pain.
+    fn wolfss_enters_vanilla_pain_state() {
+        // Vanilla MT_WOLFSS has painstate S_SSWV_PAIN and painchance 170.
         let mut gs = make_game_state();
         let wolfss = spawn_wolfss(&mut gs, 100, 0);
-        let original_state = gs
-            .mobjslab
-            .get(wolfss)
-            .expect("value must exist in test")
-            .state;
 
-        // Set RNG to index 0 (value=0), so 0 < 170 would be true.
+        // RNG index 0 yields 0, and 0 < 170, so the pain roll succeeds.
         gs.rng.set_index(0);
         damage_mobj(&mut gs, wolfss, MobjHandle::NULL, 5);
 
         let mo = gs.mobjslab.get(wolfss).expect("value must exist in test");
-        // State must not change because pain_state is S_NULL.
-        assert_eq!(
-            mo.state, original_state,
-            "actor with no pain state must not transition on damage"
-        );
+        assert_eq!(mo.state, StateNum(ids::S_SSWV_PAIN));
+        assert_ne!(mo.flags & flags::MF_JUSTHIT, 0);
         assert_eq!(mo.health, 45);
     }
 

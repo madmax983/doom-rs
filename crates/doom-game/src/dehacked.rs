@@ -758,8 +758,7 @@ impl DehPatch {
                 count += 1;
             }
             if let Some(pc) = patch.pain_chance {
-                // pain_chance is u8; clamp silently rather than panic.
-                info.pain_chance = pc.clamp(0, 255) as u8;
+                info.pain_chance = pc;
                 count += 1;
             }
             if let Some(ss) = patch.spawn_state {

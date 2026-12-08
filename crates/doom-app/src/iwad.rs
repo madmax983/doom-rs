@@ -57,6 +57,14 @@ impl GameMode {
             Self::Commercial | Self::Indetermined => None,
         }
     }
+
+    /// Whether `A_BossDeath` follows the Ultimate Doom rules, under which each
+    /// episode's exit only reacts to that episode's own boss (Chocolate's
+    /// `gameversion >= exe_ultimate`). Earlier releases fire on any map-8 boss.
+    #[must_use]
+    pub const fn uses_ultimate_boss_rules(self) -> bool {
+        matches!(self, Self::Retail)
+    }
 }
 
 /// Does a lump with this exact name exist anywhere in the stack?
@@ -174,5 +182,18 @@ mod tests {
         assert_eq!(GameMode::Retail.max_episode(), Some(4));
         assert_eq!(GameMode::Commercial.max_episode(), None);
         assert_eq!(GameMode::Indetermined.max_episode(), None);
+    }
+
+    #[test]
+    fn only_retail_uses_ultimate_boss_rules() {
+        assert!(GameMode::Retail.uses_ultimate_boss_rules());
+        for mode in [
+            GameMode::Shareware,
+            GameMode::Registered,
+            GameMode::Commercial,
+            GameMode::Indetermined,
+        ] {
+            assert!(!mode.uses_ultimate_boss_rules(), "{mode:?}");
+        }
     }
 }
