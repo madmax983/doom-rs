@@ -192,6 +192,9 @@ pub enum Action {
     BrainPain = 73,
     /// `A_SpawnSound`: spawn-cube flight sound, then `A_SpawnFly`.
     SpawnSound = 74,
+    /// `A_PlayerScream`: the player's death cry (`sfx_pldeth`, or `sfx_pdiehi`
+    /// for a Doom II over-kill).
+    PlayerScream = 75,
 }
 
 use doom_types::{Bam, Fixed16_16};
@@ -312,6 +315,7 @@ pub fn dispatch_action(gs: &mut GameState, handle: MobjHandle, action: u8, level
             Action::PainAttack => ma::a_pain_attack(gs, handle, level),
             Action::Scream => a_scream(gs, handle),
             Action::XScream => a_xscream(gs, handle),
+            Action::PlayerScream => a_player_scream(gs, handle),
             Action::VileChase => ma::a_vile_chase(gs, handle, level),
             Action::VileStart => ma::a_vile_start(gs, handle),
             Action::VileTarget => ma::a_vile_target(gs, handle, level),
@@ -1475,6 +1479,35 @@ fn a_xscream(gs: &mut GameState, handle: MobjHandle) {
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
         mo.flags |= crate::mobj::flags::MF_SCREAMED;
     }
+}
+
+// ---------------------------------------------------------------------------
+// A_PlayerScream (player death cry)
+// ---------------------------------------------------------------------------
+
+/// Port of `A_PlayerScream` from Doom's `p_enemy.c`:
+///
+/// ```c
+/// int sound = sfx_pldeth;
+/// if ((gamemode == commercial) && (mo->health < -50))
+///     sound = sfx_pdiehi;   // IF THE PLAYER DIES LESS THAN -50% WITHOUT GIBBING
+/// S_StartSound (mo, sound);
+/// ```
+///
+/// Draws no `P_Random`. Doom II maps are the `MAPxx` levels.
+fn a_player_scream(gs: &mut GameState, handle: MobjHandle) {
+    let Some((health, x, y)) = gs.mobjslab.get(handle).map(|mo| (mo.health, mo.x, mo.y)) else {
+        return;
+    };
+    let commercial = crate::phase::MapId::from_name(&gs.level_name).is_some_and(|m| m.is_doom2());
+    let sfx = if commercial && health < -50 {
+        crate::sound_prop::ActorSfx::PlayerDeathHigh
+    } else {
+        crate::sound_prop::ActorSfx::PlayerDeath
+    };
+    gs.sound
+        .sound_queue
+        .push(crate::state::SoundRequest::ActorSfx(sfx, handle, x, y));
 }
 
 // ---------------------------------------------------------------------------

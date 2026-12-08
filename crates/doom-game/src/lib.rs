@@ -18,6 +18,7 @@ pub mod cheats;
 pub mod combat;
 pub mod dehacked;
 pub mod face;
+pub mod finale;
 pub mod geom;
 pub mod intermission;
 pub mod linedef_dispatch;

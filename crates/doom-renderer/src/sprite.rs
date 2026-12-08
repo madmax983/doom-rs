@@ -158,6 +158,47 @@ impl SpriteCache {
         self.frames.get(&doom_wad::lump::LumpName::from_raw(*name))
     }
 
+    /// Find the lump vanilla's `R_InstallSpriteLump` files under `sprite`,
+    /// `frame` and `rotation`, and whether it is drawn mirrored.
+    ///
+    /// A lump name holds one or two frame/rotation pairs (`SKELA1D1` is frame
+    /// A rotation 1, and frame D rotation 1 mirrored). A rotation-0 lump
+    /// serves every rotation, so it is preferred, as in vanilla.
+    #[must_use]
+    pub fn find_vanilla_frame(
+        &self,
+        sprite: &str,
+        frame: u8,
+        rotation: u8,
+    ) -> Option<(&SpriteFrame, bool)> {
+        let frame_ch = b'A'.saturating_add(frame);
+        let find = |rot: u8| {
+            let rot_ch = b'0'.saturating_add(rot);
+            let mut found: Option<(&doom_wad::lump::LumpName, &SpriteFrame, bool)> = None;
+            for (name, data) in &self.frames {
+                let n = name.as_str().as_bytes();
+                if n.len() < 6 || !n.starts_with(sprite.as_bytes()) {
+                    continue;
+                }
+                let hit = if n[4] == frame_ch && n[5] == rot_ch {
+                    Some(false)
+                } else if n.len() == 8 && n[6] == frame_ch && n[7] == rot_ch {
+                    Some(true)
+                } else {
+                    None
+                };
+                // Keep the lowest name so the answer never depends on hash order.
+                if let Some(flip) = hit
+                    && found.is_none_or(|(best, _, _)| name.as_str() < best.as_str())
+                {
+                    found = Some((name, data, flip));
+                }
+            }
+            found.map(|(_, data, flip)| (data, flip))
+        };
+        find(0).or_else(|| find(rotation))
+    }
+
     /// Number of sprite frames in the cache.
     #[must_use]
     pub fn len(&self) -> usize {

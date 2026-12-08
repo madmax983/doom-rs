@@ -78,7 +78,7 @@ Repo layout (lines approximate):
 | Sound (SFX + music) | **PARTIAL** | Digital SFX (`cpal`) + spatial; from-scratch **OPL2 FM synth**, GENMIDI bank, MUS parser, WAV export; priority/dedup. **Missing: PC speaker (DP*/PCSND).** No native-MIDI / Timidity / GUS device options. |
 | Savegames | **PARTIAL (non-vanilla)** | Custom binary format (`SAVE_VERSION=3`), works but **not byte-compatible** with Chocolate `.dsg`; a minimal `savegame_vanilla.rs` stub exists. |
 | Demos | **PARTIAL** | Vanilla 13-byte LMP header (v1.9/version 109); record/playback/timedemo; deterministic capture repro. **Bit-exact sync vs real Chocolate/DOS `.lmp` is unverified.** |
-| Intermission / finale | **PARTIAL** | WI stats screen + finale typed-text screen. **Missing: Doom II cast call, bunny/art end screens.** |
+| Intermission / finale | **FULL** (since M9a) | WI stats screen; `doom-game/src/finale.rs` ports `f_finale.c`: vanilla texts and flats for Doom, Doom II, TNT and Plutonia, the Doom II mid-game texts (MAP06/11/20/30, secret MAP15/31), art screens, the E3 bunny scroll and the Doom II cast call. |
 | Cheats | **FULL** | iddqd, idkfa, idfa, idclip, idspispopd, idbehold[vsiral], idclev, idmus, IDDT, choppers; prefix-conflict handling. |
 | Multiplayer / netcode | **PARTIAL (non-vanilla)** | Custom UDP relay + rollback + CRC32 desync detect; **not** vanilla lockstep/Doomcom — will not interoperate with vanilla/Chocolate netgames. |
 | Config files | **ABSENT** | No `default.cfg` / `.cfg` read or write anywhere; settings are CLI-only. |
@@ -129,7 +129,7 @@ Sources: [Static limits](https://doomwiki.org/wiki/Static_limits), [Compatibilit
 - PC speaker (DP* lumps) emulation; optional native-MIDI/Timidity/GUS music device selection.
 
 **Content polish**
-- Doom II cast call (`F_CastPrint`/castorder); finale art/bunny screens.
+- ~~Doom II cast call (`F_CastPrint`/castorder); finale art/bunny screens.~~ Done in M9a.
 - DeHackEd BEX completeness (`[PARS]`, `[HELPER]`, `[SPRITES]`, BEX string mnemonics).
 
 **Presentation (separate workstream, not part of simulation parity)**
@@ -165,6 +165,9 @@ A vanilla-compatible peer-lockstep mode + dedicated-server, distinct from the ex
 
 ### M9 — Content polish _(S–M)_
 Doom II cast call, finale art/bunny screens, and DeHackEd BEX completeness (`[PARS]`, `[HELPER]`, `[SPRITES]`, string mnemonics). **Acceptance:** Doom II ending plays the cast call; BEX patches apply fully.
+
+#### M9a — Finale and cast call — **done 2026-12-08**
+`f_finale.c` is ported as a pure state machine (`doom-game/src/finale.rs`) with a separate drawer (`doom-renderer/src/finale.rs`). The finale texts are now vanilla's (the old ones were invented, and their length sets the Doom 1 text timing), typed in the HU font over the tiled flat from `textscreens[]`. Doom 1 moves on to `HELP2`/`CREDIT`, `VICTORY2`, the E3 bunny scroll with its "THE END" stamp, or `ENDPIC`, and stays there until the player uses the menu, as in vanilla. Doom II shows the tally first, then the text after MAP06, MAP11, MAP20, MAP30 and the MAP15/MAP31 secret exits; a button after 50 tics loads the next map, or after MAP30 starts the cast call (walk, alternating attacks with the vanilla sound hacks, a key press kills, holding fire restarts it). Final Doom packs get their own texts. Music follows `mus_victor`/`mus_read_m`/`mus_bunny`/`mus_evil`. The player's `info.c` state chain (run, attack, pain, death, gib) is now vanilla, with `A_PlayerScream`. Map progression now follows `G_DoCompleted`: any Doom 1 secret exit leads to ExM9, ExM9 returns to E1M4/E2M6/E3M7/E4M3, and episode 4 progresses at all. Decision record: [ADR 0006](adr/0006-finale-state-machine.md). **Acceptance:** finale unit tests per stage, renderer tests against vanilla coordinates, and DEMO1-3 per-tic logs byte-identical. **Still open in M9:** BEX completeness; the player mobj's `mobjinfo` still uses the old empty states, so the death animation and `A_PlayerScream` cry are not yet reached in play.
 
 ### M10 — Monster state and code-pointer parity _(L)_ — **done 2026-12-08**
 Every monster's `info.c` state chain (spawn, see, pain, melee, missile, death, xdeath, raise) and `mobjinfo` stats, plus the monster projectiles, are now generated from Chocolate Doom's `info.c`, and the remaining `p_enemy.c` code pointers are line-for-line ports (`A_VileChase` corpse raising, `A_Tracer` homing, `A_FatAttack1-3`, `A_PainShootSkull`, `A_BossDeath` incl. the Ultimate/Doom II rules, `A_KeenDie`, refires, footsteps). Adds the Chaingunner (`MT_CHAINGUY`). Decision record: [ADR 0004](adr/0004-vanilla-info-c-fixture.md). **Acceptance:** the `info.c` fixture test passes, and DEMO1-3 per-tic logs are byte-identical before and after.
