@@ -1650,7 +1650,7 @@ mod tests {
         let imp = spawn(&mut gs, MobjKind::Imp, 300, 0);
         a_bfg_spray(&mut gs, ball, None);
         assert_eq!(health_of(&gs, imp), 60);
-        assert!(of_kind(&gs, MobjKind::BfgExtra).is_empty());
+        assert_eq!(of_kind(&gs, MobjKind::BfgExtra), Vec::<MobjHandle>::new());
     }
 
     #[test]

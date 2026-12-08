@@ -457,7 +457,7 @@ mod tests {
         let mut gs = game("MAP30");
         let spit = spawn(&mut gs, MobjKind::BossSpit, 0, 1024);
         a_brain_spit(&mut gs, spit);
-        assert!(of_kind(&gs, MobjKind::BossCube).is_empty());
+        assert_eq!(of_kind(&gs, MobjKind::BossCube), Vec::<MobjHandle>::new());
     }
 
     #[test]
