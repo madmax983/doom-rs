@@ -14,17 +14,20 @@ fn main() {
 }
 
 fn verify_proofs() {
-    // Locate verus binary.
-    let verus = if cfg!(windows) {
-        r"C:\Users\markm\verus\verus.exe"
-    } else {
-        "verus"
-    };
+    // Locate verus binary: `VERUS` (as `cargo xtask verify` honours) first.
+    println!("cargo:rerun-if-env-changed=VERUS");
+    let verus = std::env::var("VERUS").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            r"C:\Users\markm\verus\verus.exe".to_owned()
+        } else {
+            "verus".to_owned()
+        }
+    });
 
     let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
     let proof_file = format!("{manifest_dir}/src/proofs.rs");
 
-    let status = std::process::Command::new(verus)
+    let status = std::process::Command::new(&verus)
         .args(["--crate-type", "lib", &proof_file])
         .status();
 

@@ -12,13 +12,18 @@
 //! cargo xtask features             cargo-hack feature matrix (clippy + tests)
 //! cargo xtask coverage [--fail-under PCT] [--lcov]
 //!                                  llvm-cov line coverage with a floor
+//! cargo xtask verify [--install]  Verus proofs (--install fetches the pinned
+//!                                  release into target/verus first)
 //! cargo xtask ci                   all of the above, in pipeline order
 //! ```
 
+use std::path::Path;
 use std::process::ExitCode;
 
 use smop::anyhow::{anyhow, bail};
 use smop::{Context, Result, path, sh};
+
+mod verus;
 
 /// Minimum workspace line coverage (percent) the `coverage` gate enforces.
 ///
@@ -42,6 +47,8 @@ enum Task {
     Features,
     /// cargo-llvm-cov line coverage, failing below `fail_under` percent.
     Coverage { fail_under: u8, lcov: bool },
+    /// Verus over every `crates/*/src/proofs.rs` (see [`verus`]).
+    Verify { install: bool },
     /// Every gate in pipeline order.
     Ci,
 }
@@ -72,7 +79,7 @@ impl Step {
 }
 
 const USAGE: &str = "usage: cargo xtask <fmt [--fix] | clippy | test | features | \
-                     coverage [--fail-under PCT] [--lcov] | ci>";
+                     coverage [--fail-under PCT] [--lcov] | verify [--install] | ci>";
 
 fn main() -> ExitCode {
     match run() {
@@ -89,10 +96,21 @@ fn run() -> Result<()> {
     let task = parse_args(&args)?;
     let root = path::workspace_root()?;
 
-    let steps = plan(task);
+    match task {
+        Task::Verify { install } => verus::verify(&root, install),
+        Task::Ci => {
+            run_steps(&root, plan(Task::Ci))?;
+            verus::verify(&root, true)
+        }
+        _ => run_steps(&root, plan(task)),
+    }
+}
+
+/// Run a task's cargo steps in order, after checking its plugins exist.
+fn run_steps(root: &Path, steps: Vec<Step>) -> Result<()> {
     check_plugins(&steps)?;
     for step in steps {
-        sh::cargo().args(&step.args).dir(&root).echo().run()?;
+        sh::cargo().args(&step.args).dir(root).echo().run()?;
     }
     Ok(())
 }
@@ -111,11 +129,18 @@ fn parse_args(args: &[String]) -> Result<Task> {
         "test" => Task::Test,
         "features" => Task::Features,
         "coverage" => parse_coverage(&rest)?,
+        "verify" => Task::Verify {
+            install: take_flag(&rest, "--install")?,
+        },
         "ci" => Task::Ci,
         "-h" | "--help" | "help" => bail!("{USAGE}"),
         other => bail!("unknown task {other:?}\n{USAGE}"),
     };
-    if !matches!(task, Task::Fmt { .. } | Task::Coverage { .. }) && !rest.is_empty() {
+    if !matches!(
+        task,
+        Task::Fmt { .. } | Task::Coverage { .. } | Task::Verify { .. }
+    ) && !rest.is_empty()
+    {
         bail!("task {name:?} takes no arguments, got {rest:?}\n{USAGE}");
     }
     Ok(task)
@@ -152,8 +177,12 @@ fn parse_coverage(rest: &[&str]) -> Result<Task> {
 }
 
 /// The cargo invocations a task runs, in order.
+///
+/// `verify` runs Verus rather than cargo, so it has no cargo steps; `ci`
+/// runs it after these (see [`run`]).
 fn plan(task: Task) -> Vec<Step> {
     match task {
+        Task::Verify { .. } => Vec::new(),
         Task::Fmt { fix: false } => vec![Step::cargo(&["fmt", "--all", "--check"])],
         Task::Fmt { fix: true } => vec![Step::cargo(&["fmt", "--all"])],
         Task::Clippy => vec![Step::cargo(&[
@@ -269,6 +298,11 @@ mod tests {
         assert_eq!(parse(&["test"]).unwrap(), Task::Test);
         assert_eq!(parse(&["features"]).unwrap(), Task::Features);
         assert_eq!(parse(&["ci"]).unwrap(), Task::Ci);
+        assert_eq!(parse(&["verify"]).unwrap(), Task::Verify { install: false });
+        assert_eq!(
+            parse(&["verify", "--install"]).unwrap(),
+            Task::Verify { install: true }
+        );
         assert_eq!(
             parse(&["coverage"]).unwrap(),
             Task::Coverage {
@@ -295,6 +329,8 @@ mod tests {
         assert!(parse(&["coverage", "--fail-under", "101"]).is_err());
         assert!(parse(&["coverage", "--fail-under", "lots"]).is_err());
         assert!(parse(&["coverage", "--html"]).is_err());
+        assert!(parse(&["verify", "--fix"]).is_err());
+        assert!(parse(&["verify", "--install", "--install"]).is_err());
     }
 
     #[test]
@@ -345,6 +381,11 @@ mod tests {
                 "llvm-cov --workspace",
             ]
         );
+    }
+
+    #[test]
+    fn verify_has_no_cargo_steps() {
+        assert_eq!(plan(Task::Verify { install: true }), Vec::<Step>::new());
     }
 
     #[test]

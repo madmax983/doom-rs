@@ -1,4 +1,5 @@
-# CI pipeline: fmt -> clippy -> test / feature matrix / coverage.
+# CI pipeline: fmt -> clippy -> test / feature matrix / coverage, plus the
+# Verus proofs (independent of the rest, so they start straight away).
 #
 # Every job is a thin wrapper around `cargo xtask <task>` (xtask/src/main.rs),
 # so the same gates run locally with `cargo xtask ci`.
@@ -32,6 +33,21 @@ jobs:
         with:
           components: rustfmt
       - run: cargo xtask fmt
+
+  verify:
+    name: verus (formal proofs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      # The pinned release (xtask/verus-release.txt) unpacks into
+      # target/verus/<release>; bumping the pin busts the cache. The rustup
+      # toolchain Verus links against is installed by the xtask each run.
+      - uses: actions/cache@v4
+        with:
+          path: target/verus
+          key: verus-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('xtask/verus-release.txt') }}
+      - run: cargo xtask verify --install
 
   clippy:
     name: clippy (pedantic + nursery, -D warnings)

@@ -26,6 +26,7 @@
 // Only compiled when verus processes this file.
 #![cfg(verus_keep_ghost)]
 
+use vstd::arithmetic::div_mod::{lemma_add_mod_noop_right, lemma_small_mod};
 use vstd::prelude::*;
 
 verus! {
@@ -168,9 +169,13 @@ proof fn lemma_steer_snaps_when_close(angle: u32, exact: u32)
         exact != angle && sub(exact, angle) > 0x8000_0000u32 && sub(angle, exact) <= 0x0c00_0000u32
             ==> sub(exact, sub(angle, 0x0c00_0000u32)) < 0x8000_0000u32
     ) by (bit_vector);
+    // Exactly one full step ahead, vanilla's overshoot test is false
+    // (`exact - (angle + TRACEANGLE)` is 0), but the full step lands on
+    // `exact` anyway.
     assert(
         exact != angle && sub(exact, angle) <= 0x8000_0000u32 && sub(exact, angle) <= 0x0c00_0000u32
             ==> sub(exact, add(angle, 0x0c00_0000u32)) > 0x8000_0000u32
+            || add(angle, 0x0c00_0000u32) == exact
     ) by (bit_vector);
     assert(
         exact != angle && sub(exact, angle) <= 0x8000_0000u32 && sub(angle, exact) <= 0x0c00_0000u32
@@ -334,8 +339,11 @@ proof fn lemma_target_on_cycles(k: nat, n: nat)
 {
     if k > 0 {
         lemma_target_on_cycles((k - 1) as nat, n);
-        assert(((k - 1) as nat % n + 1) % n == k % n) by (nonlinear_arith)
-            requires n > 0, k > 0;
+        // (1 + (k-1) % n) % n == (1 + (k-1)) % n == k % n
+        lemma_add_mod_noop_right(1, (k - 1) as int, n as int);
+        assert(1 + (k - 1) as int == k as int);
+    } else {
+        lemma_small_mod(0, n);
     }
 }
 
