@@ -421,6 +421,18 @@ pub(crate) struct DoomGame {
 
 const DEAD_PLAYER_VIEW_HEIGHT: i32 = 6;
 
+/// The first map of a new game (`G_InitNew`): MAP01 for Doom II, otherwise
+/// the chosen episode's first map.
+const fn new_game_map(doom2: bool, episode: u8) -> doom_game::MapId {
+    if doom2 {
+        doom_game::MapId::doom2(1)
+    } else if episode == 0 {
+        doom_game::MapId::new(1, 1)
+    } else {
+        doom_game::MapId::new(episode, 1)
+    }
+}
+
 /// The finale texts for the IWAD's game (Chocolate's `logical_gamemission`:
 /// Chex Quest reads as Doom, HACX as Doom II).
 const fn finale_mission_for(mission: iwad::GameMission) -> doom_game::finale::FinaleMission {
@@ -712,11 +724,29 @@ impl DoomGame {
         }
     }
 
-    /// Record which game the IWAD holds, for the finale texts and pictures.
-    const fn set_game_identity(&mut self, mode: iwad::GameMode, mission: iwad::GameMission) {
+    /// Record which game the IWAD holds: the finale texts and pictures, and
+    /// the new-game menu (Doom II skips the episode page; shareware lists
+    /// three episodes but starts only the first; Ultimate lists four).
+    fn set_game_identity(&mut self, mode: iwad::GameMode, mission: iwad::GameMission) {
         self.finale_ultimate = matches!(mode, iwad::GameMode::Retail);
         self.phase_controller
             .set_mission(finale_mission_for(mission));
+        let commercial = matches!(mode, iwad::GameMode::Commercial);
+        if commercial != self.menu.is_doom2() {
+            let version = if commercial {
+                doom_game::menu::GameVersion::Doom2
+            } else {
+                doom_game::menu::GameVersion::Doom1
+            };
+            let (sfx_volume, music_volume) = (self.menu.sfx_volume(), self.menu.music_volume());
+            let active = self.menu.is_active();
+            self.menu = doom_game::menu::GameMenu::new(version);
+            self.menu.set_volumes(sfx_volume, music_volume);
+            if active {
+                self.menu.open();
+            }
+        }
+        self.menu.set_episodes(mode.max_episode().unwrap_or(1));
     }
 
     /// Play a finale sound (no origin, full volume) or switch the music.
@@ -750,10 +780,20 @@ impl DoomGame {
 
     fn handle_menu_result(&mut self, result: doom_game::menu::MenuResult) {
         match result {
-            doom_game::menu::MenuResult::StartGame { episode: _, skill } => {
+            doom_game::menu::MenuResult::StartGame { episode, skill } => {
                 // Map skill index to Skill enum (0=Baby..4=Nightmare).
                 let sk = Skill::from_num(skill).unwrap_or(Skill::Medium);
-                // Re-spawn the level with the chosen skill.
+                self.skill = sk;
+                self.intermission_renderer = None;
+                self.menu.close();
+                self.title_screen = None;
+                let map = new_game_map(self.menu.is_doom2(), episode);
+                if self.wad_stack.has_iwad() {
+                    self.phase_controller.start_new_game(map);
+                    self.load_map_after_intermission(map, PlayerStateCarry::Reset);
+                    return;
+                }
+                // No WAD attached (tests): re-spawn the loaded level in place.
                 let ultimate_boss_rules = self.gs.ultimate_boss_rules;
                 self.gs = GameState::new(&self.gs.level_name.clone());
                 self.gs.ultimate_boss_rules = ultimate_boss_rules;
@@ -769,13 +809,14 @@ impl DoomGame {
                 self.gs.freeze_thinker_setup_boundary();
                 self.player_view_height = PLAYER_HEIGHT;
                 self.prev_health = self.gs.player.health();
-                self.skill = sk;
                 self.phase_controller
                     .start_new_game(Self::map_id_from_level_name(self.gs.level_name.as_str()));
-                self.intermission_renderer = None;
-                self.menu.close();
-                self.title_screen = None;
                 self.start_level_music();
+            }
+            doom_game::menu::MenuResult::EpisodeLocked => {
+                let msg = doom_game::menu::SHAREWARE_EPISODE_MESSAGE.replace("\n\n", " ");
+                self.hud_messages.push(msg.clone(), 105);
+                self.console.print(msg);
             }
             doom_game::menu::MenuResult::Quit => {
                 // Can't stop the event loop from here; just close the menu.
@@ -5203,6 +5244,46 @@ mod tests {
     // -----------------------------------------------------------------------
     // Finale routing (f_finale.c)
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn new_game_starts_the_chosen_episode() {
+        assert_eq!(new_game_map(false, 1), doom_game::MapId::new(1, 1));
+        assert_eq!(new_game_map(false, 4), doom_game::MapId::new(4, 1));
+        assert_eq!(new_game_map(false, 0), doom_game::MapId::new(1, 1));
+        assert_eq!(new_game_map(true, 3), doom_game::MapId::doom2(1));
+    }
+
+    #[test]
+    fn game_identity_sets_up_the_new_game_menu() {
+        use doom_game::menu::{MenuPage, MenuResult};
+        let mut game = make_doom_game();
+        game.menu.set_volumes(3, 9);
+        game.menu.open();
+        game.set_game_identity(iwad::GameMode::Commercial, iwad::GameMission::Doom2);
+        assert!(game.menu.is_doom2());
+        assert!(game.menu.is_active(), "an open menu stays open");
+        assert_eq!(game.volumes(), (3, 9));
+
+        game.set_game_identity(iwad::GameMode::Retail, iwad::GameMission::Doom);
+        assert!(!game.menu.is_doom2());
+        game.menu.select(); // New Game -> Episode
+        assert_eq!(game.menu.page(), MenuPage::Episode);
+        assert_eq!(game.menu.items().len(), 4);
+
+        // Shareware lists three episodes but only starts the first.
+        game.set_game_identity(iwad::GameMode::Shareware, iwad::GameMission::Doom);
+        assert_eq!(game.menu.items().len(), 3);
+        game.menu.move_down();
+        let result = game.menu.select();
+        assert_eq!(result, Some(MenuResult::EpisodeLocked));
+        game.handle_menu_result(MenuResult::EpisodeLocked);
+        assert_eq!(game.menu.page(), MenuPage::Episode);
+        assert!(
+            game.hud_messages.active_messages()[0]
+                .text()
+                .starts_with("this is the shareware version")
+        );
+    }
 
     #[test]
     fn finale_mission_follows_logical_gamemission() {

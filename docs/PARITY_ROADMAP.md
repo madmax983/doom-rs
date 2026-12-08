@@ -73,7 +73,7 @@ Repo layout (lines approximate):
 | Player / weapons | **FULL** | health/armor/god/berserk; all 9 weapons, ammo types, switching, all `A_*` weapon actions; view bob; radius/LOS-gated damage. |
 | Pickups | **FULL** | weapons/ammo/health/armor/keys/powerups/backpack; item-count stats. |
 | HUD / status bar | **FULL** | `statusbar.rs` (`draw_status_bar`, digits, keys, mugshot/face, arms); messages; fullscreen + bar modes. |
-| Menus | **FULL** | main/episode/skill, 6-slot load/save, options. |
+| Menus | **PARTIAL** | main/episode/skill, 6-slot load/save, options. New Game starts the chosen episode's first map (MAP01 for Doom II, which skips the episode page); The Ultimate Doom lists four episodes and shareware refuses episodes 2-3 with vanilla's `SWSTRING` text (since 2026-12-08; before, New Game restarted whatever map was loaded). **Missing:** vanilla message boxes (Nightmare and quit confirmations), so the shareware text shows as a HUD message. |
 | Automap | **FULL** | zoom/pan/follow, grid, thing markers, IDDT reveal. |
 | Sound (SFX + music) | **PARTIAL** | Digital SFX (`cpal`) + spatial; from-scratch **OPL2 FM synth**, GENMIDI bank, MUS parser, WAV export; priority/dedup. **Missing: PC speaker (DP*/PCSND).** No native-MIDI / Timidity / GUS device options. |
 | Savegames | **PARTIAL (non-vanilla)** | Custom binary format (`SAVE_VERSION=3`), works but **not byte-compatible** with Chocolate `.dsg`; a minimal `savegame_vanilla.rs` stub exists. |
