@@ -33,6 +33,7 @@ mod console;
 mod demo_mode;
 mod iwad;
 mod net_mode;
+mod options_config;
 mod savegame;
 
 use anyhow::{Context, Result};
@@ -425,6 +426,9 @@ pub(crate) struct DoomGame {
     quit_countdown: Option<u32>,
     /// Set once the quit countdown runs out; the event loop then exits.
     quit_requested: bool,
+    /// A Messages ON/OFF or detail note is showing even though messages
+    /// are off (vanilla `message_dontfuckwithme`).
+    hud_message_forced: bool,
 }
 
 const DEAD_PLAYER_VIEW_HEIGHT: i32 = 6;
@@ -613,6 +617,7 @@ impl DoomGame {
             finale_ultimate: false,
             quit_countdown: None,
             quit_requested: false,
+            hud_message_forced: false,
         };
 
         game.reset_weapon_anim();
@@ -892,8 +897,45 @@ impl DoomGame {
                     audio.set_music_volume(v);
                 }
             }
-            doom_game::menu::MenuResult::PageChange | doom_game::menu::MenuResult::MessageShown => {
+            doom_game::menu::MenuResult::MessagesToggled(on) => {
+                // `M_ChangeMessages`: MSGON/MSGOFF shows even when turning
+                // messages off.
+                self.show_forced_hud_message(if on { "Messages ON" } else { "Messages OFF" });
             }
+            doom_game::menu::MenuResult::DetailToggled(low) => {
+                // `M_ChangeDetail` (DETAILLO/DETAILHI).
+                self.show_forced_hud_message(if low { "Low detail" } else { "High detail" });
+            }
+            // Kept in the menu's settings and saved to `default.cfg`.
+            doom_game::menu::MenuResult::ScreenSizeChanged(_)
+            | doom_game::menu::MenuResult::MouseSensitivityChanged(_)
+            | doom_game::menu::MenuResult::PageChange
+            | doom_game::menu::MenuResult::MessageShown => {}
+        }
+    }
+
+    /// Show a menu note on the HUD even when messages are off.
+    fn show_forced_hud_message(&mut self, text: &str) {
+        self.hud_messages.clear();
+        self.hud_messages.push(text.to_string(), 105);
+        self.hud_message_forced = true;
+    }
+
+    /// Whether HUD messages are drawn this frame: messages on, or a forced
+    /// menu note is up.
+    const fn hud_messages_visible(&self) -> bool {
+        self.menu.options().show_messages || self.hud_message_forced
+    }
+
+    /// Tick HUD messages. With messages off, everything but a forced note
+    /// is dropped, so nothing pops up later.
+    fn tick_hud_messages(&mut self) {
+        self.hud_messages.tick();
+        if self.hud_messages.is_empty() {
+            self.hud_message_forced = false;
+        }
+        if !self.hud_messages_visible() {
+            self.hud_messages.clear();
         }
     }
 
@@ -1567,8 +1609,8 @@ impl DoomApp for DoomGame {
             }
         }
 
-        // Tick down cheat message timer.
-        self.hud_messages.tick();
+        // Tick down HUD messages (and drop them while messages are off).
+        self.tick_hud_messages();
 
         // Quick save (F5).
         if input.f5_save {
@@ -1928,7 +1970,7 @@ impl DoomApp for DoomGame {
         }
 
         // Draw cheat message overlay at the top of the screen (if active).
-        if !self.hud_messages.is_empty() {
+        if !self.hud_messages.is_empty() && self.hud_messages_visible() {
             draw_cheat_message_overlay(fb, &self.hud_messages);
         }
 
@@ -3962,6 +4004,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         let mut app = app;
         let (sfx_volume, music_volume) = config_volumes(&cfg);
         app.apply_volumes(sfx_volume, music_volume);
+        app.menu.set_options(options_config::config_options(&cfg));
         event_loop
             .run(&mut app, &blit_palette)
             .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {e}"))?;
@@ -3969,6 +4012,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         // Persist settings back to the config file on normal exit.
         let (sfx_volume, music_volume) = app.volumes();
         store_config_volumes(&mut cfg, sfx_volume, music_volume);
+        options_config::store_config_options(&mut cfg, app.menu.options());
         if let Err(e) = cfg.save(&config_path) {
             eprintln!(
                 "Warning: could not write config '{}': {e}",

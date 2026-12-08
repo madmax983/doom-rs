@@ -18,6 +18,7 @@ pub mod hud_messages;
 pub mod intermission;
 pub mod lighting;
 pub mod menu_message;
+pub mod menu_options_render;
 pub mod menu_render;
 pub mod palette;
 pub mod palette_flash;
