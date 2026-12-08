@@ -2898,4 +2898,28 @@ mod tests {
         // This should not panic.
         p_radius_attack(&mut gs, player_handle, MobjHandle::NULL, damage, None);
     }
+
+    /// Vanilla `P_SpawnBlood`: damage 9..=12 uses `S_BLOOD2`, below 9 uses
+    /// `S_BLOOD3`, and anything else keeps the spawn state `S_BLOOD1`.
+    #[test]
+    fn p_spawn_blood_picks_state_from_damage() {
+        let cases = [
+            (8, ids::S_BLOOD3),
+            (9, ids::S_BLOOD2),
+            (12, ids::S_BLOOD2),
+            (13, ids::S_BLOOD1),
+        ];
+        for (damage, expected) in cases {
+            let mut gs = make_game_state();
+            p_spawn_blood(&mut gs, None, 100 << 16, 100 << 16, 50 << 16, damage);
+            let states: Vec<u16> = gs
+                .mobjslab
+                .iter_handles()
+                .filter_map(|h| gs.mobjslab.get(h))
+                .filter(|mo| mo.kind == MobjKind::Blood)
+                .map(|mo| mo.state.0)
+                .collect();
+            assert_eq!(states, vec![expected], "damage {damage}");
+        }
+    }
 }
