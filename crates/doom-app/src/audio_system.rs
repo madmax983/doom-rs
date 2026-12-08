@@ -450,6 +450,7 @@ pub const fn sound_request_sfx(
             Some((monster_pain_lump(kind), SfxPriority::Medium))
         }
         doom_game::SoundRequest::ActorSfx(sfx, _, _, _) => Some((sfx.lump(), SfxPriority::Medium)),
+        doom_game::SoundRequest::GlobalSfx(sfx) => Some((sfx.lump(), SfxPriority::High)),
         doom_game::SoundRequest::MonsterDie(kind, _, _, _) => {
             Some((monster_death_lump(kind), SfxPriority::High))
         }

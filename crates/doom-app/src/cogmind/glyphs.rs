@@ -264,6 +264,8 @@ pub const fn entity_glyph(kind: MobjKind, health: i32) -> TileGlyph {
         | MobjKind::Blood
         | MobjKind::SmokeTrail
         | MobjKind::SpawnFire
+        | MobjKind::BossSpit
+        | MobjKind::BossTarget
         | MobjKind::VileFire => TileGlyph {
             glyph: '.',
             fg: (60, 60, 60),

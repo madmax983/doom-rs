@@ -704,6 +704,54 @@ pub(crate) fn a_vile_attack(gs: &mut GameState, handle: MobjHandle, level: Optio
 }
 
 // ---------------------------------------------------------------------------
+// BFG
+// ---------------------------------------------------------------------------
+
+/// `ANG90/40`: the angular step between the 40 BFG tracer rays.
+const BFG_RAY_STEP: u32 = 0x4000_0000 / 40;
+
+/// `A_BFGSpray` (`p_pspr.c`): when the BFG ball lands, fire 40 autoaim rays
+/// from the player who shot it across a 90-degree fan centred on the ball's
+/// flight angle. Each ray that finds a target leaves an `MT_EXTRABFG` flash
+/// on it and deals 15d8 damage, credited to the player.
+///
+/// Vanilla dereferences `mo->target` unconditionally; a ball with no shooter
+/// does nothing here.
+pub(crate) fn a_bfg_spray(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
+    let _rng = crate::random::rng_ctx("A_BFGSpray");
+    let Some(mo) = gs.mobjslab.get(handle) else {
+        return;
+    };
+    let (angle, shooter) = (mo.angle.0, mo.target);
+    if gs.mobjslab.get(shooter).is_none() {
+        return;
+    }
+    for i in 0..40u32 {
+        let an = angle
+            .wrapping_sub(0x4000_0000 / 2)
+            .wrapping_add(BFG_RAY_STEP.wrapping_mul(i));
+        // mo->target is the originator (player) of the missile.
+        let aim = crate::combat::p_aim_line_attack(
+            gs,
+            shooter,
+            Bam(an),
+            Fixed16_16::from_int(16 * 64),
+            level,
+        );
+        let Some(victim) = aim.linetarget else {
+            continue;
+        };
+        let Some(v) = gs.mobjslab.get(victim) else {
+            continue;
+        };
+        let (vx, vy, vz) = (v.x, v.y, v.z + Fixed16_16::from_raw(v.height.raw() >> 2));
+        crate::spawn::p_spawn_mobj(gs, level, vx, vy, vz, MobjKind::BfgExtra);
+        let damage: i32 = (0..15).map(|_| i32::from(gs.p_random() & 7) + 1).sum();
+        crate::combat::damage_mobj(gs, victim, shooter, damage);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Boss deaths
 // ---------------------------------------------------------------------------
 
@@ -1566,6 +1614,43 @@ mod tests {
         let an = gs.mobjslab.get(vile).expect("vile").angle.0;
         let f = gs.mobjslab.get(fire).expect("fire");
         assert_eq!(f.x.raw(), -fixed_mul(24 * FRACUNIT, fine_cosine(an)));
+    }
+
+    // --- BFG ----------------------------------------------------------------
+
+    #[test]
+    fn bfg_spray_tears_into_targets_in_front_of_the_shooter() {
+        let mut gs = game("MAP01");
+        let player = gs.player.handle;
+        // A BFG ball that flew east from the player.
+        let ball = spawn(&mut gs, MobjKind::BfgBall, 64, 0);
+        gs.mobjslab.get_mut(ball).expect("ball").target = player;
+        let cyber = spawn(&mut gs, MobjKind::Cyberdemon, 300, 0);
+        let behind = spawn(&mut gs, MobjKind::Imp, -300, 0);
+
+        a_bfg_spray(&mut gs, ball, None);
+
+        let hp = health_of(&gs, cyber);
+        assert!(hp < 4000, "the tracers must hurt the cyberdemon");
+        // 15d8 per ray: every hit is in 15..=120.
+        let rays = of_kind(&gs, MobjKind::BfgExtra).len();
+        assert!(rays >= 1);
+        let lost = 4000 - hp;
+        let rays = i32::try_from(rays).expect("few rays");
+        assert!(lost >= 15 * rays && lost <= 120 * rays);
+        assert_eq!(health_of(&gs, behind), 60, "nothing behind the fan is hit");
+        assert_eq!(gs.mobjslab.get(cyber).expect("cyber").target, player);
+    }
+
+    #[test]
+    fn bfg_spray_without_a_shooter_does_nothing() {
+        let mut gs = game("MAP01");
+        let ball = spawn(&mut gs, MobjKind::BfgBall, 64, 0);
+        gs.mobjslab.get_mut(ball).expect("ball").target = MobjHandle::NULL;
+        let imp = spawn(&mut gs, MobjKind::Imp, 300, 0);
+        a_bfg_spray(&mut gs, ball, None);
+        assert_eq!(health_of(&gs, imp), 60);
+        assert!(of_kind(&gs, MobjKind::BfgExtra).is_empty());
     }
 
     #[test]

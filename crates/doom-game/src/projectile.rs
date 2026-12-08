@@ -108,6 +108,14 @@ pub const fn projectile_info(kind: MobjKind) -> Option<ProjectileInfo> {
             damage: 8,
             flags: MF_PROJECTILE,
         }),
+        // MT_SPAWNSHOT: the Icon of Sin's spawn cube flies through walls.
+        MobjKind::BossCube => Some(ProjectileInfo {
+            speed: Fixed16_16::from_int(10),
+            radius: Fixed16_16::from_int(6),
+            height: Fixed16_16::from_int(32),
+            damage: 3,
+            flags: MF_PROJECTILE | flags::MF_NOCLIP,
+        }),
         MobjKind::Tracer => Some(ProjectileInfo {
             speed: Fixed16_16::from_int(10),
             radius: Fixed16_16::from_int(11),

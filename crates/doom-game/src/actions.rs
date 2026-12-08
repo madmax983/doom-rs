@@ -186,24 +186,29 @@ pub enum Action {
     FireCrackle = 70,
     /// `A_Tracer`: revenant missile homing + smoke trail.
     Tracer = 71,
+    /// `A_BFGSpray`: the 40 BFG tracer rays fired from the player on impact.
+    BfgSpray = 72,
+    /// `A_BrainPain`: Icon of Sin pain shriek (heard everywhere).
+    BrainPain = 73,
+    /// `A_SpawnSound`: spawn-cube flight sound, then `A_SpawnFly`.
+    SpawnSound = 74,
 }
 
 use doom_types::{Bam, Fixed16_16};
 
+use crate::boss_brain as bb;
 use crate::mobj::MobjHandle;
 use crate::mobj::flags;
+use crate::mobjinfo;
 use crate::monster_attacks as ma;
 use crate::state::GameState;
-use crate::{mobjinfo, states};
+#[cfg(test)]
+use crate::states;
 use doom_types::mobj_kind::MobjKind;
 
 // ---------------------------------------------------------------------------
 // Action index constants
 // ---------------------------------------------------------------------------
-
-// --- Arch-Vile special actions ---
-
-// --- Boss Brain (Icon of Sin) actions ---
 
 // ---------------------------------------------------------------------------
 // Public dispatcher
@@ -312,12 +317,15 @@ pub fn dispatch_action(gs: &mut GameState, handle: MobjHandle, action: u8, level
             Action::VileTarget => ma::a_vile_target(gs, handle, level),
             Action::VileAttack => ma::a_vile_attack(gs, handle, level),
             Action::Fire => ma::a_fire(gs, handle, level),
-            Action::BrainAwake => a_brain_awake(gs),
-            Action::BrainSpit => a_brain_spit(gs, handle),
-            Action::SpawnFly => a_spawn_fly(gs, handle),
-            Action::BrainDie => a_brain_die(gs),
-            Action::BrainScream => a_brain_scream(gs, handle),
-            Action::BrainExplode => a_brain_explode(gs, handle),
+            Action::BrainAwake => bb::a_brain_awake(gs),
+            Action::BrainSpit => bb::a_brain_spit(gs, handle),
+            Action::SpawnFly => bb::a_spawn_fly(gs, handle, level),
+            Action::SpawnSound => bb::a_spawn_sound(gs, handle, level),
+            Action::BrainPain => bb::a_brain_pain(gs),
+            Action::BrainDie => bb::a_brain_die(gs),
+            Action::BrainScream => bb::a_brain_scream(gs, handle, level),
+            Action::BrainExplode => bb::a_brain_explode(gs, handle, level),
+            Action::BfgSpray => ma::a_bfg_spray(gs, handle, level),
             Action::Explode => a_explode(gs, handle, level),
             Action::Pain => ma::a_pain(gs, handle),
             Action::SkelWhoosh => ma::a_skel_whoosh(gs, handle),
@@ -1257,7 +1265,7 @@ const fn p_aprox_distance_fixed(dx: i32, dy: i32) -> i32 {
 /// (only player 0 is ever in game). Does not consume RNG. When `allaround` is
 /// false, applies the front-180 restriction. Sets `actor->target` and returns
 /// true when a live, visible player is found.
-fn p_look_for_players(
+pub(crate) fn p_look_for_players(
     gs: &mut GameState,
     handle: MobjHandle,
     allaround: bool,
@@ -1685,201 +1693,6 @@ fn a_cpos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
                 cpos_kind, handle, mo.x, mo.y,
             ));
     }
-}
-
-// ===========================================================================
-// Boss Brain (Icon of Sin) actions
-// ===========================================================================
-
-/// Monster types that the Boss Brain cube can spawn.
-///
-/// This matches the original Doom `BossTargetType` table from `p_enemy.c`.
-const BOSS_SPAWN_TYPES: [MobjKind; 11] = [
-    MobjKind::Trooper,
-    MobjKind::Sergeant,
-    MobjKind::Imp,
-    MobjKind::Demon,
-    MobjKind::Spectre,
-    MobjKind::PainElemental,
-    MobjKind::Arachnotron,
-    MobjKind::Revenant,
-    MobjKind::Mancubus,
-    MobjKind::HellKnight,
-    MobjKind::BaronOfHell,
-];
-
-/// Port of `A_BrainAwake` from Doom's `p_enemy.c`.
-///
-/// Sets the `brain_awake` flag on `GameState` so cubes start spawning.
-const fn a_brain_awake(gs: &mut GameState) {
-    gs.brain_awake = true;
-}
-
-/// Port of `A_BrainSpit` from Doom's `p_enemy.c`.
-///
-/// Spawns a `BossCube` projectile aimed at the next spawn spot in the
-/// round-robin target list. The cube stores the destination coordinates
-/// in its (`spawn_x`, `spawn_y`) fields — we repurpose `momx`/`momy` for
-/// flight velocity and store the destination in the cube's `x`/`y` at
-/// spawn time, then compute velocity toward the target.
-fn a_brain_spit(gs: &mut GameState, handle: MobjHandle) {
-    if !gs.brain_awake || gs.brain_targets.is_empty() {
-        return;
-    }
-
-    // Round-robin target selection.
-    let idx = gs.brain_target_index % gs.brain_targets.len();
-    gs.brain_target_index = idx + 1;
-    let (dest_x, dest_y) = gs.brain_targets[idx];
-
-    // Spawn the cube at the brain's position.
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let bx = mo.x;
-    let by = mo.y;
-    let bz = mo.z;
-
-    let mut cube = crate::mobj::Mobj::new(MobjKind::BossCube, bx, by, Bam(0));
-    cube.z = bz;
-    cube.health = 1;
-    cube.flags = flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY;
-    cube.radius = Fixed16_16::from_int(6);
-    cube.height = Fixed16_16::from_int(8);
-    cube.reactiontime = 0; // will be set once arrived
-    cube.target = handle; // owner = brain
-
-    // Compute velocity toward destination. Speed = 15 map units/tic.
-    let dx_f = (dest_x - bx).to_int() as f32;
-    let dy_f = (dest_y - by).to_int() as f32;
-    let dist = (dx_f * dx_f + dy_f * dy_f).sqrt().max(1.0);
-    let speed = 15.0_f32;
-    cube.momx = Fixed16_16::from_int((dx_f / dist * speed) as i32);
-    cube.momy = Fixed16_16::from_int((dy_f / dist * speed) as i32);
-
-    // Store destination in `tracer` fields — we'll use reactiontime as a
-    // countdown. For simplicity, encode the target index in reactiontime
-    // so a_spawn_fly can look it up.
-    cube.reactiontime = idx as i32;
-
-    gs.mobjslab.alloc(cube);
-}
-
-/// Port of `A_SpawnFly` from Doom's `p_enemy.c`.
-///
-/// Called when the cube arrives at a spawn spot. Picks a random monster
-/// type from `BOSS_SPAWN_TYPES`, spawns it at the destination, then
-/// removes the cube and spawns a `SpawnFire` fog effect.
-fn a_spawn_fly(gs: &mut GameState, handle: MobjHandle) {
-    // Determine spawn position from the brain_targets list.
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let target_idx = mo.reactiontime as usize;
-
-    let (dest_x, dest_y) = if target_idx < gs.brain_targets.len() {
-        gs.brain_targets[target_idx]
-    } else {
-        // Fallback: use the cube's current position.
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            return;
-        };
-        (mo.x, mo.y)
-    };
-
-    // Random monster type selection.
-    let r = gs.p_random() as usize;
-    let kind = BOSS_SPAWN_TYPES[r % BOSS_SPAWN_TYPES.len()];
-    let kind_idx = kind as usize;
-    let info = &mobjinfo::MOBJINFO[kind_idx];
-
-    // Spawn the monster.
-    let mut monster = crate::mobj::Mobj::new(kind, dest_x, dest_y, Bam(0));
-    monster.health = info.spawn_health;
-    monster.flags = info.flags;
-    monster.radius = info.radius;
-    monster.height = info.height;
-    monster.state = info.spawn_state;
-    monster.reactiontime = 18; // standard reaction time for spawned monsters
-    if let Some(e) = states::STATES.get(info.spawn_state.0 as usize) {
-        monster.tics = e.tics;
-    }
-    gs.mobjslab.alloc(monster);
-
-    // Spawn SpawnFire fog at destination.
-    let mut fog = crate::mobj::Mobj::new(MobjKind::SpawnFire, dest_x, dest_y, Bam(0));
-    fog.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
-    fog.health = 1;
-    gs.mobjslab.alloc(fog);
-
-    // Remove the cube.
-    gs.mobjslab.free(handle);
-}
-
-/// Port of `A_BrainDie` from Doom's `p_enemy.c`.
-///
-/// Triggers a normal level exit.
-const fn a_brain_die(gs: &mut GameState) {
-    gs.exit_request = Some(crate::state::ExitRequest::Normal);
-}
-
-/// Port of `A_BrainScream` from Doom's `p_enemy.c`.
-///
-/// Spawns 20 explosion effects spread across the brain's width.
-fn a_brain_scream(gs: &mut GameState, handle: MobjHandle) {
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let (bx, by, bz) = (mo.x.to_int(), mo.y.to_int(), mo.z.to_int());
-
-    // Spawn 20 explosions spread across a 320-unit horizontal range.
-    for i in 0..20 {
-        let ex = bx - 196 + i * 16;
-        let ey = by - 320;
-        // Random Z offset in [0, 319].
-        let r = i32::from(gs.p_random());
-        let ez = bz + 128 + (r * 2);
-        let mut exp = crate::mobj::Mobj::new(
-            MobjKind::BulletPuff, // reuse BulletPuff as explosion visual
-            Fixed16_16::from_int(ex),
-            Fixed16_16::from_int(ey),
-            Bam(0),
-        );
-        exp.z = Fixed16_16::from_int(ez);
-        exp.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
-        exp.health = 1;
-        // Random tics to stagger the animations.
-        exp.tics = i16::from(gs.p_random()) & 7;
-        gs.mobjslab.alloc(exp);
-    }
-}
-
-/// Port of `A_BrainExplode` from Doom's `p_enemy.c`.
-///
-/// Spawns a single explosion at a random position near the brain.
-fn a_brain_explode(gs: &mut GameState, handle: MobjHandle) {
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let (bx, by, bz) = (mo.x.to_int(), mo.y.to_int(), mo.z.to_int());
-
-    let r = i32::from(gs.p_random());
-    let ex = bx + (r - 128) * 2;
-    let rz = i32::from(gs.p_random());
-    let ez = bz + 128 + rz * 2;
-
-    let mut exp = crate::mobj::Mobj::new(
-        MobjKind::BulletPuff,
-        Fixed16_16::from_int(ex),
-        Fixed16_16::from_int(by),
-        Bam(0),
-    );
-    exp.z = Fixed16_16::from_int(ez);
-    exp.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
-    exp.health = 1;
-    exp.momz = Fixed16_16::from_int(i32::from(gs.p_random()) / 64);
-    exp.tics = i16::from(gs.p_random()) & 7;
-    gs.mobjslab.alloc(exp);
 }
 
 /// Port of vanilla `A_Explode` (`p_enemy.c`): the rocket's death state deals
@@ -4340,240 +4153,6 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn brain_awake_sets_flag() {
-        let mut gs = make_game_state();
-        assert!(!gs.brain_awake);
-        a_brain_awake(&mut gs);
-        assert!(gs.brain_awake, "brain_awake must set the flag");
-    }
-
-    #[test]
-    fn brain_spit_does_nothing_when_not_awake() {
-        let mut gs = make_game_state();
-        gs.brain_targets
-            .push((Fixed16_16::from_int(500), Fixed16_16::from_int(500)));
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-
-        let count_before = gs.mobjslab.len();
-        a_brain_spit(&mut gs, brain);
-        assert_eq!(
-            gs.mobjslab.len(),
-            count_before,
-            "brain_spit must do nothing when brain_awake is false"
-        );
-    }
-
-    #[test]
-    fn brain_spit_does_nothing_without_targets() {
-        let mut gs = make_game_state();
-        gs.brain_awake = true;
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-
-        let count_before = gs.mobjslab.len();
-        a_brain_spit(&mut gs, brain);
-        assert_eq!(
-            gs.mobjslab.len(),
-            count_before,
-            "brain_spit must do nothing without brain_targets"
-        );
-    }
-
-    #[test]
-    fn brain_spit_spawns_cube() {
-        let mut gs = make_game_state();
-        gs.brain_awake = true;
-        gs.brain_targets
-            .push((Fixed16_16::from_int(500), Fixed16_16::from_int(500)));
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-
-        let count_before = gs.mobjslab.len();
-        a_brain_spit(&mut gs, brain);
-        let count_after = gs.mobjslab.len();
-
-        assert!(
-            count_after > count_before,
-            "brain_spit must spawn a BossCube"
-        );
-
-        let cube = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::BossCube)
-        });
-        assert!(cube.is_some(), "must spawn a BossCube MobjKind");
-    }
-
-    #[test]
-    fn brain_spit_round_robins_targets() {
-        let mut gs = make_game_state();
-        gs.brain_awake = true;
-        gs.brain_targets
-            .push((Fixed16_16::from_int(100), Fixed16_16::from_int(100)));
-        gs.brain_targets
-            .push((Fixed16_16::from_int(500), Fixed16_16::from_int(500)));
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-
-        assert_eq!(gs.brain_target_index, 0);
-        a_brain_spit(&mut gs, brain);
-        assert_eq!(
-            gs.brain_target_index, 1,
-            "first spit uses index 0, advances to 1"
-        );
-        a_brain_spit(&mut gs, brain);
-        assert_eq!(
-            gs.brain_target_index, 2,
-            "second spit uses index 1, advances to 2"
-        );
-        // Third spit should wrap around (2 % 2 == 0).
-        a_brain_spit(&mut gs, brain);
-        assert_eq!(
-            gs.brain_target_index, 1,
-            "third spit wraps to index 0, advances to 1"
-        );
-    }
-
-    #[test]
-    fn spawn_fly_spawns_monster_and_fog() {
-        let mut gs = make_game_state();
-        gs.brain_awake = true;
-        gs.brain_targets
-            .push((Fixed16_16::from_int(500), Fixed16_16::from_int(500)));
-
-        // Create a cube with reactiontime pointing to target index 0.
-        let mut cube = Mobj::new(
-            MobjKind::BossCube,
-            Fixed16_16::from_int(500),
-            Fixed16_16::from_int(500),
-            Bam::ZERO,
-        );
-        cube.health = 1;
-        cube.flags = flags::MF_NOBLOCKMAP | flags::MF_MISSILE;
-        cube.reactiontime = 0; // target index
-        let cube_h = gs.mobjslab.alloc(cube);
-
-        let count_before = gs.mobjslab.len();
-        a_spawn_fly(&mut gs, cube_h);
-        let count_after = gs.mobjslab.len();
-
-        // Should spawn monster + fog - cube (removed) = net +1.
-        // But the cube is freed, so we spawned 2 new (monster + fog) - 1 freed = net +1.
-        assert!(
-            count_after >= count_before,
-            "spawn_fly must spawn monster + fog, got {count_before} -> {count_after}"
-        );
-
-        // Cube should be freed.
-        assert!(
-            gs.mobjslab.get(cube_h).is_none(),
-            "cube must be removed after spawning"
-        );
-
-        // SpawnFire fog should exist.
-        let fog = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::SpawnFire)
-        });
-        assert!(fog.is_some(), "must spawn a SpawnFire fog effect");
-    }
-
-    #[test]
-    fn spawn_fly_monster_has_reaction_time() {
-        let mut gs = make_game_state();
-        gs.brain_awake = true;
-        gs.brain_targets
-            .push((Fixed16_16::from_int(500), Fixed16_16::from_int(500)));
-
-        let mut cube = Mobj::new(
-            MobjKind::BossCube,
-            Fixed16_16::from_int(500),
-            Fixed16_16::from_int(500),
-            Bam::ZERO,
-        );
-        cube.health = 1;
-        cube.flags = flags::MF_NOBLOCKMAP | flags::MF_MISSILE;
-        cube.reactiontime = 0;
-        let cube_h = gs.mobjslab.alloc(cube);
-
-        a_spawn_fly(&mut gs, cube_h);
-
-        // Find the spawned monster (not SpawnFire, not player, not cube).
-        let monster = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab.get(*h).is_some_and(|m| {
-                m.kind != MobjKind::Player
-                    && m.kind != MobjKind::SpawnFire
-                    && m.kind != MobjKind::BossCube
-                    && BOSS_SPAWN_TYPES.contains(&m.kind)
-            })
-        });
-        assert!(
-            monster.is_some(),
-            "must spawn a monster from BOSS_SPAWN_TYPES"
-        );
-
-        let spawned = gs
-            .mobjslab
-            .get(monster.expect("item must exist in tests"))
-            .expect("item must exist in tests");
-        assert_eq!(
-            spawned.reactiontime, 18,
-            "spawned monster must have reactiontime=18"
-        );
-    }
-
-    #[test]
-    fn brain_die_triggers_exit() {
-        let mut gs = make_game_state();
-        assert!(gs.exit_request.is_none());
-        a_brain_die(&mut gs);
-        assert_eq!(
-            gs.exit_request,
-            Some(crate::state::ExitRequest::Normal),
-            "brain_die must trigger a normal exit"
-        );
-    }
-
-    #[test]
-    fn brain_scream_spawns_explosions() {
-        let mut gs = make_game_state();
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-
-        let count_before = gs.mobjslab.len();
-        a_brain_scream(&mut gs, brain);
-        let count_after = gs.mobjslab.len();
-
-        assert_eq!(
-            count_after - count_before,
-            20,
-            "brain_scream must spawn exactly 20 explosions"
-        );
-    }
-
-    #[test]
-    fn brain_explode_spawns_one_explosion() {
-        let mut gs = make_game_state();
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-
-        let count_before = gs.mobjslab.len();
-        a_brain_explode(&mut gs, brain);
-        let count_after = gs.mobjslab.len();
-
-        assert_eq!(
-            count_after - count_before,
-            1,
-            "brain_explode must spawn exactly 1 explosion"
-        );
-    }
-
-    #[test]
-    fn dispatch_brain_awake_does_not_panic() {
-        let mut gs = make_game_state();
-        let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
-        dispatch_action(&mut gs, brain, Action::BrainAwake as u8, None);
-        assert!(gs.brain_awake);
-    }
-
-    #[test]
     fn dispatch_brain_spit_does_not_panic() {
         let mut gs = make_game_state();
         let brain = spawn_monster_targeting_player(&mut gs, MobjKind::BossBrain, 200, 0, 250);
@@ -4642,14 +4221,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn boss_spawn_types_has_11_entries() {
-        assert_eq!(
-            BOSS_SPAWN_TYPES.len(),
-            11,
-            "BOSS_SPAWN_TYPES must have 11 monster types"
-        );
-    }
     #[test]
     fn get_alive_target_with_pos_returns_none_no_target() {
         let mut gs = make_game_state();

@@ -75,6 +75,10 @@ const KEEN_DIE: u8 = crate::actions::Action::KeenDie as u8;
 const START_FIRE: u8 = crate::actions::Action::StartFire as u8;
 const FIRE_CRACKLE: u8 = crate::actions::Action::FireCrackle as u8;
 const TRACER: u8 = crate::actions::Action::Tracer as u8;
+const BFG_SPRAY: u8 = crate::actions::Action::BfgSpray as u8;
+const BRAIN_PAIN: u8 = crate::actions::Action::BrainPain as u8;
+const SPAWN_SOUND: u8 = crate::actions::Action::SpawnSound as u8;
+const SPAWN_FLY: u8 = crate::actions::Action::SpawnFly as u8;
 use crate::mobj::{MobjStateEntry, StateNum};
 
 /// Fullbright bit for frame field.
@@ -174,9 +178,10 @@ pub mod sprite_names {
     pub const SPR_SSWV: u16 = 84;
     pub const SPR_FBXP: u16 = 85;
     pub const SPR_BAL7: u16 = 86;
+    pub const SPR_BOSF: u16 = 87;
     pub const SPR_NONE: u16 = 0xFFFF;
 
-    pub const SPRITE_COUNT: usize = 87;
+    pub const SPRITE_COUNT: usize = 88;
 
     /// Sprite name strings for WAD lookup.
     pub const SPRITE_NAMES: [&str; SPRITE_COUNT] = [
@@ -187,7 +192,7 @@ pub mod sprite_names {
         "IFOG", "CLIP", "SHEL", "CELL", "AMMO", "SBOX", "BPAK", "MEDI", "STIM", "BON1", "BON2",
         "SOUL", "PINV", "PINS", "SUIT", "PMAP", "PVIS", "MEGA", "ARM1", "ARM2", "BKEY", "RKEY",
         "YKEY", "BSKU", "RSKU", "YSKU", "COLU", "TBLU", "TGRN", "TRED", "SMBT", "SMGT", "SMRT",
-        "CEYE", "FSKU", "FIRE", "PLAS", "BAR1", "BEXP", "POL5", "SSWV", "FBXP", "BAL7",
+        "CEYE", "FSKU", "FIRE", "PLAS", "BAR1", "BEXP", "POL5", "SSWV", "FBXP", "BAL7", "BOSF",
     ];
 }
 
@@ -343,9 +348,9 @@ pub mod ids {
     pub const S_PLASEXP3: u16 = 79;
     pub const S_PLASEXP4: u16 = 80;
     // BFG ball (BFS1/BFE1)
-    pub const S_BFGSHOT1: u16 = 81;
+    pub const S_BFGSHOT: u16 = 81;
     pub const S_BFGSHOT2: u16 = 82;
-    pub const S_BFGLAND1: u16 = 83;
+    pub const S_BFGLAND: u16 = 83;
     pub const S_BFGLAND2: u16 = 84;
     pub const S_BFGLAND3: u16 = 85;
     pub const S_BFGLAND4: u16 = 86;
@@ -615,7 +620,7 @@ pub mod ids {
     // -----------------------------------------------------------------------
     // Boss Brain states (309..314)
     // -----------------------------------------------------------------------
-    pub const S_BRAIN_STND: u16 = 309;
+    pub const S_BRAIN: u16 = 309;
     pub const S_BRAIN_SEE: u16 = 310;
     pub const S_BRAIN_SPIT: u16 = 311;
     pub const S_BRAIN_DIE1: u16 = 312;
@@ -1090,8 +1095,36 @@ pub mod ids {
     // -----------------------------------------------------------------------
     pub const S_PLASEXP5: u16 = 764;
 
+    // -----------------------------------------------------------------------
+    // Vanilla monster states appended for info.c chain parity (M10)
+    // -----------------------------------------------------------------------
+    pub const S_BFGEXP: u16 = 765;
+    pub const S_BFGEXP2: u16 = 766;
+    pub const S_BFGEXP3: u16 = 767;
+    pub const S_BFGEXP4: u16 = 768;
+    pub const S_BRAIN_PAIN: u16 = 769;
+    pub const S_BRAIN_DIE4: u16 = 770;
+    pub const S_BRAINEYE: u16 = 771;
+    pub const S_BRAINEYESEE: u16 = 772;
+    pub const S_BRAINEYE1: u16 = 773;
+    pub const S_SPAWN1: u16 = 774;
+    pub const S_SPAWN2: u16 = 775;
+    pub const S_SPAWN3: u16 = 776;
+    pub const S_SPAWN4: u16 = 777;
+    pub const S_SPAWNFIRE1: u16 = 778;
+    pub const S_SPAWNFIRE2: u16 = 779;
+    pub const S_SPAWNFIRE3: u16 = 780;
+    pub const S_SPAWNFIRE4: u16 = 781;
+    pub const S_SPAWNFIRE5: u16 = 782;
+    pub const S_SPAWNFIRE6: u16 = 783;
+    pub const S_SPAWNFIRE7: u16 = 784;
+    pub const S_SPAWNFIRE8: u16 = 785;
+    pub const S_BRAINEXPLODE1: u16 = 786;
+    pub const S_BRAINEXPLODE2: u16 = 787;
+    pub const S_BRAINEXPLODE3: u16 = 788;
+
     /// Total number of entries in the `STATES` table.
-    pub const STATES_COUNT: usize = 765;
+    pub const STATES_COUNT: usize = 789;
 }
 
 // ---------------------------------------------------------------------------
@@ -1237,15 +1270,15 @@ pub static STATES: &[MobjStateEntry] = &[
     st!(SPR_PLSE, 2 | FB, 4, NONE, ids::S_PLASEXP4), // 79: S_PLASEXP3
     st!(SPR_PLSE, 3 | FB, 4, NONE, ids::S_PLASEXP5), // 80: S_PLASEXP4
     // BFG ball (BFS1) -- fly
-    st!(SPR_BFS1, FB, 4, NONE, ids::S_BFGSHOT2),     // 81
-    st!(SPR_BFS1, 1 | FB, 4, NONE, ids::S_BFGSHOT1), // 82
+    st!(SPR_BFS1, FB, 4, NONE, ids::S_BFGSHOT2), // 81: S_BFGSHOT
+    st!(SPR_BFS1, 1 | FB, 4, NONE, ids::S_BFGSHOT), // 82: S_BFGSHOT2
     // BFG -- explode (BFE1)
-    st!(SPR_BFE1, FB, 8, NONE, ids::S_BFGLAND2),     // 83
-    st!(SPR_BFE1, 1 | FB, 8, NONE, ids::S_BFGLAND3), // 84
-    st!(SPR_BFE1, 2 | FB, 8, NONE, ids::S_BFGLAND4), // 85
-    st!(SPR_BFE1, 3 | FB, 8, NONE, ids::S_BFGLAND5), // 86
-    st!(SPR_BFE1, 4 | FB, 8, NONE, ids::S_BFGLAND6), // 87
-    st!(SPR_BFE1, 5 | FB, 8, NONE, ids::S_NULL),     // 88
+    st!(SPR_BFE1, FB, 8, NONE, ids::S_BFGLAND2), // 83: S_BFGLAND
+    st!(SPR_BFE1, 1 | FB, 8, NONE, ids::S_BFGLAND3), // 84: S_BFGLAND2
+    st!(SPR_BFE1, 2 | FB, 8, BFG_SPRAY, ids::S_BFGLAND4), // 85: S_BFGLAND3
+    st!(SPR_BFE1, 3 | FB, 8, NONE, ids::S_BFGLAND5), // 86: S_BFGLAND4
+    st!(SPR_BFE1, 4 | FB, 8, NONE, ids::S_BFGLAND6), // 87: S_BFGLAND5
+    st!(SPR_BFE1, 5 | FB, 8, NONE, ids::S_NULL), // 88: S_BFGLAND6
     // Revenant tracer (RSKE) -- fly
     st!(SPR_RSKE, FB, 2, NONE, ids::S_TRACER2),      // 89
     st!(SPR_FATB, 1 | FB, 2, TRACER, ids::S_TRACER), // 90: S_TRACER2
@@ -1513,12 +1546,12 @@ pub static STATES: &[MobjStateEntry] = &[
     // ===================================================================
     // Boss Brain states (309..314)
     // ===================================================================
-    st!(SPR_BBRN, 0, -1, NONE, ids::S_NULL), // 309: BRAIN_STND (idle)
+    st!(SPR_BBRN, 0, -1, NONE, ids::S_NULL), // 309: S_BRAIN
     st!(SPR_BBRN, 0, 150, BRAIN_AWAKE, ids::S_BRAIN_SPIT), // 310: BRAIN_SEE
     st!(SPR_BBRN, 1, 10, BRAIN_SPIT, ids::S_BRAIN_SEE), // 311: BRAIN_SPIT
-    st!(SPR_BBRN, 2, 8, BRAIN_SCREAM, ids::S_BRAIN_DIE2), // 312: BRAIN_DIE1
-    st!(SPR_BBRN, 3, 8, BRAIN_EXPLODE, ids::S_BRAIN_DIE3), // 313: BRAIN_DIE2
-    st!(SPR_BBRN, 4, -1, BRAIN_DIE, ids::S_NULL), // 314: BRAIN_DIE3
+    st!(SPR_BBRN, 0, 100, BRAIN_SCREAM, ids::S_BRAIN_DIE2), // 312: S_BRAIN_DIE1
+    st!(SPR_BBRN, 0, 10, NONE, ids::S_BRAIN_DIE3), // 313: S_BRAIN_DIE2
+    st!(SPR_BBRN, 0, 10, NONE, ids::S_BRAIN_DIE4), // 314: S_BRAIN_DIE3
     // ===================================================================
     // Extended death frames for original 8 monsters (315..338)
     // ===================================================================
@@ -2026,6 +2059,33 @@ pub static STATES: &[MobjStateEntry] = &[
     // Vanilla monster chains appended for info.c parity (M10)
     // ===================================================================
     st!(SPR_PLSE, 4 | FB, 4, NONE, ids::S_NULL), // 764: S_PLASEXP5
+    // ===================================================================
+    // Vanilla monster chains appended for info.c parity (M10)
+    // ===================================================================
+    st!(SPR_BFE2, FB, 8, NONE, ids::S_BFGEXP2), // 765: S_BFGEXP
+    st!(SPR_BFE2, 1 | FB, 8, NONE, ids::S_BFGEXP3), // 766: S_BFGEXP2
+    st!(SPR_BFE2, 2 | FB, 8, NONE, ids::S_BFGEXP4), // 767: S_BFGEXP3
+    st!(SPR_BFE2, 3 | FB, 8, NONE, ids::S_NULL), // 768: S_BFGEXP4
+    st!(SPR_BBRN, 1, 36, BRAIN_PAIN, ids::S_BRAIN), // 769: S_BRAIN_PAIN
+    st!(SPR_BBRN, 0, -1, BRAIN_DIE, ids::S_NULL), // 770: S_BRAIN_DIE4
+    st!(SPR_SSWV, 0, 10, LOOK, ids::S_BRAINEYE), // 771: S_BRAINEYE
+    st!(SPR_SSWV, 0, 181, BRAIN_AWAKE, ids::S_BRAINEYE1), // 772: S_BRAINEYESEE
+    st!(SPR_SSWV, 0, 150, BRAIN_SPIT, ids::S_BRAINEYE1), // 773: S_BRAINEYE1
+    st!(SPR_BOSF, FB, 3, SPAWN_SOUND, ids::S_SPAWN2), // 774: S_SPAWN1
+    st!(SPR_BOSF, 1 | FB, 3, SPAWN_FLY, ids::S_SPAWN3), // 775: S_SPAWN2
+    st!(SPR_BOSF, 2 | FB, 3, SPAWN_FLY, ids::S_SPAWN4), // 776: S_SPAWN3
+    st!(SPR_BOSF, 3 | FB, 3, SPAWN_FLY, ids::S_SPAWN1), // 777: S_SPAWN4
+    st!(SPR_FIRE, FB, 4, FIRE, ids::S_SPAWNFIRE2), // 778: S_SPAWNFIRE1
+    st!(SPR_FIRE, 1 | FB, 4, FIRE, ids::S_SPAWNFIRE3), // 779: S_SPAWNFIRE2
+    st!(SPR_FIRE, 2 | FB, 4, FIRE, ids::S_SPAWNFIRE4), // 780: S_SPAWNFIRE3
+    st!(SPR_FIRE, 3 | FB, 4, FIRE, ids::S_SPAWNFIRE5), // 781: S_SPAWNFIRE4
+    st!(SPR_FIRE, 4 | FB, 4, FIRE, ids::S_SPAWNFIRE6), // 782: S_SPAWNFIRE5
+    st!(SPR_FIRE, 5 | FB, 4, FIRE, ids::S_SPAWNFIRE7), // 783: S_SPAWNFIRE6
+    st!(SPR_FIRE, 6 | FB, 4, FIRE, ids::S_SPAWNFIRE8), // 784: S_SPAWNFIRE7
+    st!(SPR_FIRE, 7 | FB, 4, FIRE, ids::S_NULL), // 785: S_SPAWNFIRE8
+    st!(SPR_MISL, 1 | FB, 10, NONE, ids::S_BRAINEXPLODE2), // 786: S_BRAINEXPLODE1
+    st!(SPR_MISL, 2 | FB, 10, NONE, ids::S_BRAINEXPLODE3), // 787: S_BRAINEXPLODE2
+    st!(SPR_MISL, 3 | FB, 10, BRAIN_EXPLODE, ids::S_NULL), // 788: S_BRAINEXPLODE3
 ];
 
 // ---------------------------------------------------------------------------
@@ -2373,7 +2433,7 @@ mod tests {
 
     #[test]
     fn bfg_fly_is_fullbright() {
-        let s = &STATES[ids::S_BFGSHOT1 as usize];
+        let s = &STATES[ids::S_BFGSHOT as usize];
         assert_ne!(s.frame & FB, 0);
     }
 

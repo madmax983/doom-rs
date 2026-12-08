@@ -359,4 +359,15 @@ pub enum MobjKind {
     /// Doom II former commando (`MT_CHAINGUY`, `DoomEd` 65) who fires a sustained
     /// chaingun burst, re-checking line of sight between shots (`A_CPosRefire`).
     Chaingunner = 76,
+    /// Icon of Sin cube shooter (`MT_BOSSSPIT`, `DoomEd` 89).
+    ///
+    /// An invisible thing behind the Icon of Sin's face that wakes up when it
+    /// sees the player (`A_BrainAwake`) and then spits spawn cubes
+    /// (`A_BrainSpit`) at the boss targets in turn.
+    BossSpit = 77,
+    /// Icon of Sin spawn spot (`MT_BOSSTARGET`, `DoomEd` 87).
+    ///
+    /// Invisible marker with no states; the spawn cubes fly to these and
+    /// teleport in a random monster.
+    BossTarget = 78,
 }

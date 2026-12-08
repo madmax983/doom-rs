@@ -120,7 +120,9 @@ pub const fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
         86 => Some(MobjKind::TechLamp2),
 
         // Boss specials
+        87 => Some(MobjKind::BossTarget),
         88 => Some(MobjKind::BossBrain),
+        89 => Some(MobjKind::BossSpit),
         72 => Some(MobjKind::CommanderKeen),
 
         _ => None,
@@ -202,6 +204,8 @@ pub const fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
         MobjKind::TechLamp2 => 86,
         // Boss specials
         MobjKind::BossBrain => 88,
+        MobjKind::BossTarget => 87,
+        MobjKind::BossSpit => 89,
         MobjKind::CommanderKeen => 72,
         // Projectiles and visual effects have no DoomEd number.
         _ => return None,

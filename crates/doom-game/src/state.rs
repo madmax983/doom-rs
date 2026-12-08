@@ -4,8 +4,6 @@
 //! It must never contain `Arc`, `Rc`, raw pointers, `HashMap`, or any
 //! non-deterministic source (no `Instant::now()`, no OS calls).
 
-use doom_types::Fixed16_16;
-
 use crate::mobj::{MobjHandle, MobjSlab};
 use crate::player::PlayerState;
 use crate::spawn::Skill;
@@ -123,13 +121,14 @@ pub struct GameState {
     pub ultimate_boss_rules: bool,
 
     // --- Boss Brain (Icon of Sin) ---
-    /// Set `true` once the Boss Brain's see state fires; cubes only
-    /// start spawning after this flag is set.
-    pub brain_awake: bool,
-    /// Spawn spot positions collected from `DoomEd` thing type 87.
-    pub brain_targets: Vec<(Fixed16_16, Fixed16_16)>,
-    /// Round-robin index into `brain_targets` for the next cube.
-    pub brain_target_index: usize,
+    /// Vanilla `braintargets[]`: every `MT_BOSSTARGET` in thinker order,
+    /// collected by `A_BrainAwake`.
+    pub brain_targets: Vec<MobjHandle>,
+    /// Vanilla `braintargeton`: the next target `A_BrainSpit` aims at.
+    pub brain_target_on: usize,
+    /// Vanilla `A_BrainSpit`'s `static int easy`, toggled on every call so
+    /// that easy skills only spit every other time.
+    pub brain_spit_easy: bool,
     /// The style meter, which tracks rapid multi-kills and assigns a DMC-like style rank.
     #[cfg(feature = "style_meter")]
     pub style: crate::style::StyleMeter,
@@ -169,9 +168,9 @@ impl GameState {
             skill: Skill::Medium,
             thinker_setup_boundary: u32::MAX,
             ultimate_boss_rules: false,
-            brain_awake: false,
             brain_targets: Vec::new(),
-            brain_target_index: 0,
+            brain_target_on: 0,
+            brain_spit_easy: false,
             #[cfg(feature = "style_meter")]
             style: crate::style::StyleMeter::new(),
             #[cfg(feature = "telemetry")]

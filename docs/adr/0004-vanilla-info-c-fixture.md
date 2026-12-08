@@ -48,6 +48,6 @@ table that is "close" still desyncs any demo where the monster appears.
   which makes "close enough" edits visible in review.
 - The demo regression (DEMO1-3 per-tic CSVs) stayed byte-identical, so the
   E1 sync that already worked is unaffected.
-- The fixture does not yet cover `MT_BFG`, `MT_BOSSBRAIN` or `MT_SPAWNSHOT`,
-  because `A_BFGSpray`, `A_BrainPain` and `A_SpawnSound` are still missing
-  (roadmap M11).
+- M11 extended the fixture to `MT_BFG`, `MT_EXTRABFG` and the Icon of Sin
+  things (`MT_BOSSBRAIN`, `MT_BOSSSPIT`, `MT_BOSSTARGET`, `MT_SPAWNSHOT`,
+  `MT_SPAWNFIRE`), 666 states in all.
