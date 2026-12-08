@@ -46,6 +46,13 @@ impl WadFont {
         self.glyphs[(ch - 33) as usize].as_ref()
     }
 
+    /// The `STCFN` patch for `ch` (`'!'` to `'_'`), as vanilla's `hu_font[]`
+    /// holds it. `None` for characters outside the font or missing lumps.
+    #[must_use]
+    pub fn glyph_patch(&self, ch: u8) -> Option<&PatchImage> {
+        self.glyph(ch)
+    }
+
     /// Total pixel width of `text` using WAD glyph metrics.
     ///
     /// Space contributes `SPACE_WIDTH`. Unknown chars are treated as space.

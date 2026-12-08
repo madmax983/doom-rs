@@ -123,6 +123,10 @@ pub enum ActorSfx {
     BossSpit,
     /// `sfx_boscub` — spawn cube in flight (`DSBOSCUB`).
     BossCube,
+    /// `sfx_pldeth`: the player's death cry (`A_PlayerScream`).
+    PlayerDeath,
+    /// `sfx_pdiehi`: the Doom II over-kill death cry (`A_PlayerScream`).
+    PlayerDeathHigh,
 }
 
 impl ActorSfx {
@@ -148,6 +152,8 @@ impl ActorSfx {
             Self::BossDeath => "DSBOSDTH",
             Self::BossSpit => "DSBOSPIT",
             Self::BossCube => "DSBOSCUB",
+            Self::PlayerDeath => "DSPLDETH",
+            Self::PlayerDeathHigh => "DSPDIEHI",
         }
     }
 }

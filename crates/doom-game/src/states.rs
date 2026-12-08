@@ -79,6 +79,7 @@ const BFG_SPRAY: u8 = crate::actions::Action::BfgSpray as u8;
 const BRAIN_PAIN: u8 = crate::actions::Action::BrainPain as u8;
 const SPAWN_SOUND: u8 = crate::actions::Action::SpawnSound as u8;
 const SPAWN_FLY: u8 = crate::actions::Action::SpawnFly as u8;
+const PLAYER_SCREAM: u8 = crate::actions::Action::PlayerScream as u8;
 use crate::mobj::{MobjStateEntry, StateNum};
 
 /// Fullbright bit for frame field.
@@ -1123,8 +1124,34 @@ pub mod ids {
     pub const S_BRAINEXPLODE2: u16 = 787;
     pub const S_BRAINEXPLODE3: u16 = 788;
 
+    // -----------------------------------------------------------------------
+    // Vanilla player states (info.c), used by the Doom II cast call (M12)
+    // -----------------------------------------------------------------------
+    pub const S_PLAY_RUN1: u16 = 789;
+    pub const S_PLAY_RUN2: u16 = 790;
+    pub const S_PLAY_RUN3: u16 = 791;
+    pub const S_PLAY_RUN4: u16 = 792;
+    pub const S_PLAY_PAIN: u16 = 793;
+    pub const S_PLAY_PAIN2: u16 = 794;
+    pub const S_PLAY_DIE1: u16 = 795;
+    pub const S_PLAY_DIE2: u16 = 796;
+    pub const S_PLAY_DIE3: u16 = 797;
+    pub const S_PLAY_DIE4: u16 = 798;
+    pub const S_PLAY_DIE5: u16 = 799;
+    pub const S_PLAY_DIE6: u16 = 800;
+    pub const S_PLAY_DIE7: u16 = 801;
+    pub const S_PLAY_XDIE1: u16 = 802;
+    pub const S_PLAY_XDIE2: u16 = 803;
+    pub const S_PLAY_XDIE3: u16 = 804;
+    pub const S_PLAY_XDIE4: u16 = 805;
+    pub const S_PLAY_XDIE5: u16 = 806;
+    pub const S_PLAY_XDIE6: u16 = 807;
+    pub const S_PLAY_XDIE7: u16 = 808;
+    pub const S_PLAY_XDIE8: u16 = 809;
+    pub const S_PLAY_XDIE9: u16 = 810;
+
     /// Total number of entries in the `STATES` table.
-    pub const STATES_COUNT: usize = 789;
+    pub const STATES_COUNT: usize = 811;
 }
 
 // ---------------------------------------------------------------------------
@@ -1626,9 +1653,9 @@ pub static STATES: &[MobjStateEntry] = &[
     // ===================================================================
     // Player presentation and light cleanup parity states (366..369)
     // ===================================================================
-    st!(SPR_PLAY, 0, -1, NONE, ids::S_PLAY), // 366: player normal
-    st!(SPR_PLAY, 3, -1, NONE, ids::S_PLAY_ATK1), // 367: player attack1
-    st!(SPR_PLAY, 4, -1, NONE, ids::S_PLAY_ATK2), // 368: player attack2
+    st!(SPR_PLAY, 0, -1, NONE, ids::S_NULL), // 366: S_PLAY
+    st!(SPR_PLAY, 4, 12, NONE, ids::S_PLAY), // 367: S_PLAY_ATK1
+    st!(SPR_PLAY, 5 | FB, 6, NONE, ids::S_PLAY_ATK1), // 368: S_PLAY_ATK2
     st!(SPR_NONE, 0, 0, LIGHT0, ids::S_NULL), // 369: lightdone
     // ===================================================================
     // Vanilla-parity states appended for demo-sync timing (370..375)
@@ -2086,6 +2113,31 @@ pub static STATES: &[MobjStateEntry] = &[
     st!(SPR_MISL, 1 | FB, 10, NONE, ids::S_BRAINEXPLODE2), // 786: S_BRAINEXPLODE1
     st!(SPR_MISL, 2 | FB, 10, NONE, ids::S_BRAINEXPLODE3), // 787: S_BRAINEXPLODE2
     st!(SPR_MISL, 3 | FB, 10, BRAIN_EXPLODE, ids::S_NULL), // 788: S_BRAINEXPLODE3
+    // ===================================================================
+    // Vanilla player chain from info.c, used by the Doom II cast call (M12)
+    // ===================================================================
+    st!(SPR_PLAY, 0, 4, NONE, ids::S_PLAY_RUN2), // 789: S_PLAY_RUN1
+    st!(SPR_PLAY, 1, 4, NONE, ids::S_PLAY_RUN3), // 790: S_PLAY_RUN2
+    st!(SPR_PLAY, 2, 4, NONE, ids::S_PLAY_RUN4), // 791: S_PLAY_RUN3
+    st!(SPR_PLAY, 3, 4, NONE, ids::S_PLAY_RUN1), // 792: S_PLAY_RUN4
+    st!(SPR_PLAY, 6, 4, NONE, ids::S_PLAY_PAIN2), // 793: S_PLAY_PAIN
+    st!(SPR_PLAY, 6, 4, PAIN, ids::S_PLAY),      // 794: S_PLAY_PAIN2
+    st!(SPR_PLAY, 7, 10, NONE, ids::S_PLAY_DIE2), // 795: S_PLAY_DIE1
+    st!(SPR_PLAY, 8, 10, PLAYER_SCREAM, ids::S_PLAY_DIE3), // 796: S_PLAY_DIE2
+    st!(SPR_PLAY, 9, 10, FALL, ids::S_PLAY_DIE4), // 797: S_PLAY_DIE3
+    st!(SPR_PLAY, 10, 10, NONE, ids::S_PLAY_DIE5), // 798: S_PLAY_DIE4
+    st!(SPR_PLAY, 11, 10, NONE, ids::S_PLAY_DIE6), // 799: S_PLAY_DIE5
+    st!(SPR_PLAY, 12, 10, NONE, ids::S_PLAY_DIE7), // 800: S_PLAY_DIE6
+    st!(SPR_PLAY, 13, -1, NONE, ids::S_NULL),    // 801: S_PLAY_DIE7
+    st!(SPR_PLAY, 14, 5, NONE, ids::S_PLAY_XDIE2), // 802: S_PLAY_XDIE1
+    st!(SPR_PLAY, 15, 5, XSCREAM, ids::S_PLAY_XDIE3), // 803: S_PLAY_XDIE2
+    st!(SPR_PLAY, 16, 5, FALL, ids::S_PLAY_XDIE4), // 804: S_PLAY_XDIE3
+    st!(SPR_PLAY, 17, 5, NONE, ids::S_PLAY_XDIE5), // 805: S_PLAY_XDIE4
+    st!(SPR_PLAY, 18, 5, NONE, ids::S_PLAY_XDIE6), // 806: S_PLAY_XDIE5
+    st!(SPR_PLAY, 19, 5, NONE, ids::S_PLAY_XDIE7), // 807: S_PLAY_XDIE6
+    st!(SPR_PLAY, 20, 5, NONE, ids::S_PLAY_XDIE8), // 808: S_PLAY_XDIE7
+    st!(SPR_PLAY, 21, 5, NONE, ids::S_PLAY_XDIE9), // 809: S_PLAY_XDIE8
+    st!(SPR_PLAY, 22, -1, NONE, ids::S_NULL),    // 810: S_PLAY_XDIE9
 ];
 
 // ---------------------------------------------------------------------------

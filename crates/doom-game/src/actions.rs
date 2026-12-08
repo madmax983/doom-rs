@@ -192,6 +192,9 @@ pub enum Action {
     BrainPain = 73,
     /// `A_SpawnSound`: spawn-cube flight sound, then `A_SpawnFly`.
     SpawnSound = 74,
+    /// `A_PlayerScream`: the player's death cry (`sfx_pldeth`, or `sfx_pdiehi`
+    /// for a Doom II over-kill).
+    PlayerScream = 75,
 }
 
 use doom_types::{Bam, Fixed16_16};
@@ -312,6 +315,7 @@ pub fn dispatch_action(gs: &mut GameState, handle: MobjHandle, action: u8, level
             Action::PainAttack => ma::a_pain_attack(gs, handle, level),
             Action::Scream => a_scream(gs, handle),
             Action::XScream => a_xscream(gs, handle),
+            Action::PlayerScream => a_player_scream(gs, handle),
             Action::VileChase => ma::a_vile_chase(gs, handle, level),
             Action::VileStart => ma::a_vile_start(gs, handle),
             Action::VileTarget => ma::a_vile_target(gs, handle, level),
@@ -1478,6 +1482,35 @@ fn a_xscream(gs: &mut GameState, handle: MobjHandle) {
 }
 
 // ---------------------------------------------------------------------------
+// A_PlayerScream (player death cry)
+// ---------------------------------------------------------------------------
+
+/// Port of `A_PlayerScream` from Doom's `p_enemy.c`:
+///
+/// ```c
+/// int sound = sfx_pldeth;
+/// if ((gamemode == commercial) && (mo->health < -50))
+///     sound = sfx_pdiehi;   // IF THE PLAYER DIES LESS THAN -50% WITHOUT GIBBING
+/// S_StartSound (mo, sound);
+/// ```
+///
+/// Draws no `P_Random`. Doom II maps are the `MAPxx` levels.
+fn a_player_scream(gs: &mut GameState, handle: MobjHandle) {
+    let Some((health, x, y)) = gs.mobjslab.get(handle).map(|mo| (mo.health, mo.x, mo.y)) else {
+        return;
+    };
+    let commercial = crate::phase::MapId::from_name(&gs.level_name).is_some_and(|m| m.is_doom2());
+    let sfx = if commercial && health < -50 {
+        crate::sound_prop::ActorSfx::PlayerDeathHigh
+    } else {
+        crate::sound_prop::ActorSfx::PlayerDeath
+    };
+    gs.sound
+        .sound_queue
+        .push(crate::state::SoundRequest::ActorSfx(sfx, handle, x, y));
+}
+
+// ---------------------------------------------------------------------------
 // A_PosAttack (Trooper hitscan)
 // ---------------------------------------------------------------------------
 
@@ -1738,6 +1771,59 @@ mod tests {
         let handle = gs.mobjslab.alloc(mo);
         gs.player = PlayerState::pistol_start(handle);
         gs
+    }
+
+    fn player_scream_sfx(level: &str, health: i32) -> crate::sound_prop::ActorSfx {
+        let mut gs = make_game_state();
+        gs.level_name = level.into();
+        let handle = gs.player.handle;
+        if let Some(mo) = gs.mobjslab.get_mut(handle) {
+            mo.health = health;
+        }
+        gs.sound.sound_queue.clear();
+        dispatch_action(&mut gs, handle, Action::PlayerScream as u8, None);
+        match gs.sound.sound_queue.as_slice() {
+            [crate::state::SoundRequest::ActorSfx(sfx, origin, _, _)] => {
+                assert_eq!(*origin, handle);
+                *sfx
+            }
+            other => panic!("expected one actor sound, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn player_scream_uses_pdiehi_only_for_doom2_overkill() {
+        use crate::sound_prop::ActorSfx;
+        assert_eq!(player_scream_sfx("E1M1", -60), ActorSfx::PlayerDeath);
+        assert_eq!(player_scream_sfx("MAP01", -10), ActorSfx::PlayerDeath);
+        assert_eq!(player_scream_sfx("MAP01", -50), ActorSfx::PlayerDeath);
+        assert_eq!(player_scream_sfx("MAP01", -51), ActorSfx::PlayerDeathHigh);
+    }
+
+    #[test]
+    fn player_death_runs_the_vanilla_death_chain() {
+        use crate::states::ids;
+        // A normal kill enters S_PLAY_DIE1; the scream fires on S_PLAY_DIE2.
+        let mut gs = make_game_state();
+        let player = gs.player.handle;
+        crate::combat::damage_mobj(&mut gs, player, MobjHandle::NULL, 150);
+        let state = gs.mobjslab.get(player).map(|m| m.state);
+        assert_eq!(state, Some(StateNum(ids::S_PLAY_DIE1)));
+        gs.sound.sound_queue.clear();
+        for _ in 0..20 {
+            crate::tic::tick_player(&mut gs, TicCmd::default(), None);
+        }
+        assert!(gs.sound.sound_queue.iter().any(|r| matches!(
+            r,
+            crate::state::SoundRequest::ActorSfx(crate::sound_prop::ActorSfx::PlayerDeath, ..)
+        )));
+
+        // An over-kill past -spawnhealth gibs: S_PLAY_XDIE1.
+        let mut gs = make_game_state();
+        let player = gs.player.handle;
+        crate::combat::damage_mobj(&mut gs, player, MobjHandle::NULL, 1000);
+        let state = gs.mobjslab.get(player).map(|m| m.state);
+        assert_eq!(state, Some(StateNum(ids::S_PLAY_XDIE1)));
     }
 
     fn spawn_trooper(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {

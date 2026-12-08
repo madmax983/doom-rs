@@ -9,6 +9,7 @@ pub mod automap;
 pub mod clip;
 pub mod colormap;
 pub mod column;
+pub mod finale;
 pub mod flat_cache;
 pub mod font;
 pub mod framebuffer;
@@ -44,6 +45,7 @@ pub use automap::{
 };
 pub use colormap::{ColormapCache, INVULN_COLORMAP, build_invuln_colormap};
 pub use column::{DrawColumnParams, IDENTITY_COLORMAP, draw_column, draw_column_solid};
+pub use finale::{FinaleAssets, draw_finale};
 pub use flat_cache::FlatCache;
 pub use font::BitmapFont;
 pub use framebuffer::Framebuffer;
@@ -58,8 +60,8 @@ pub use lighting::{
     light_to_colormap_index, shade_column, shade_pixel, shade_span,
 };
 pub use menu_render::{
-    darken_framebuffer, draw_finale_wad, draw_large_text, draw_menu, draw_menu_wad,
-    draw_overlay_patch, draw_title_screen, draw_title_screen_wad,
+    darken_framebuffer, draw_large_text, draw_menu, draw_menu_wad, draw_overlay_patch,
+    draw_title_screen, draw_title_screen_wad,
 };
 pub use palette::{PaletteLut, Rgb};
 pub use palette_flash::{PaletteFlash, PaletteFlashState};

@@ -50,10 +50,10 @@ use doom_game::{MOBJINFO, STATES};
 use doom_map::Level;
 use doom_renderer::IDENTITY_COLORMAP;
 use doom_renderer::{
-    ActorRenderInfo, AnimState, BitmapFont, ColormapCache, FlatCache, Framebuffer,
+    ActorRenderInfo, AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
     IntermissionRenderer, PLAYER_HEIGHT, PaletteFlash, PaletteLut, PatchCache, RenderOut,
     SpriteCache, SpriteClip, TextureCache, WadFont, WeaponAnimState, WeaponTransition,
-    draw_automap_ex, draw_finale_wad, draw_intermission, draw_intermission_wad, draw_menu_wad,
+    draw_automap_ex, draw_finale, draw_intermission, draw_intermission_wad, draw_menu_wad,
     draw_status_bar_wad, draw_title_screen_wad, draw_weapon_animated_with_override,
     render_actors_with_masked_and_fixed_colormap_ex, render_flag_from_state,
     render_level_with_view_height_and_extra_light_and_fixed_colormap, thing_sprite_prefix,
@@ -415,9 +415,25 @@ pub(crate) struct DoomGame {
     weapon_anim: WeaponAnimState,
     /// Cogmind-mode rendering state (tile grid + visibility cache).
     cogmind_state: cogmind::CogmindState,
+    /// The Ultimate Doom shows `CREDIT` after episode 1 instead of `HELP2`.
+    finale_ultimate: bool,
 }
 
 const DEAD_PLAYER_VIEW_HEIGHT: i32 = 6;
+
+/// The finale texts for the IWAD's game (Chocolate's `logical_gamemission`:
+/// Chex Quest reads as Doom, HACX as Doom II).
+const fn finale_mission_for(mission: iwad::GameMission) -> doom_game::finale::FinaleMission {
+    use doom_game::finale::FinaleMission;
+    match mission {
+        iwad::GameMission::Doom2 | iwad::GameMission::PackHacx => FinaleMission::Doom2,
+        iwad::GameMission::PackTnt => FinaleMission::Tnt,
+        iwad::GameMission::PackPlutonia => FinaleMission::Plutonia,
+        iwad::GameMission::Doom | iwad::GameMission::PackChex | iwad::GameMission::None => {
+            FinaleMission::Doom
+        }
+    }
+}
 
 #[inline]
 fn next_player_view_height(current: i32, player_dead: bool) -> i32 {
@@ -558,6 +574,7 @@ impl DoomGame {
             transition_buttons_down: 0,
             weapon_anim: WeaponAnimState::new(),
             cogmind_state: cogmind::CogmindState::new(),
+            finale_ultimate: false,
         };
 
         game.reset_weapon_anim();
@@ -633,15 +650,93 @@ impl DoomGame {
         self.wad_font = Some(WadFont::load(&mut self.patch_cache, &self.wad_stack));
     }
 
-    fn enter_title_screen(&mut self) {
-        self.title_screen = Some(TitleScreen::new());
-        // Preserve the player's volume settings across the menu rebuild.
-        let (sfx_volume, music_volume) = (self.menu.sfx_volume(), self.menu.music_volume());
-        self.menu = doom_game::menu::GameMenu::new(doom_game::menu::GameVersion::Doom1);
-        self.menu.set_volumes(sfx_volume, music_volume);
-        self.menu.open();
-        self.intermission_renderer = None;
-        self.start_title_music();
+    /// Edge-triggered navigation of the open in-game menu.
+    fn navigate_open_menu(&mut self, input: &TicInput) {
+        if !self.menu.is_active() {
+            return;
+        }
+        if input.menu_up {
+            self.menu.move_up();
+        } else if input.menu_down {
+            self.menu.move_down();
+        }
+        if input.menu_left {
+            if let Some(result) = self.menu.adjust(-1) {
+                self.handle_menu_result(result);
+            }
+        } else if input.menu_right {
+            if let Some(result) = self.menu.adjust(1) {
+                self.handle_menu_result(result);
+            }
+        }
+        if input.menu_select {
+            if let Some(result) = self.menu.select() {
+                self.handle_menu_result(result);
+            }
+        }
+    }
+
+    /// One finale tic: the menu takes input first (`M_Responder`), then the
+    /// cast call (`F_Responder`), then `F_Ticker` runs. The open menu pauses
+    /// the finale, as it pauses single-player games.
+    fn tick_finale(&mut self, input: &TicInput, transition_pressed: bool) {
+        self.menu.tick();
+        if input.escape_pressed && !self.console.visible {
+            if self.menu.is_active() {
+                self.menu.close();
+            } else {
+                self.menu.open();
+                return;
+            }
+        }
+        if self.menu.is_active() {
+            self.navigate_open_menu(input);
+            return;
+        }
+        let key_down = transition_pressed
+            || input.menu_select
+            || input.console_char.is_some()
+            || input.tab_pressed
+            || input.menu_up
+            || input.menu_down
+            || input.menu_left
+            || input.menu_right;
+        if key_down {
+            self.phase_controller.finale_key_down();
+        }
+        self.phase_controller.set_finale_buttons(input.buttons != 0);
+        self.phase_controller.tick(&mut self.gs);
+        self.play_finale_audio();
+        if let Some(map_id) = self.phase_controller.should_load_map() {
+            self.load_map_after_intermission(map_id, PlayerStateCarry::Carry);
+        }
+    }
+
+    /// Record which game the IWAD holds, for the finale texts and pictures.
+    const fn set_game_identity(&mut self, mode: iwad::GameMode, mission: iwad::GameMission) {
+        self.finale_ultimate = matches!(mode, iwad::GameMode::Retail);
+        self.phase_controller
+            .set_mission(finale_mission_for(mission));
+    }
+
+    /// Play a finale sound (no origin, full volume) or switch the music.
+    fn play_finale_audio(&mut self) {
+        for event in self.phase_controller.take_finale_audio() {
+            match event {
+                doom_game::finale::FinaleAudio::Music(lump) => {
+                    let _ = self.start_music_lump(lump);
+                }
+                doom_game::finale::FinaleAudio::Sfx(lump) => {
+                    if let (Some(audio), Some(&id)) = (
+                        &self.audio,
+                        self.sfx_lookup
+                            .get(&doom_wad::lump::LumpName::from_str(lump)),
+                    ) {
+                        audio.play_sfx(id, SfxPriority::High, 1.0, 0.0, None);
+                    }
+                }
+            }
+        }
     }
 
     /// Start the title-screen music (`D_INTRO` for Doom 1, `D_INTROA` for
@@ -760,7 +855,9 @@ impl DoomGame {
 
     fn update_intermission_renderer(&mut self) {
         match self.phase_controller.phase() {
-            GamePhase::Intermission { stats, next_map } => {
+            GamePhase::Intermission {
+                stats, next_map, ..
+            } => {
                 if self.intermission_renderer.is_none() {
                     self.intermission_renderer = Some(IntermissionRenderer::new(
                         stats,
@@ -1237,13 +1334,7 @@ impl DoomApp for DoomGame {
                 return;
             }
             GamePhase::Finale { .. } => {
-                if transition_pressed {
-                    self.phase_controller.request_skip();
-                }
-                self.phase_controller.tick(&mut self.gs);
-                if matches!(self.phase_controller.phase(), GamePhase::TitleScreen) {
-                    self.enter_title_screen();
-                }
+                self.tick_finale(&input, transition_pressed);
                 return;
             }
             GamePhase::TitleScreen | GamePhase::Playing => {}
@@ -1264,27 +1355,7 @@ impl DoomApp for DoomGame {
         }
 
         // Also handle in-game menu navigation via edge-triggered keys.
-        if self.menu.is_active() {
-            if input.menu_up {
-                self.menu.move_up();
-            } else if input.menu_down {
-                self.menu.move_down();
-            }
-            if input.menu_left {
-                if let Some(result) = self.menu.adjust(-1) {
-                    self.handle_menu_result(result);
-                }
-            } else if input.menu_right {
-                if let Some(result) = self.menu.adjust(1) {
-                    self.handle_menu_result(result);
-                }
-            }
-            if input.menu_select {
-                if let Some(result) = self.menu.select() {
-                    self.handle_menu_result(result);
-                }
-            }
-        }
+        self.navigate_open_menu(&input);
 
         if let Some(ch) = input.console_char {
             if ch == '`' || ch == '~' {
@@ -1524,25 +1595,29 @@ impl DoomApp for DoomGame {
                 }
                 return;
             }
-            GamePhase::Finale { text_index, tic } => {
-                let map = self.phase_controller.current_map();
-                let episode = if map.is_doom2() { 0 } else { map.episode };
-                if self.wad_stack.lump_data("PFUB1").is_some()
-                    || self.wad_stack.lump_data("INTERPIC").is_some()
-                {
-                    draw_finale_wad(
-                        fb,
-                        &mut self.patch_cache,
-                        &self.wad_stack,
-                        &self.bitmap_font,
-                        episode,
-                        *text_index,
-                        *tic,
-                    );
+            GamePhase::Finale { finale, .. } => {
+                let fallback_font;
+                let font = if let Some(font) = self.wad_font.as_ref() {
+                    font
                 } else {
-                    fb.clear(0);
-                    draw_mini_string(fb, 96, "THE END", 176);
-                }
+                    fallback_font = WadFont::load(&mut self.patch_cache, &self.wad_stack);
+                    &fallback_font
+                };
+                let mut assets = FinaleAssets {
+                    cache: &mut self.patch_cache,
+                    wad: &self.wad_stack,
+                    font,
+                    sprites: self.sprite_cache.as_ref(),
+                    ultimate: self.finale_ultimate,
+                };
+                draw_finale(fb, &mut assets, finale);
+                draw_menu_wad(
+                    fb,
+                    &self.menu,
+                    &mut self.patch_cache,
+                    &self.wad_stack,
+                    &self.bitmap_font,
+                );
                 return;
             }
             GamePhase::TitleScreen => {
@@ -3529,6 +3604,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         compat,
     );
     app.attach_wad_for_transitions(skill, wad_stack);
+    app.set_game_identity(game_mode, game_mission);
 
     // Timedemo mode: play back a demo as fast as possible, then print FPS and exit.
     if let Some(ref timedemo_path) = args.timedemo {
@@ -5122,6 +5198,129 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Finale routing (f_finale.c)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn finale_mission_follows_logical_gamemission() {
+        use doom_game::finale::FinaleMission;
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::Doom),
+            FinaleMission::Doom
+        );
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::PackChex),
+            FinaleMission::Doom
+        );
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::None),
+            FinaleMission::Doom
+        );
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::Doom2),
+            FinaleMission::Doom2
+        );
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::PackHacx),
+            FinaleMission::Doom2
+        );
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::PackTnt),
+            FinaleMission::Tnt
+        );
+        assert_eq!(
+            finale_mission_for(iwad::GameMission::PackPlutonia),
+            FinaleMission::Plutonia
+        );
+    }
+
+    #[test]
+    fn doom1_finale_runs_and_the_menu_pauses_it() {
+        let mut game = make_doom_game();
+        game.set_game_identity(iwad::GameMode::Retail, iwad::GameMission::Doom);
+        assert!(game.finale_ultimate);
+        game.phase_controller = doom_game::GamePhaseController::new(doom_game::MapId::new(1, 8));
+        game.gs.exit_request = Some(doom_game::ExitRequest::Normal);
+        game.phase_controller.tick(&mut game.gs);
+        assert!(matches!(
+            game.phase_controller.phase(),
+            GamePhase::Finale { .. }
+        ));
+
+        for _ in 0..20 {
+            game.tick(TicInput::default());
+        }
+        let count = |g: &DoomGame| {
+            g.phase_controller
+                .finale()
+                .map(doom_game::finale::Finale::count)
+        };
+        assert_eq!(count(&game), Some(20));
+
+        // Escape opens the menu, which pauses the finale.
+        game.tick(TicInput {
+            escape_pressed: true,
+            ..TicInput::default()
+        });
+        assert!(game.menu.is_active());
+        game.tick(TicInput::default());
+        assert_eq!(count(&game), Some(20));
+        // Escape again closes it and the finale runs on.
+        game.tick(TicInput {
+            escape_pressed: true,
+            ..TicInput::default()
+        });
+        assert!(!game.menu.is_active());
+        assert_eq!(count(&game), Some(21));
+
+        let mut fb = Framebuffer::new();
+        fb.clear(7);
+        game.render(&mut fb);
+        assert_eq!(fb.get_pixel(0, 0), Some(0), "no flat lump: black");
+    }
+
+    #[test]
+    fn doom2_cast_call_starts_on_a_button_and_keys_kill() {
+        let mut game = make_doom_game();
+        game.phase_controller
+            .start_new_game(doom_game::MapId::doom2(30));
+        game.phase_controller.clear_load_request();
+        game.set_game_identity(iwad::GameMode::Commercial, iwad::GameMission::Doom2);
+        assert!(!game.finale_ultimate);
+        game.gs.exit_request = Some(doom_game::ExitRequest::Normal);
+        game.phase_controller.tick(&mut game.gs);
+        game.phase_controller.advance_to_playing();
+        let finale = game.phase_controller.finale().expect("MAP30 text");
+        assert_eq!(finale.mission(), doom_game::finale::FinaleMission::Doom2);
+
+        for _ in 0..60 {
+            game.tick(TicInput::default());
+        }
+        game.tick(TicInput {
+            buttons: doom_types::bt::BT_ATTACK,
+            ..TicInput::default()
+        });
+        let stage = |g: &DoomGame| {
+            g.phase_controller
+                .finale()
+                .map(doom_game::finale::Finale::stage)
+        };
+        assert_eq!(stage(&game), Some(doom_game::finale::FinaleStage::Cast));
+
+        game.tick(TicInput {
+            console_char: Some(' '),
+            ..TicInput::default()
+        });
+        let cast = *game.phase_controller.finale().expect("cast").cast();
+        assert!(cast.death);
+
+        let mut fb = Framebuffer::new();
+        fb.clear(7);
+        game.render(&mut fb);
+        assert_eq!(fb.get_pixel(0, 0), Some(0), "no BOSSBACK: black");
     }
 
     // -----------------------------------------------------------------------

@@ -1,11 +1,12 @@
 //! Game phase state machine and level transition logic.
 //!
 //! `GamePhaseController` drives the top-level flow:
-//! `TitleScreen` -> `Playing` -> `Intermission` -> `Playing` / `Finale` -> `TitleScreen`.
+//! `TitleScreen` -> `Playing` -> `Intermission` -> `Playing` / `Finale`.
 //!
 //! `MapId` encodes the current map identifier and knows how to compute the
 //! next map for both Doom 1 (`ExMy`) and Doom 2 (`MAPxx`) progression.
 
+use crate::finale::{Finale, FinaleAudio, FinaleMission, commercial_finale_after};
 use crate::intermission::{self, IntermissionStats};
 use crate::state::{ExitRequest, GameState};
 
@@ -88,10 +89,9 @@ impl MapId {
     ///
     /// # Doom 1 progression
     /// - E1M1..E1M7 -> E1M2..E1M8 (linear)
-    /// - E1M3 + secret -> E1M9
-    /// - E1M9 -> E1M4
-    /// - E1M8 -> None (episode end)
-    /// - Same pattern for E2 and E3
+    /// - any secret exit -> `ExM9`
+    /// - E1M9 -> E1M4, E2M9 -> E2M6, E3M9 -> E3M7, E4M9 -> E4M3
+    /// - `ExM8` -> None (episode end)
     ///
     /// # Doom 2 progression
     /// - MAP01..MAP29 -> MAP02..MAP30 (linear, except below)
@@ -106,32 +106,41 @@ impl MapId {
             return self.next_map_doom2(secret_exit);
         }
 
-        // Doom 1: episode 1-3, maps 1-9
-        if self.episode >= 1 && self.episode <= 3 {
+        // Doom 1: episodes 1-4, maps 1-9
+        if (1..=4).contains(&self.episode) {
             return self.next_map_doom1(secret_exit);
         }
 
         None
     }
 
-    /// Next map for Doom 1 (`ExMy` format).
+    /// Next map for Doom 1 (`ExMy` format), as `G_DoCompleted` picks it.
+    ///
+    /// Any secret exit leads to the episode's secret map 9. Leaving map 9
+    /// returns to the map after that episode's secret exit: E1M4, E2M6, E3M7
+    /// or E4M3.
     fn next_map_doom1(self, secret_exit: bool) -> Option<Self> {
         let ep = self.episode;
         let map = self.map;
 
-        // Secret exits: ExM3 -> ExM9
-        if secret_exit && map == 3 {
+        // ExM8 is the episode finale (`ga_victory`).
+        if map == 8 {
+            return None;
+        }
+
+        if secret_exit {
             return Some(Self::new(ep, 9));
         }
 
-        // ExM9 (secret level) always returns to ExM4
         if map == 9 {
-            return Some(Self::new(ep, 4));
-        }
-
-        // ExM8 is the episode finale
-        if map == 8 {
-            return None;
+            let back = match ep {
+                1 => 4,
+                2 => 6,
+                3 => 7,
+                4 => 3,
+                _ => return None,
+            };
+            return Some(Self::new(ep, back));
         }
 
         // Normal linear progression: ExMn -> ExM(n+1)
@@ -216,8 +225,9 @@ impl MapId {
 ///
 /// The game cycles through these phases:
 /// `TitleScreen` -> `Playing` -> `Intermission` -> `Playing` ...
-/// When the final map is completed, `Intermission` transitions to `Finale`,
-/// and `Finale` transitions back to `TitleScreen`.
+/// Doom 1's `ExM8` goes straight to `Finale` (vanilla `ga_victory`); Doom II's
+/// story maps show the tally first and then the `Finale` text. A Doom 1 finale
+/// and the Doom II cast call stay up until the player leaves through the menu.
 #[derive(Debug, Clone)]
 pub enum GamePhase {
     /// Title screen / demo playback.
@@ -230,13 +240,16 @@ pub enum GamePhase {
         stats: IntermissionStats,
         /// The map the player will advance to next.
         next_map: MapId,
+        /// A Doom II text screen comes before `next_map` (`G_WorldDone`).
+        finale_after: bool,
     },
-    /// End-of-episode/game text crawl.
+    /// End-of-episode text, art screen or cast call (`f_finale.c`).
     Finale {
-        /// Index into the finale text (characters revealed so far).
-        text_index: usize,
-        /// Tic counter for the finale sequence.
-        tic: u32,
+        /// The finale state machine.
+        finale: Box<Finale>,
+        /// The map a Doom II text screen leads to (`None` after MAP30 and
+        /// for Doom 1, whose finale never loads another map).
+        next_map: Option<MapId>,
     },
 }
 
@@ -246,9 +259,6 @@ pub enum GamePhase {
 
 /// Tic threshold before intermission auto-advances (about 10 seconds).
 const INTERMISSION_AUTO_ADVANCE_TICS: u32 = 350;
-
-/// Tic threshold before finale auto-advances to title screen (about 15 seconds).
-const FINALE_AUTO_ADVANCE_TICS: u32 = 525;
 
 /// Drives the top-level game phase state machine.
 ///
@@ -262,9 +272,13 @@ pub struct GamePhaseController {
     current_map: MapId,
     /// Tic counter for the current phase (reset on phase transitions).
     phase_tic: u32,
-    /// Set by `request_skip()` — the player wants to skip intermission/finale.
+    /// Set by `request_skip()` — the player wants to skip the intermission.
     skip_requested: bool,
-    /// When a new map needs loading, this is set to `Some(map_id)`.
+    /// A player button is down this tic (`cmd.buttons`), read by the finale.
+    finale_buttons: bool,
+    /// Which game's finale texts to show.
+    mission: FinaleMission,
+    /// When a new map needs to be loaded, this is set to `Some(map_id)`.
     /// The caller reads it via `should_load_map()` and clears it via `clear_load_request()`.
     pending_load: Option<MapId>,
 }
@@ -278,6 +292,8 @@ impl GamePhaseController {
             current_map: start_map,
             phase_tic: 0,
             skip_requested: false,
+            finale_buttons: false,
+            mission: FinaleMission::Doom,
             pending_load: None,
         }
     }
@@ -290,7 +306,26 @@ impl GamePhaseController {
             current_map: MapId::new(1, 1),
             phase_tic: 0,
             skip_requested: false,
+            finale_buttons: false,
+            mission: FinaleMission::Doom,
             pending_load: None,
+        }
+    }
+
+    /// Set which game's finale texts to show for Doom II maps: Doom II, TNT
+    /// or Plutonia. Doom 1 maps always use the Doom texts.
+    pub const fn set_mission(&mut self, mission: FinaleMission) {
+        self.mission = mission;
+    }
+
+    /// The finale mission for the current map.
+    const fn finale_mission(&self) -> FinaleMission {
+        if !self.current_map.is_doom2() {
+            FinaleMission::Doom
+        } else if matches!(self.mission, FinaleMission::Doom) {
+            FinaleMission::Doom2
+        } else {
+            self.mission
         }
     }
 
@@ -312,16 +347,27 @@ impl GamePhaseController {
         self.phase_tic
     }
 
+    /// The running finale, if any.
+    #[must_use]
+    pub fn finale(&self) -> Option<&Finale> {
+        match &self.phase {
+            GamePhase::Finale { finale, .. } => Some(finale),
+            _ => None,
+        }
+    }
+
     /// The main driver: advance the phase state machine by one tic.
     ///
     /// In `Playing`: checks `game_state.exit_request` and transitions to
-    /// `Intermission` (or `Finale` for final maps) when an exit is triggered.
+    /// `Intermission` (or `Finale` after Doom 1's `ExM8`) when an exit is
+    /// triggered.
     ///
     /// In `Intermission`: increments `phase_tic`. After a threshold or
-    /// player skip, transitions to `Playing` (setting `pending_load`).
+    /// player skip, transitions to `Playing` (setting `pending_load`), or to
+    /// a Doom II text screen.
     ///
-    /// In `Finale`: increments `phase_tic`. After a threshold or skip,
-    /// transitions to `TitleScreen`.
+    /// In `Finale`: runs `F_Ticker`. A Doom II text screen moves on to the
+    /// next map when a button is down.
     ///
     /// In `TitleScreen`: waits for external input (via `advance_to_playing`).
     pub fn tick(&mut self, game_state: &mut GameState) {
@@ -343,102 +389,149 @@ impl GamePhaseController {
         }
     }
 
+    /// Enter the finale for the current map.
+    fn start_finale(&mut self, next_map: Option<MapId>) {
+        let map = self.current_map;
+        let episode = if map.is_doom2() { 1 } else { map.episode };
+        let finale = Finale::start(self.finale_mission(), episode, map.map);
+        self.phase = GamePhase::Finale {
+            finale: Box::new(finale),
+            next_map,
+        };
+        self.phase_tic = 0;
+        self.skip_requested = false;
+    }
+
     /// Handle the `Playing` phase: check for exit requests.
     fn tick_playing(&mut self, game_state: &mut GameState) {
-        if let Some(exit_req) = game_state.exit_request.take() {
-            let secret_exit = exit_req == ExitRequest::Secret;
-            let stats = game_state.compute_intermission_stats();
+        let Some(exit_req) = game_state.exit_request.take() else {
+            return;
+        };
+        let secret_exit = exit_req == ExitRequest::Secret;
+        let map = self.current_map;
 
-            if self.current_map.is_final_map() && !secret_exit {
-                // Final map -> Finale
-                self.phase = GamePhase::Finale {
-                    text_index: 0,
-                    tic: 0,
-                };
-                self.phase_tic = 0;
-                self.skip_requested = false;
-            } else if let Some(next) = self.current_map.next_map(secret_exit) {
-                // Normal/secret exit -> Intermission
+        // G_DoCompleted: Doom 1's ExM8 skips the tally (`ga_victory`).
+        if !map.is_doom2() && map.map == 8 {
+            self.start_finale(None);
+            return;
+        }
+
+        let stats = game_state.compute_intermission_stats();
+        let finale_after = map.is_doom2() && commercial_finale_after(map.map, secret_exit);
+        match map.next_map(secret_exit) {
+            Some(next) => {
                 self.phase = GamePhase::Intermission {
                     stats,
                     next_map: next,
-                };
-                self.phase_tic = 0;
-                self.skip_requested = false;
-            } else {
-                // No next map (shouldn't happen if is_final_map is correct,
-                // but handle gracefully) -> Finale
-                self.phase = GamePhase::Finale {
-                    text_index: 0,
-                    tic: 0,
+                    finale_after,
                 };
             }
-            self.phase_tic = 0;
-            self.skip_requested = false;
+            // MAP30: the tally, then the closing text and the cast call.
+            None if finale_after => {
+                self.phase = GamePhase::Intermission {
+                    stats,
+                    next_map: map,
+                    finale_after,
+                };
+            }
+            // No way on (an unknown map format): end like an episode.
+            None => {
+                self.start_finale(None);
+                return;
+            }
         }
+        self.phase_tic = 0;
+        self.skip_requested = false;
+    }
+
+    /// Leave the intermission (`G_WorldDone`): load the next map, or show a
+    /// Doom II text screen first.
+    fn leave_intermission(&mut self) {
+        let GamePhase::Intermission {
+            next_map,
+            finale_after,
+            ..
+        } = self.phase
+        else {
+            return;
+        };
+        if finale_after {
+            let next = (next_map != self.current_map).then_some(next_map);
+            self.start_finale(next);
+            return;
+        }
+        self.load_next(next_map);
+    }
+
+    /// Switch to `Playing` on `map` and ask the caller to load it.
+    fn load_next(&mut self, map: MapId) {
+        self.current_map = map;
+        self.pending_load = Some(map);
+        self.phase = GamePhase::Playing;
+        self.phase_tic = 0;
+        self.skip_requested = false;
     }
 
     /// Handle the `Intermission` phase: auto-advance or skip.
-    const fn tick_intermission(&mut self) {
+    fn tick_intermission(&mut self) {
         if self.skip_requested || self.phase_tic >= INTERMISSION_AUTO_ADVANCE_TICS {
-            // Extract next_map before transitioning
-            let next_map = match &self.phase {
-                GamePhase::Intermission { next_map, .. } => *next_map,
-                _ => self.current_map, // Fallback if erroneously called outside Intermission
-            };
-            self.current_map = next_map;
-            self.pending_load = Some(next_map);
-            self.phase = GamePhase::Playing;
-            self.phase_tic = 0;
-            self.skip_requested = false;
+            self.leave_intermission();
         }
     }
 
-    /// Handle the `Finale` phase: auto-advance or skip.
-    const fn tick_finale(&mut self) {
-        // Update the finale tic counter inside the enum
-        if let GamePhase::Finale { tic, text_index } = &mut self.phase {
-            *tic += 1;
-            // Reveal one character every 3 tics
-            if *tic % 3 == 0 {
-                *text_index += 1;
-            }
+    /// Handle the `Finale` phase: `F_Ticker`, then `G_DoWorldDone`.
+    fn tick_finale(&mut self) {
+        let buttons = std::mem::take(&mut self.finale_buttons);
+        let (world_done, next_map) = match &mut self.phase {
+            GamePhase::Finale { finale, next_map } => (finale.ticker(buttons), *next_map),
+            _ => return,
+        };
+        if world_done && let Some(next) = next_map {
+            self.load_next(next);
         }
+    }
 
-        if self.skip_requested || self.phase_tic >= FINALE_AUTO_ADVANCE_TICS {
-            self.phase = GamePhase::TitleScreen;
-            self.phase_tic = 0;
-            self.skip_requested = false;
+    /// Tell the finale whether a player button is down this tic. Call before
+    /// `tick`; the flag is cleared by the tick.
+    pub const fn set_finale_buttons(&mut self, down: bool) {
+        self.finale_buttons = down;
+    }
+
+    /// Pass a key press to the finale (`F_Responder`). Returns `true` when the
+    /// cast call used it to kill the monster on stage.
+    pub fn finale_key_down(&mut self) -> bool {
+        match &mut self.phase {
+            GamePhase::Finale { finale, .. } => finale.key_down(),
+            _ => false,
+        }
+    }
+
+    /// Take the sounds and music changes the finale queued.
+    pub fn take_finale_audio(&mut self) -> Vec<FinaleAudio> {
+        match &mut self.phase {
+            GamePhase::Finale { finale, .. } => finale.take_audio(),
+            _ => Vec::new(),
         }
     }
 
     /// Transition from `Intermission` or `TitleScreen` to `Playing`.
     ///
     /// When called from `TitleScreen`, sets `pending_load` to `current_map`
-    /// so the caller knows to load that map.
-    pub const fn advance_to_playing(&mut self) {
+    /// so the caller knows to load that map. From `Intermission` this is
+    /// `G_WorldDone`, which may show a Doom II text screen first.
+    pub fn advance_to_playing(&mut self) {
         match &self.phase {
             GamePhase::TitleScreen => {
-                self.pending_load = Some(self.current_map);
-                self.phase = GamePhase::Playing;
-                self.phase_tic = 0;
-                self.skip_requested = false;
+                self.load_next(self.current_map);
             }
-            GamePhase::Intermission { next_map, .. } => {
-                let next = *next_map;
-                self.current_map = next;
-                self.pending_load = Some(next);
-                self.phase = GamePhase::Playing;
-                self.phase_tic = 0;
-                self.skip_requested = false;
-            }
+            GamePhase::Intermission { .. } => self.leave_intermission(),
             _ => {
                 // Already playing or in finale — no-op.
             }
         }
     }
 
-    /// Signal that the player pressed Use/Fire during intermission or finale.
+    /// Signal that the player pressed Use/Fire during the intermission.
     pub const fn request_skip(&mut self) {
         self.skip_requested = true;
     }
@@ -459,12 +552,8 @@ impl GamePhaseController {
     /// Start a new game on the given map.
     ///
     /// Resets the controller to `Playing` phase on the given map.
-    pub const fn start_new_game(&mut self, map: MapId) {
-        self.current_map = map;
-        self.phase = GamePhase::Playing;
-        self.phase_tic = 0;
-        self.skip_requested = false;
-        self.pending_load = Some(map);
+    pub fn start_new_game(&mut self, map: MapId) {
+        self.load_next(map);
     }
 }
 
@@ -567,9 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn next_map_e2m9_returns_to_e2m4() {
+    fn next_map_e2m9_returns_to_e2m6() {
         let id = MapId::new(2, 9);
-        assert_eq!(id.next_map(false), Some(MapId::new(2, 4)));
+        assert_eq!(id.next_map(false), Some(MapId::new(2, 6)));
     }
 
     // --- next_map: Doom 1 Episode 3 ---
@@ -593,9 +682,9 @@ mod tests {
     }
 
     #[test]
-    fn next_map_e3m9_returns_to_e3m4() {
+    fn next_map_e3m9_returns_to_e3m7() {
         let id = MapId::new(3, 9);
-        assert_eq!(id.next_map(false), Some(MapId::new(3, 4)));
+        assert_eq!(id.next_map(false), Some(MapId::new(3, 7)));
     }
 
     // --- next_map: Doom 2 ---
@@ -923,18 +1012,21 @@ mod tests {
     }
 
     #[test]
-    fn finale_transitions_to_title_screen_on_skip() {
+    fn doom1_finale_ignores_skip_and_stays_up() {
         let mut ctrl = GamePhaseController::new(MapId::new(1, 8));
         let mut gs = make_test_game_state("E1M8");
         gs.exit_request = Some(ExitRequest::Normal);
 
         ctrl.tick(&mut gs); // -> Finale
-        assert!(matches!(ctrl.phase(), GamePhase::Finale { .. }));
-
         ctrl.request_skip();
-        ctrl.tick(&mut gs); // -> TitleScreen
+        for _ in 0..10_000 {
+            ctrl.set_finale_buttons(true);
+            ctrl.tick(&mut gs);
+        }
 
-        assert!(matches!(ctrl.phase(), GamePhase::TitleScreen));
+        let finale = ctrl.finale().expect("still in the finale");
+        assert_eq!(finale.stage(), crate::finale::FinaleStage::ArtScreen);
+        assert_eq!(ctrl.should_load_map(), None);
     }
 
     #[test]
@@ -999,53 +1091,143 @@ mod tests {
     }
 
     #[test]
-    fn finale_auto_advances_after_threshold() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 8));
-        let mut gs = make_test_game_state("E1M8");
-        gs.exit_request = Some(ExitRequest::Normal);
-
-        ctrl.tick(&mut gs); // -> Finale, phase_tic = 0
-
-        for _ in 0..FINALE_AUTO_ADVANCE_TICS {
-            ctrl.tick(&mut gs);
-        }
-
-        assert!(
-            matches!(ctrl.phase(), GamePhase::TitleScreen),
-            "should auto-advance to TitleScreen after threshold"
-        );
-    }
-
-    #[test]
-    fn finale_text_index_increments() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 8));
-        let mut gs = make_test_game_state("E1M8");
+    fn finale_starts_with_the_episode_text_and_music() {
+        let mut ctrl = GamePhaseController::new(MapId::new(2, 8));
+        let mut gs = make_test_game_state("E2M8");
         gs.exit_request = Some(ExitRequest::Normal);
 
         ctrl.tick(&mut gs); // -> Finale
-
-        // Tick a few times to see text_index increment
-        for _ in 0..9 {
+        for _ in 0..40 {
             ctrl.tick(&mut gs);
         }
 
-        match ctrl.phase() {
-            GamePhase::Finale { text_index, .. } => {
-                assert!(*text_index > 0, "text_index should have incremented");
-            }
-            _ => panic!("expected Finale"),
-        }
+        let finale = ctrl.finale().expect("finale");
+        assert_eq!(finale.flat(), "SFLR6_1");
+        assert_eq!(finale.text(), crate::finale::text::E2TEXT);
+        assert_eq!(finale.text_chars(), 10);
+        assert_eq!(
+            ctrl.take_finale_audio(),
+            vec![FinaleAudio::Music(crate::finale::MUSIC_VICTORY)]
+        );
+        assert_eq!(ctrl.take_finale_audio(), Vec::new());
+        assert!(!ctrl.finale_key_down(), "keys do nothing outside the cast");
+    }
+
+    fn leave_doom2_map(map: u8, exit: ExitRequest) -> GamePhaseController {
+        let mut ctrl = GamePhaseController::new(MapId::doom2(map));
+        let mut gs = make_test_game_state(&format!("MAP{map:02}"));
+        gs.exit_request = Some(exit);
+        ctrl.tick(&mut gs); // -> Intermission
+        assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
+        ctrl.request_skip();
+        ctrl.tick(&mut gs);
+        ctrl
     }
 
     #[test]
-    fn doom2_map30_goes_to_finale() {
+    fn doom2_map06_shows_text_then_button_loads_map07() {
+        let mut ctrl = leave_doom2_map(6, ExitRequest::Normal);
+        let mut gs = make_test_game_state("MAP06");
+        match ctrl.phase() {
+            GamePhase::Finale { finale, next_map } => {
+                assert_eq!(finale.flat(), "SLIME16");
+                assert_eq!(*next_map, Some(MapId::doom2(7)));
+            }
+            other => panic!("expected Finale, got {other:?}"),
+        }
+        assert_eq!(ctrl.should_load_map(), None);
+        // Buttons are ignored for the first 50 tics.
+        for _ in 0..=crate::finale::COMMERCIAL_SKIP_DELAY {
+            ctrl.set_finale_buttons(true);
+            ctrl.tick(&mut gs);
+        }
+        assert!(ctrl.finale().is_some());
+        // No button: no change.
+        ctrl.tick(&mut gs);
+        assert!(ctrl.finale().is_some());
+        ctrl.set_finale_buttons(true);
+        ctrl.tick(&mut gs);
+        assert!(matches!(ctrl.phase(), GamePhase::Playing));
+        assert_eq!(ctrl.should_load_map(), Some(MapId::doom2(7)));
+        assert_eq!(ctrl.current_map(), MapId::doom2(7));
+    }
+
+    #[test]
+    fn doom2_secret_exits_show_their_texts() {
+        let ctrl = leave_doom2_map(15, ExitRequest::Secret);
+        match ctrl.phase() {
+            GamePhase::Finale { finale, next_map } => {
+                assert_eq!(finale.text(), crate::finale::text::C5TEXT);
+                assert_eq!(*next_map, Some(MapId::doom2(31)));
+            }
+            other => panic!("expected Finale, got {other:?}"),
+        }
+        let ctrl = leave_doom2_map(31, ExitRequest::Secret);
+        assert!(matches!(
+            ctrl.phase(),
+            GamePhase::Finale { next_map: Some(m), .. } if *m == MapId::doom2(32)
+        ));
+        // Normal exits from MAP15 and MAP31 skip the text.
+        let ctrl = leave_doom2_map(15, ExitRequest::Normal);
+        assert!(matches!(ctrl.phase(), GamePhase::Playing));
+        assert_eq!(ctrl.current_map(), MapId::doom2(16));
+    }
+
+    #[test]
+    fn final_doom_missions_use_their_own_texts() {
+        let mut ctrl = GamePhaseController::new(MapId::doom2(11));
+        ctrl.set_mission(FinaleMission::Plutonia);
+        let mut gs = make_test_game_state("MAP11");
+        gs.exit_request = Some(ExitRequest::Normal);
+        ctrl.tick(&mut gs);
+        ctrl.advance_to_playing();
+        let finale = ctrl.finale().expect("finale");
+        assert_eq!(finale.mission(), FinaleMission::Plutonia);
+        assert_eq!(finale.text(), crate::finale::text::P2TEXT);
+    }
+
+    #[test]
+    fn doom2_map30_cast_call_loops_until_the_menu() {
+        let mut ctrl = leave_doom2_map(30, ExitRequest::Normal);
+        let mut gs = make_test_game_state("MAP30");
+        assert!(matches!(
+            ctrl.phase(),
+            GamePhase::Finale { next_map: None, .. }
+        ));
+        for _ in 0..=crate::finale::COMMERCIAL_SKIP_DELAY {
+            ctrl.tick(&mut gs);
+        }
+        ctrl.set_finale_buttons(true);
+        ctrl.tick(&mut gs);
+        let finale = ctrl.finale().expect("cast");
+        assert_eq!(finale.stage(), crate::finale::FinaleStage::Cast);
+        assert!(ctrl.finale_key_down());
+        for _ in 0..10_000 {
+            ctrl.tick(&mut gs);
+        }
+        assert!(ctrl.finale().is_some());
+        assert_eq!(ctrl.should_load_map(), None);
+        ctrl.start_new_game(MapId::doom2(1));
+        assert!(matches!(ctrl.phase(), GamePhase::Playing));
+        assert_eq!(ctrl.take_finale_audio(), Vec::new());
+        assert!(!ctrl.finale_key_down());
+    }
+
+    #[test]
+    fn doom2_map30_shows_the_tally_before_the_finale() {
         let mut ctrl = GamePhaseController::new(MapId::doom2(30));
         let mut gs = make_test_game_state("MAP30");
         gs.exit_request = Some(ExitRequest::Normal);
 
         ctrl.tick(&mut gs);
 
-        assert!(matches!(ctrl.phase(), GamePhase::Finale { .. }));
+        assert!(matches!(
+            ctrl.phase(),
+            GamePhase::Intermission {
+                finale_after: true,
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1101,29 +1283,38 @@ mod tests {
     }
 
     #[test]
-    fn secret_exit_on_non_secret_map_is_normal() {
-        // Secret exit on E1M1 (which doesn't have a special secret exit)
-        // should just go to E1M2 (same as normal, since only E1M3 has secret routing)
-        let id = MapId::new(1, 1);
-        assert_eq!(id.next_map(true), Some(MapId::new(1, 2)));
+    fn doom1_secret_exit_always_leads_to_map9() {
+        // G_DoCompleted: `if (secretexit) wminfo.next = 8;`
+        assert_eq!(MapId::new(1, 1).next_map(true), Some(MapId::new(1, 9)));
+        assert_eq!(MapId::new(4, 2).next_map(true), Some(MapId::new(4, 9)));
+        // Doom II only routes secret exits from MAP15 and MAP31.
+        assert_eq!(MapId::doom2(1).next_map(true), Some(MapId::doom2(2)));
     }
 
     #[test]
-    fn e1m8_secret_exit_still_goes_to_secret() {
-        // E1M8 with secret exit — no secret route from E1M8
-        // but is_final_map is true and secret_exit bypasses finale
+    fn doom1_map9_returns_to_the_episode_specific_map() {
+        assert_eq!(MapId::new(1, 9).next_map(false), Some(MapId::new(1, 4)));
+        assert_eq!(MapId::new(2, 9).next_map(false), Some(MapId::new(2, 6)));
+        assert_eq!(MapId::new(3, 9).next_map(false), Some(MapId::new(3, 7)));
+        assert_eq!(MapId::new(4, 9).next_map(false), Some(MapId::new(4, 3)));
+        assert_eq!(MapId::new(5, 9).next_map(false), None);
+    }
+
+    #[test]
+    fn episode4_progresses_like_the_others() {
+        assert_eq!(MapId::new(4, 1).next_map(false), Some(MapId::new(4, 2)));
+        assert_eq!(MapId::new(4, 8).next_map(false), None);
+    }
+
+    #[test]
+    fn e1m8_secret_exit_still_ends_the_episode() {
+        // G_DoCompleted checks `gamemap == 8` before the secret exit.
         let mut ctrl = GamePhaseController::new(MapId::new(1, 8));
         let mut gs = make_test_game_state("E1M8");
         gs.exit_request = Some(ExitRequest::Secret);
 
         ctrl.tick(&mut gs);
 
-        // E1M8 is final map, but secret_exit=true, so next_map_doom1 returns None
-        // (map == 8 -> None regardless of secret). So it should go to Finale.
-        // Actually wait: is_final_map check has `!secret_exit` guard.
-        // Since secret_exit is true, it won't go to Finale.
-        // Instead, next_map(true) for E1M8 returns None (map==8 -> None).
-        // So the else branch fires: no next map -> Finale.
         assert!(matches!(ctrl.phase(), GamePhase::Finale { .. }));
     }
 

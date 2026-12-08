@@ -14,7 +14,9 @@
 //! - `monster_attacks::a_pain_shoot_skull` refuses to spawn above 20 souls;
 //! - `monster_attacks::boss_death_effect` gates the boss-death specials;
 //! - `boss_brain::a_brain_spit` keeps `braintargeton` in range and, on the
-//!   easy skills, fires on exactly every other call.
+//!   easy skills, fires on exactly every other call;
+//! - `finale` keeps the cast index in range, never lands on `S_NULL` when a
+//!   monster has any attack, and clamps the bunny scroll to the screen.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -372,6 +374,76 @@ proof fn lemma_easy_toggle_alternates(k: nat)
     if k > 0 {
         lemma_easy_toggle_alternates((k - 1) as nat);
     }
+}
+
+// ---------------------------------------------------------------------------
+// finale.rs: F_CastTicker and F_BunnyScroll
+// ---------------------------------------------------------------------------
+
+/// Number of `castorder` entries (`CAST_ORDER.len()`).
+pub open spec fn cast_len() -> nat {
+    17
+}
+
+/// Models `castnum++; if (castorder[castnum].name == NULL) castnum = 0;`,
+/// written in `finale.rs` as `(num + 1) % CAST_ORDER.len()`.
+pub open spec fn next_cast_num(num: nat) -> nat {
+    (num + 1) % cast_len()
+}
+
+/// The cast index is always a valid subscript into `CAST_ORDER`.
+proof fn lemma_cast_num_in_bounds(num: nat)
+    ensures
+        next_cast_num(num) < cast_len(),
+{
+}
+
+/// After the last member (the hero) the cast starts over at the zombieman.
+proof fn lemma_cast_wraps_to_zombieman()
+    ensures
+        next_cast_num((cast_len() - 1) as nat) == 0,
+{
+}
+
+/// Models the attack pick in `F_CastTicker`: try the state the toggle names,
+/// flip the toggle, and if that state is `S_NULL` (0) use the other one.
+pub open spec fn cast_attack(melee: u16, missile: u16, on_melee: bool) -> u16 {
+    let first = if on_melee { melee } else { missile };
+    if first == 0 {
+        if !on_melee { melee } else { missile }
+    } else {
+        first
+    }
+}
+
+/// Every cast member has a melee or a missile state, so the attack never
+/// lands on `S_NULL`, whichever way the toggle points.
+proof fn lemma_cast_attack_not_null(melee: u16, missile: u16, on_melee: bool)
+    requires
+        melee != 0 || missile != 0,
+    ensures
+        cast_attack(melee, missile, on_melee) != 0,
+{
+}
+
+/// Models `F_BunnyScroll`'s `scrolled = 320 - (finalecount - 230) / 2`,
+/// clamped to the screen.
+pub open spec fn bunny_scrolled(count: int) -> int {
+    let raw = 320 - (count - 230) / 2;
+    if raw > 320 {
+        320
+    } else if raw < 0 {
+        0
+    } else {
+        raw
+    }
+}
+
+/// The scroll offset always names columns inside the two 320-wide pictures.
+proof fn lemma_bunny_scroll_on_screen(count: int)
+    ensures
+        0 <= bunny_scrolled(count) <= 320,
+{
 }
 
 } // verus!
