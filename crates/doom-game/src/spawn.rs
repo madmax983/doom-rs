@@ -195,6 +195,10 @@ pub fn spawn_level_things(
 ) -> Option<MobjHandle> {
     let mut player_handle: Option<MobjHandle> = None;
 
+    // Vanilla `gameskill` is global playsim state read by the Nightmare
+    // respawn check and `A_BrainSpit`'s easy-skill throttle.
+    gs.skill = skill;
+
     // Size the sound-propagation state to this level's sector count.  Vanilla
     // clears soundtargets in P_SpawnMapThing/P_SetupLevel; without this the
     // `sound_targets` vector stays empty and `P_NoiseAlert` can never wake a

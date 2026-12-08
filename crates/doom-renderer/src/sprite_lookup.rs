@@ -685,7 +685,7 @@ mod tests {
             ids::S_EXPLODE1,
             ids::S_PLASBALL,
             ids::S_PLASBALL2,
-            ids::S_BFGSHOT1,
+            ids::S_BFGSHOT,
             ids::S_BFGSHOT2,
             ids::S_TRACER,
             ids::S_TRACER2,
@@ -920,7 +920,7 @@ mod tests {
 
     #[test]
     fn resolve_bfg_ball_fly_state() {
-        let state = &STATES[ids::S_BFGSHOT1 as usize];
+        let state = &STATES[ids::S_BFGSHOT as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "BFS1");
         assert!(resolved.fullbright);

@@ -138,13 +138,13 @@ const ITEM: MobjInfo = MobjInfo {
 };
 
 // ---------------------------------------------------------------------------
-// Global MOBJINFO table  (indexed by MobjKind as usize, 0..=75)
+// Global MOBJINFO table  (indexed by MobjKind as usize, 0..=78)
 // ---------------------------------------------------------------------------
 
 /// Actor property table.  Index with `MobjKind as usize`.
 ///
 /// Based on Doom's `mobjinfo[]` in `info.c`.
-pub static MOBJINFO: [MobjInfo; 77] = [
+pub static MOBJINFO: [MobjInfo; 79] = [
     // -----------------------------------------------------------------------
     // 0: Player
     // -----------------------------------------------------------------------
@@ -519,9 +519,11 @@ pub static MOBJINFO: [MobjInfo; 77] = [
         spawn_state: sn(ids::S_SMOKE1),
         ..ITEM
     },
-    // 21: SpawnFire
+    // 21: SpawnFire — MT_SPAWNFIRE (Icon of Sin teleport flames)
     MobjInfo {
+        spawn_health: 1000,
         flags: flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY,
+        spawn_state: sn(ids::S_SPAWNFIRE1),
         ..ITEM
     },
     // 22: Rocket
@@ -550,12 +552,14 @@ pub static MOBJINFO: [MobjInfo; 77] = [
     },
     // 24: BfgBall
     MobjInfo {
+        spawn_health: 1000,
         speed: fixed(25),
+        radius: fixed(13),
         height: fixed(8),
         mass: 100,
         flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
-        spawn_state: sn(ids::S_BFGSHOT1),
-        death_state: sn(ids::S_BFGLAND1),
+        spawn_state: sn(ids::S_BFGSHOT),
+        death_state: sn(ids::S_BFGLAND),
         ..ITEM
     },
     // 25: ArachPlaz
@@ -690,12 +694,16 @@ pub static MOBJINFO: [MobjInfo; 77] = [
     // -----------------------------------------------------------------------
     MobjInfo {
         spawn_health: 250,
+        radius: fixed(16),
+        height: fixed(16),
+        mass: 10_000_000,
         flags: flags::MF_SOLID | flags::MF_SHOOTABLE,
-        spawn_state: sn(ids::S_BRAIN_STND),
-        see_state: sn(ids::S_BRAIN_SEE),
+        pain_chance: 255,
+        spawn_state: sn(ids::S_BRAIN),
+        pain_state: sn(ids::S_BRAIN_PAIN),
         death_state: sn(ids::S_BRAIN_DIE1),
         ..ITEM
-    }, // 65: BossBrain
+    }, // 65: BossBrain — MT_BOSSBRAIN
     MobjInfo {
         spawn_health: 100,
         radius: fixed(16),
@@ -715,15 +723,11 @@ pub static MOBJINFO: [MobjInfo; 77] = [
     // -----------------------------------------------------------------------
     // 67..=71: Additional projectiles (Batch 21)
     // -----------------------------------------------------------------------
-    // 67: BfgExtra (BFG tracers — secondary damage)
+    // 67: BfgExtra — MT_EXTRABFG, the flash left on each BFG tracer victim
     MobjInfo {
-        speed: fixed(25),
-        radius: fixed(6),
-        height: fixed(8),
-        mass: 100,
-        flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
-        spawn_state: sn(ids::S_BFGLAND1),
-        death_state: sn(ids::S_BFGLAND1),
+        spawn_health: 1000,
+        flags: flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY,
+        spawn_state: sn(ids::S_BFGEXP),
         ..ITEM
     },
     // 68: ImpFireball
@@ -794,10 +798,18 @@ pub static MOBJINFO: [MobjInfo; 77] = [
         spawn_state: sn(ids::S_FIRE1),
         ..ITEM
     },
-    // 75: BossCube — cube projectile spawned by the Boss Brain
+    // 75: BossCube — MT_SPAWNSHOT, the cube the Icon of Sin spits
     MobjInfo {
-        speed: fixed(15),
-        flags: flags::MF_NOBLOCKMAP | flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY,
+        spawn_health: 1000,
+        speed: fixed(10),
+        radius: fixed(6),
+        height: fixed(32),
+        flags: flags::MF_NOBLOCKMAP
+            | flags::MF_MISSILE
+            | flags::MF_DROPOFF
+            | flags::MF_NOGRAVITY
+            | flags::MF_NOCLIP,
+        spawn_state: sn(ids::S_SPAWN1),
         ..ITEM
     },
     // -----------------------------------------------------------------------
@@ -820,6 +832,22 @@ pub static MOBJINFO: [MobjInfo; 77] = [
         missile_state: sn(ids::S_CPOS_ATK1),
         raise_state: sn(ids::S_CPOS_RAISE1),
     },
+    // 77: BossSpit — MT_BOSSSPIT, the Icon of Sin's cube shooter
+    MobjInfo {
+        spawn_health: 1000,
+        height: fixed(32),
+        flags: flags::MF_NOBLOCKMAP | flags::MF_NOSECTOR,
+        spawn_state: sn(ids::S_BRAINEYE),
+        see_state: sn(ids::S_BRAINEYESEE),
+        ..ITEM
+    },
+    // 78: BossTarget — MT_BOSSTARGET, a spawn-cube landing spot (no states)
+    MobjInfo {
+        spawn_health: 1000,
+        height: fixed(32),
+        flags: flags::MF_NOBLOCKMAP | flags::MF_NOSECTOR,
+        ..ITEM
+    },
 ];
 
 // ---------------------------------------------------------------------------
@@ -833,9 +861,10 @@ mod tests {
 
     #[test]
     fn table_covers_all_kinds() {
-        // MobjKind::Chaingunner = 76 → table must have 77 entries.
-        assert_eq!(MOBJINFO.len(), 77);
+        // MobjKind::BossTarget = 78 → table must have 79 entries.
+        assert_eq!(MOBJINFO.len(), 79);
         assert_eq!(MobjKind::Chaingunner as usize, 76);
+        assert_eq!(MobjKind::BossTarget as usize, 78);
     }
 
     #[test]

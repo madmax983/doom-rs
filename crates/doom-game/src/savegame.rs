@@ -1386,8 +1386,9 @@ mod tests {
     fn mobj_kind_roundtrip() {
         // Enumerate over all valid discriminants and ensure they parse properly.
         // And also make sure we test out of bounds.
-        for disc in 0..=76 {
-            let kind = MobjKind::from_repr(disc).expect("all 0..=76 must map to a MobjKind");
+        let count = u16::try_from(crate::mobjinfo::MOBJINFO.len()).expect("small table");
+        for disc in 0..count {
+            let kind = MobjKind::from_repr(disc).expect("every MOBJINFO index maps to a MobjKind");
             let mut w = WriteCursor::new(2);
             write_mobj_kind(&mut w, kind);
             let mut r = ReadCursor::new(&w.buf);
@@ -1395,8 +1396,8 @@ mod tests {
             assert_eq!(parsed, kind);
         }
 
-        // 77 is out of bounds
-        assert!(MobjKind::from_repr(77).is_none());
+        // One past the table is out of bounds.
+        assert!(MobjKind::from_repr(count).is_none());
         assert!(MobjKind::from_repr(999).is_none());
         assert!(MobjKind::from_repr(0xFFFF).is_none());
     }

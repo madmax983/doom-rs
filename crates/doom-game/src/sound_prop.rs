@@ -79,6 +79,9 @@ pub enum SoundRequest {
     /// An actor teleported; sound plays at the destination.
     /// Fields: (`map_x`, `map_y`).
     Teleport(doom_types::Fixed16_16, doom_types::Fixed16_16),
+    /// A sound with no origin (vanilla `S_StartSound(NULL, sfx)`), heard at
+    /// full volume everywhere — the Icon of Sin's shrieks.
+    GlobalSfx(ActorSfx),
 }
 
 /// Fixed sounds started by monster code pointers in `p_enemy.c`.
@@ -110,6 +113,16 @@ pub enum ActorSfx {
     Flame,
     /// `sfx_barexp` — arch-vile blast (`DSBAREXP`).
     BarrelExplode,
+    /// `sfx_bossit` — Icon of Sin wakes up (`DSBOSSIT`).
+    BossSight,
+    /// `sfx_bospn` — Icon of Sin pain (`DSBOSPN`).
+    BossPain,
+    /// `sfx_bosdth` — Icon of Sin death (`DSBOSDTH`).
+    BossDeath,
+    /// `sfx_bospit` — Icon of Sin spits a cube (`DSBOSPIT`).
+    BossSpit,
+    /// `sfx_boscub` — spawn cube in flight (`DSBOSCUB`).
+    BossCube,
 }
 
 impl ActorSfx {
@@ -130,6 +143,11 @@ impl ActorSfx {
             Self::FlameStart => "DSFLAMST",
             Self::Flame => "DSFLAME",
             Self::BarrelExplode => "DSBAREXP",
+            Self::BossSight => "DSBOSSIT",
+            Self::BossPain => "DSBOSPN",
+            Self::BossDeath => "DSBOSDTH",
+            Self::BossSpit => "DSBOSPIT",
+            Self::BossCube => "DSBOSCUB",
         }
     }
 }
@@ -206,7 +224,10 @@ impl SoundRequest {
             | Self::PlayerSuperShotgunOpen
             | Self::PlayerSuperShotgunLoad
             | Self::PlayerSuperShotgunClose => Some((player_x, player_y)),
-            Self::PlayerDie | Self::PlayerUseFail | Self::PlayerUseLockedDoor(_) => None,
+            Self::PlayerDie
+            | Self::PlayerUseFail
+            | Self::PlayerUseLockedDoor(_)
+            | Self::GlobalSfx(_) => None,
         }
     }
 
@@ -266,7 +287,8 @@ impl SoundRequest {
             | Self::PlatformStop(_, _)
             | Self::SwitchPressed(_, _, _)
             | Self::ItemPickup(_, _, _)
-            | Self::Teleport(_, _) => None,
+            | Self::Teleport(_, _)
+            | Self::GlobalSfx(_) => None,
         }
     }
 }

@@ -12,7 +12,9 @@
 //! - `monster_attacks::steer_toward` turns a revenant missile by at most
 //!   `TRACEANGLE` per adjustment;
 //! - `monster_attacks::a_pain_shoot_skull` refuses to spawn above 20 souls;
-//! - `monster_attacks::boss_death_effect` gates the boss-death specials.
+//! - `monster_attacks::boss_death_effect` gates the boss-death specials;
+//! - `boss_brain::a_brain_spit` keeps `braintargeton` in range and, on the
+//!   easy skills, fires on exactly every other call.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -295,6 +297,81 @@ proof fn lemma_boss_e4m6_door_is_ultimate_only(commercial: bool, ultimate: bool,
         boss_death_effect_spec(commercial, ultimate, 4, 6, kind) == 3 ==> ultimate && !commercial
             && kind == k_cyber(),
 {
+}
+
+// ---------------------------------------------------------------------------
+// boss_brain.rs: A_BrainSpit target rotation and easy-skill throttle
+// ---------------------------------------------------------------------------
+
+/// Models `braintargeton = (braintargeton + 1) % numbraintargets`.
+pub open spec fn next_target_on(on: nat, n: nat) -> nat
+    recommends
+        n > 0,
+{
+    (on + 1) % n
+}
+
+/// The rotation index is always a valid subscript into `braintargets`, so the
+/// `braintargets[braintargeton]` read can never go out of bounds.
+proof fn lemma_target_on_in_bounds(on: nat, n: nat)
+    requires
+        n > 0,
+    ensures
+        next_target_on(on, n) < n,
+{
+}
+
+/// The rotation visits every target: after `k` spits from index 0 the index
+/// is `k mod n`.
+proof fn lemma_target_on_cycles(k: nat, n: nat)
+    requires
+        n > 0,
+    ensures
+        target_on_after(k, n) == k % n,
+    decreases k,
+{
+    if k > 0 {
+        lemma_target_on_cycles((k - 1) as nat, n);
+        assert(((k - 1) as nat % n + 1) % n == k % n) by (nonlinear_arith)
+            requires n > 0, k > 0;
+    }
+}
+
+/// The index after `k` spits starting from 0.
+pub open spec fn target_on_after(k: nat, n: nat) -> nat
+    recommends
+        n > 0,
+    decreases k,
+{
+    if k == 0 {
+        0
+    } else {
+        next_target_on(target_on_after((k - 1) as nat, n), n)
+    }
+}
+
+/// Models the `easy ^= 1; if (skill <= sk_easy && !easy) return;` throttle:
+/// the toggle after `k` calls from its initial `0`.
+pub open spec fn easy_after(k: nat) -> bool
+    decreases k,
+{
+    if k == 0 {
+        false
+    } else {
+        !easy_after((k - 1) as nat)
+    }
+}
+
+/// On the easy skills the brain fires on odd-numbered calls only, so it spits
+/// exactly half as often (the toggle after the `k`-th call is `k` odd).
+proof fn lemma_easy_toggle_alternates(k: nat)
+    ensures
+        easy_after(k) == (k % 2 == 1),
+    decreases k,
+{
+    if k > 0 {
+        lemma_easy_toggle_alternates((k - 1) as nat);
+    }
 }
 
 } // verus!

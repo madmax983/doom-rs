@@ -1625,6 +1625,10 @@ impl DoomApp for DoomGame {
                     .iter_handles()
                     .filter(|&h| h != player_handle)
                     .filter_map(|h| self.gs.mobjslab.get(h))
+                    // Vanilla never links MF_NOSECTOR things into a sector's
+                    // thing list, so they are never drawn (the Icon of Sin's
+                    // shooter and spawn spots).
+                    .filter(|mo| mo.flags & doom_game::mobj::flags::MF_NOSECTOR == 0)
                     .filter_map(|mo| {
                         let state_entry = doom_game::STATES.get(mo.state.0 as usize);
                         let (sprite, frame) = state_entry
