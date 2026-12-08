@@ -385,7 +385,7 @@ mod tests {
 
     #[test]
     fn verify_has_no_cargo_steps() {
-        assert!(plan(Task::Verify { install: true }).is_empty());
+        assert_eq!(plan(Task::Verify { install: true }), Vec::<Step>::new());
     }
 
     #[test]
