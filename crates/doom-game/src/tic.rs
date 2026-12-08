@@ -510,6 +510,7 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
         gs.player.extra_light = 0;
         gs.player.use_down = false;
         p_death_think(gs, cmd, level.as_deref_mut());
+        tick_player_mobj_state(gs, level.as_deref());
         return;
     }
 
@@ -549,6 +550,17 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
 
     // Movement + attack (immutable level borrow).
     p_move_player(gs, cmd, level.as_deref_mut());
+
+    // P_MovePlayer: a moving player standing in S_PLAY starts the run cycle.
+    let handle = gs.player.handle;
+    if (cmd.forward_move != 0 || cmd.side_move != 0)
+        && gs
+            .mobjslab
+            .get(handle)
+            .is_some_and(|mo| mo.state == StateNum(crate::states::ids::S_PLAY))
+    {
+        p_set_mobj_state(gs, handle, StateNum(crate::states::ids::S_PLAY_RUN1), None);
+    }
 
     // Pickup check: scan MF_SPECIAL actors.
     //
@@ -627,6 +639,37 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
         mo.y = y;
         mo.z = z;
         mo.subsector = subsector;
+    }
+
+    tick_player_mobj_state(gs, level.as_deref());
+}
+
+/// The state countdown of the player's own `P_MobjThinker`: run, attack,
+/// pain and death frames advance like any actor's, firing `A_Pain`,
+/// `A_PlayerScream`, `A_Fall` and `A_XScream`. None of these draw
+/// `P_Random`, so where this runs in the tic does not affect demo sync. The
+/// player never reaches `S_NULL` (its chains end on `-1` states), so it is
+/// never removed here.
+fn tick_player_mobj_state(gs: &mut GameState, level: Option<&Level>) {
+    let handle = gs.player.handle;
+    let cur_state = {
+        let Some(mo) = gs.mobjslab.get_mut(handle) else {
+            return;
+        };
+        if mo.tics < 0 {
+            return;
+        }
+        mo.tics -= 1;
+        if mo.tics > 0 {
+            return;
+        }
+        mo.state
+    };
+    let next_sn = crate::states::STATES
+        .get(usize::from(cur_state.0))
+        .map_or(StateNum::NULL, |e| e.next_state);
+    if next_sn != StateNum::NULL {
+        p_set_mobj_state(gs, handle, next_sn, level);
     }
 }
 
@@ -4166,6 +4209,39 @@ mod tests {
             .get(trooper_handle)
             .expect("trooper should exist");
         assert_eq!(trooper_mo.tics, 4, "trooper should be ticked");
+    }
+
+    #[test]
+    fn player_mobj_runs_its_vanilla_state_cycle() {
+        use crate::states::ids;
+        let mut gs = make_game_state();
+        let handle = gs.player.handle;
+        p_set_mobj_state(&mut gs, handle, StateNum(ids::S_PLAY), None);
+
+        // Standing still: S_PLAY holds (-1 tics).
+        tick_player(&mut gs, TicCmd::default(), None);
+        let state = |gs: &GameState| gs.mobjslab.get(handle).map(|m| m.state.0);
+        assert_eq!(state(&gs), Some(ids::S_PLAY));
+
+        // Moving starts the run cycle, which loops RUN1..RUN4 every 4 tics.
+        let walk = TicCmd {
+            forward_move: 25,
+            ..TicCmd::default()
+        };
+        tick_player(&mut gs, walk, None);
+        assert_eq!(state(&gs), Some(ids::S_PLAY_RUN1));
+        for _ in 0..4 {
+            tick_player(&mut gs, walk, None);
+        }
+        assert_eq!(state(&gs), Some(ids::S_PLAY_RUN2));
+
+        // The attack frame falls back to S_PLAY after its 12 tics.
+        p_set_mobj_state(&mut gs, handle, StateNum(ids::S_PLAY_ATK1), None);
+        for _ in 0..12 {
+            assert_eq!(state(&gs), Some(ids::S_PLAY_ATK1));
+            tick_player_mobj_state(&mut gs, None);
+        }
+        assert_eq!(state(&gs), Some(ids::S_PLAY));
     }
 
     #[test]

@@ -1773,6 +1773,59 @@ mod tests {
         gs
     }
 
+    fn player_scream_sfx(level: &str, health: i32) -> crate::sound_prop::ActorSfx {
+        let mut gs = make_game_state();
+        gs.level_name = level.into();
+        let handle = gs.player.handle;
+        if let Some(mo) = gs.mobjslab.get_mut(handle) {
+            mo.health = health;
+        }
+        gs.sound.sound_queue.clear();
+        dispatch_action(&mut gs, handle, Action::PlayerScream as u8, None);
+        match gs.sound.sound_queue.as_slice() {
+            [crate::state::SoundRequest::ActorSfx(sfx, origin, _, _)] => {
+                assert_eq!(*origin, handle);
+                *sfx
+            }
+            other => panic!("expected one actor sound, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn player_scream_uses_pdiehi_only_for_doom2_overkill() {
+        use crate::sound_prop::ActorSfx;
+        assert_eq!(player_scream_sfx("E1M1", -60), ActorSfx::PlayerDeath);
+        assert_eq!(player_scream_sfx("MAP01", -10), ActorSfx::PlayerDeath);
+        assert_eq!(player_scream_sfx("MAP01", -50), ActorSfx::PlayerDeath);
+        assert_eq!(player_scream_sfx("MAP01", -51), ActorSfx::PlayerDeathHigh);
+    }
+
+    #[test]
+    fn player_death_runs_the_vanilla_death_chain() {
+        use crate::states::ids;
+        // A normal kill enters S_PLAY_DIE1; the scream fires on S_PLAY_DIE2.
+        let mut gs = make_game_state();
+        let player = gs.player.handle;
+        crate::combat::damage_mobj(&mut gs, player, MobjHandle::NULL, 150);
+        let state = gs.mobjslab.get(player).map(|m| m.state);
+        assert_eq!(state, Some(StateNum(ids::S_PLAY_DIE1)));
+        gs.sound.sound_queue.clear();
+        for _ in 0..20 {
+            crate::tic::tick_player(&mut gs, TicCmd::default(), None);
+        }
+        assert!(gs.sound.sound_queue.iter().any(|r| matches!(
+            r,
+            crate::state::SoundRequest::ActorSfx(crate::sound_prop::ActorSfx::PlayerDeath, ..)
+        )));
+
+        // An over-kill past -spawnhealth gibs: S_PLAY_XDIE1.
+        let mut gs = make_game_state();
+        let player = gs.player.handle;
+        crate::combat::damage_mobj(&mut gs, player, MobjHandle::NULL, 1000);
+        let state = gs.mobjslab.get(player).map(|m| m.state);
+        assert_eq!(state, Some(StateNum(ids::S_PLAY_XDIE1)));
+    }
+
     fn spawn_trooper(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
         use crate::mobjinfo::MOBJINFO;
         use crate::states::STATES;

@@ -157,14 +157,12 @@ pub static MOBJINFO: [MobjInfo; 79] = [
         flags: MF_PLAYER,
         pain_chance: 255,
         spawn_state: sn(ids::S_PLAY),
-        see_state: sn(ids::S_NULL),
-        pain_state: sn(ids::S_NULL),
-        death_state: sn(ids::S_NULL),
-        // Vanilla MT_PLAYER has S_PLAY_XDIE1, but doom-rs stubs player death
-        // (death_state = S_NULL) and has no S_PLAY_XDIE states; keep S_NULL.
-        xdeath_state: sn(ids::S_NULL),
+        see_state: sn(ids::S_PLAY_RUN1),
+        pain_state: sn(ids::S_PLAY_PAIN),
+        death_state: sn(ids::S_PLAY_DIE1),
+        xdeath_state: sn(ids::S_PLAY_XDIE1),
         melee_state: sn(ids::S_NULL),
-        missile_state: sn(ids::S_NULL),
+        missile_state: sn(ids::S_PLAY_ATK1),
         raise_state: sn(ids::S_NULL),
     },
     // -----------------------------------------------------------------------

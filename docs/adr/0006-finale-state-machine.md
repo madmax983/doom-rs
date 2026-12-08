@@ -45,15 +45,21 @@ sound, the bunny scroll's pistol shot, is even triggered from the drawer.
 
 5. **The cast reads its own table.** `CAST_ORDER` carries each member's
    states and sounds as `info.c` has them, and a test checks the monster rows
-   against `MOBJINFO`. The hero's row uses the vanilla player chain, which is
-   now in `STATES` and pinned by the `info.c` fixture, but the player's
-   `MOBJINFO` entry is left alone so the play simulation does not change in
-   this step.
+   against `MOBJINFO`. The hero's row needs the vanilla player chain, so that
+   chain is now in `STATES`, pinned by the `info.c` fixture, and wired into
+   play: the player's `MOBJINFO` states are vanilla, and the player mobj's
+   state countdown runs each tic as in `P_MobjThinker` (with `P_MovePlayer`'s
+   switch to the run cycle). Dying now plays the death frames and
+   `A_PlayerScream`'s cry, which doom-rs never played before.
 
 ## Consequences
 
 - DEMO1-3 per-tic logs stay byte-identical: no finale code touches
-  `P_Random`, and the new player states run no RNG-drawing pointer.
+  `P_Random`, and the player's pointers (`A_Pain`, `A_PlayerScream`,
+  `A_Fall`, `A_XScream`) draw none. DEMO3 ends with the player's death.
+- The app still plays the player's pain sound on any health drop rather than
+  from `A_Pain`, so the player's `A_Pain` stays silent to avoid a double
+  sound.
 - Quirks are kept on purpose: holding fire or use during the cast restarts it
   every tic, and the Doom 1 text cannot be skipped.
 - Map progression was corrected on the way, because the finale depends on it:
