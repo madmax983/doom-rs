@@ -234,7 +234,53 @@ impl SpriteCache {
         }
         let data = wad.lump_data(lump);
         if let Some(frame) = parse_picture(data) {
-            frames.insert(lump.name, frame);
+            Self::insert_with_aliases(frames, lump.name, frame);
+        }
+    }
+
+    /// Insert a sprite lump under its own name and under the frame/rotation
+    /// names it stands for, as vanilla's `R_InstallSpriteLump` files it.
+    ///
+    /// A lump such as `SARGA2A8` is frame A rotation 2, and also frame A
+    /// rotation 8 drawn mirrored. It is filed as `SARGA2` (as is) and as
+    /// `SARGA8` (a column-reversed copy with the same offsets, which draws
+    /// exactly as vanilla's flipped column walk does), so per-rotation
+    /// lookups find both.
+    fn insert_with_aliases(
+        frames: &mut HashMap<doom_wad::lump::LumpName, SpriteFrame>,
+        name: doom_wad::lump::LumpName,
+        frame: SpriteFrame,
+    ) {
+        let full = name.as_str().as_bytes();
+        if full.len() == 8 {
+            let mut first = [0u8; 8];
+            first[..6].copy_from_slice(&full[..6]);
+            frames.insert(doom_wad::lump::LumpName::from_raw(first), frame.clone());
+            let mut second = [0u8; 8];
+            second[..4].copy_from_slice(&full[..4]);
+            second[4..6].copy_from_slice(&full[6..8]);
+            frames.insert(doom_wad::lump::LumpName::from_raw(second), frame.mirrored());
+        }
+        frames.insert(name, frame);
+    }
+}
+
+impl SpriteFrame {
+    /// A copy with the columns in reverse order and the same offsets: the
+    /// image vanilla draws for a lump filed with `flip` set.
+    #[must_use]
+    pub fn mirrored(&self) -> Self {
+        let h = usize::from(self.height);
+        let mut pixels = Vec::with_capacity(self.pixels.len());
+        for col in self.pixels.chunks_exact(h.max(1)).rev() {
+            pixels.extend_from_slice(col);
+        }
+        Self {
+            width: self.width,
+            height: self.height,
+            left_offset: self.left_offset,
+            top_offset: self.top_offset,
+            pixels,
         }
     }
 }
@@ -1811,6 +1857,61 @@ mod tests {
         let frame = cache.get(b"PISGA0\0\0");
         assert!(frame.is_some(), "PISGA0 should be in cache");
         assert_eq!(frame.expect("value must exist in test").pixels[0], Some(7));
+    }
+
+    /// A 2x1 picture: column 0 is `left`, column 1 is `right`; offsets (1, 0).
+    fn two_column_picture(left: u8, right: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1i16.to_le_bytes());
+        out.extend_from_slice(&0i16.to_le_bytes());
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&22u32.to_le_bytes());
+        for colour in [left, right] {
+            out.extend_from_slice(&[0, 1, 0, colour, 0, 0xFF]);
+        }
+        out
+    }
+
+    #[test]
+    fn double_rotation_lumps_are_filed_under_both_rotations() {
+        // SARGA2A8: frame A rotation 2, and rotation 8 drawn mirrored.
+        let pic = two_column_picture(3, 4);
+        let wad_bytes = wad_with_lumps(&[("S_START", &[]), ("SARGA2A8", &pic), ("S_END", &[])]);
+        let wad = doom_wad::WadFile::parse(wad_bytes).expect("wad parse");
+        let cache = SpriteCache::load(&wad);
+        assert_eq!(cache.len(), 3);
+        let direct = cache.get(b"SARGA2\0\0").expect("first half");
+        assert_eq!(direct.pixels, vec![Some(3), Some(4)]);
+        let mirrored = cache.get(b"SARGA8\0\0").expect("second half");
+        assert_eq!(mirrored.pixels, vec![Some(4), Some(3)]);
+        assert_eq!(mirrored.left_offset, 1, "offsets are kept, as vanilla");
+        assert!(cache.get(b"SARGA2A8").is_some());
+        // The per-rotation lookup now finds every rotation without a fallback.
+        let (f, flip) = cache.get_frame("SARG", 0, 8).expect("rotation 8");
+        assert!(!flip);
+        assert_eq!(f.pixels, vec![Some(4), Some(3)]);
+    }
+
+    #[test]
+    fn mirrored_reverses_columns_of_taller_frames() {
+        let frame = SpriteFrame {
+            width: 3,
+            height: 2,
+            left_offset: 5,
+            top_offset: 6,
+            pixels: vec![Some(1), Some(2), None, Some(4), Some(5), Some(6)],
+        };
+        let m = frame.mirrored();
+        assert_eq!(
+            m.pixels,
+            vec![Some(5), Some(6), None, Some(4), Some(1), Some(2)]
+        );
+        assert_eq!(
+            (m.width, m.height, m.left_offset, m.top_offset),
+            (3, 2, 5, 6)
+        );
     }
 
     #[test]
