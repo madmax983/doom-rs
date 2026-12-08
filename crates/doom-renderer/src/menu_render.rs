@@ -285,8 +285,9 @@ const OPTIONS_LAYOUT: MenuLayout = MenuLayout {
     title_x: 108,
     title_y: 15,
     items_x: 60,
-    item_patches: &["M_MESSG", "M_DETAIL", "M_SCRNSZ", "M_MSENS", "M_SVOL"],
-    item_ys: &[37, 53, 69, 85, 101],
+    // End Game, Sound Volume, Music Volume, Controls (no patch).
+    item_patches: &["M_ENDGAM", "M_SFXVOL", "M_MUSVOL"],
+    item_ys: &[37, 53, 69, 85],
 };
 
 const LOAD_LAYOUT: MenuLayout = MenuLayout {
@@ -329,7 +330,8 @@ pub fn draw_menu_wad(
     wad: &WadStack,
     font: &BitmapFont,
 ) {
-    if !menu.is_active() {
+    // A message box replaces the menu (drawn by `draw_menu_message`).
+    if !menu.is_active() || menu.message().is_some() {
         return;
     }
 
@@ -911,6 +913,7 @@ mod tests {
         let mut fb = Framebuffer::new();
         let mut menu = GameMenu::new(doom_game::menu::GameVersion::Doom1);
         menu.open();
+        menu.set_game_status(true, true);
         // Navigate: cursor=3 → Save Game.
         for _ in 0..3 {
             menu.move_down();

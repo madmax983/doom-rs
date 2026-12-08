@@ -260,6 +260,12 @@ pub trait DoomApp {
         0
     }
 
+    /// Whether the app has asked to exit (vanilla `I_Quit` after the quit
+    /// message). Checked after every batch of tics. Default: never.
+    fn wants_quit(&self) -> bool {
+        false
+    }
+
     /// Called once per rendered frame after the frame has been dispatched to the
     /// blit thread, with timing data for that frame:
     ///
@@ -715,6 +721,9 @@ impl DoomEventLoop {
                 self.drain_ready_tics(app);
             }
             self.last_tick_us = t0.elapsed().as_micros() as u64;
+            if app.wants_quit() {
+                self.is_running = false;
+            }
 
             // ── Render ───────────────────────────────────────────────────────
             let t1 = Instant::now();
@@ -1089,6 +1098,12 @@ mod tests {
             self.ticks += 1;
         }
         fn render(&mut self, _fb: &mut Framebuffer) {}
+    }
+
+    #[test]
+    fn apps_do_not_ask_to_quit_by_default() {
+        let app = CountingApp { ticks: 0 };
+        assert!(!app.wants_quit());
     }
 
     #[test]

@@ -109,6 +109,10 @@ impl DoomApp for DemoRecordingWrapper {
     fn active_palette(&self) -> usize {
         self.inner.active_palette()
     }
+
+    fn wants_quit(&self) -> bool {
+        self.inner.wants_quit()
+    }
 }
 
 impl Drop for DemoRecordingWrapper {
@@ -225,6 +229,10 @@ impl DoomApp for DemoPlaybackApp {
 
     fn active_palette(&self) -> usize {
         self.inner.active_palette()
+    }
+
+    fn wants_quit(&self) -> bool {
+        self.inner.wants_quit()
     }
 }
 

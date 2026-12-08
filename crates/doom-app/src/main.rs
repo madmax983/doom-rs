@@ -53,8 +53,8 @@ use doom_renderer::{
     ActorRenderInfo, AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
     IntermissionRenderer, PLAYER_HEIGHT, PaletteFlash, PaletteLut, PatchCache, RenderOut,
     SpriteCache, SpriteClip, TextureCache, WadFont, WeaponAnimState, WeaponTransition,
-    draw_automap_ex, draw_finale, draw_intermission, draw_intermission_wad, draw_menu_wad,
-    draw_status_bar_wad, draw_title_screen_wad, draw_weapon_animated_with_override,
+    draw_automap_ex, draw_finale, draw_intermission, draw_intermission_wad, draw_menu_message,
+    draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad, draw_weapon_animated_with_override,
     render_actors_with_masked_and_fixed_colormap_ex, render_flag_from_state,
     render_level_with_view_height_and_extra_light_and_fixed_colormap, thing_sprite_prefix,
 };
@@ -66,6 +66,9 @@ use doom_wad::WadStack;
 
 #[cfg(test)]
 use doom_renderer::SwitchList;
+
+#[cfg(test)]
+mod menu_message_tests;
 
 use audio_system::{AudioSystem, music_lump_for_map, sound_request_sfx};
 use doom_audio::{GenmidiBank, MidiPlayer, MusScore, SfxEmitter, SfxPriority, compute_spatial};
@@ -417,12 +420,33 @@ pub(crate) struct DoomGame {
     cogmind_state: cogmind::CogmindState,
     /// The Ultimate Doom shows `CREDIT` after episode 1 instead of `HELP2`.
     finale_ultimate: bool,
+    /// Tics left before exiting after the player confirmed Quit (vanilla
+    /// plays the quit sound, then `I_WaitVBL(105)`).
+    quit_countdown: Option<u32>,
+    /// Set once the quit countdown runs out; the event loop then exits.
+    quit_requested: bool,
 }
 
 const DEAD_PLAYER_VIEW_HEIGHT: i32 = 6;
 
 /// The first map of a new game (`G_InitNew`): MAP01 for Doom II, otherwise
 /// the chosen episode's first map.
+/// The key a message box sees this tic: Escape, a typed character (`y`,
+/// `n`, space or anything else), or any other menu key as "other".
+const fn menu_message_key(input: &TicInput) -> Option<doom_game::menu::MenuKey> {
+    use doom_game::menu::MenuKey;
+    if input.escape_pressed {
+        return Some(MenuKey::Escape);
+    }
+    if let Some(ch) = input.console_char {
+        return Some(MenuKey::from_char(ch));
+    }
+    if input.menu_select || input.menu_left || input.menu_right {
+        return Some(MenuKey::Other);
+    }
+    None
+}
+
 const fn new_game_map(doom2: bool, episode: u8) -> doom_game::MapId {
     if doom2 {
         doom_game::MapId::doom2(1)
@@ -587,6 +611,8 @@ impl DoomGame {
             weapon_anim: WeaponAnimState::new(),
             cogmind_state: cogmind::CogmindState::new(),
             finale_ultimate: false,
+            quit_countdown: None,
+            quit_requested: false,
         };
 
         game.reset_weapon_anim();
@@ -693,6 +719,9 @@ impl DoomGame {
     /// the finale, as it pauses single-player games.
     fn tick_finale(&mut self, input: &TicInput, transition_pressed: bool) {
         self.menu.tick();
+        if self.route_menu_message(input) {
+            return;
+        }
         if input.escape_pressed && !self.console.visible {
             if self.menu.is_active() {
                 self.menu.close();
@@ -756,15 +785,7 @@ impl DoomGame {
                 doom_game::finale::FinaleAudio::Music(lump) => {
                     let _ = self.start_music_lump(lump);
                 }
-                doom_game::finale::FinaleAudio::Sfx(lump) => {
-                    if let (Some(audio), Some(&id)) = (
-                        &self.audio,
-                        self.sfx_lookup
-                            .get(&doom_wad::lump::LumpName::from_str(lump)),
-                    ) {
-                        audio.play_sfx(id, SfxPriority::High, 1.0, 0.0, None);
-                    }
-                }
+                doom_game::finale::FinaleAudio::Sfx(lump) => self.play_ui_sound(lump),
             }
         }
     }
@@ -813,15 +834,14 @@ impl DoomGame {
                     .start_new_game(Self::map_id_from_level_name(self.gs.level_name.as_str()));
                 self.start_level_music();
             }
-            doom_game::menu::MenuResult::EpisodeLocked => {
-                let msg = doom_game::menu::SHAREWARE_EPISODE_MESSAGE.replace("\n\n", " ");
-                self.hud_messages.push(msg.clone(), 105);
-                self.console.print(msg);
+            doom_game::menu::MenuResult::Quit { sound } => {
+                // `M_QuitResponse`: quit sound, a short wait, then `I_Quit`.
+                self.play_ui_sound(sound);
+                self.quit_countdown = Some(doom_game::menu::message::QUIT_DELAY_TICS);
             }
-            doom_game::menu::MenuResult::Quit => {
-                // Can't stop the event loop from here; just close the menu.
-                self.menu.close();
-                self.title_screen = None;
+            doom_game::menu::MenuResult::EndGame => self.start_title(),
+            doom_game::menu::MenuResult::Refused => {
+                self.play_ui_sound(doom_game::menu::message::REFUSED_SOUND);
             }
             doom_game::menu::MenuResult::LoadGame(slot) => {
                 let path = format!("doom_save_{slot}.bin");
@@ -872,8 +892,82 @@ impl DoomGame {
                     audio.set_music_volume(v);
                 }
             }
-            doom_game::menu::MenuResult::PageChange => {}
+            doom_game::menu::MenuResult::PageChange | doom_game::menu::MenuResult::MessageShown => {
+            }
         }
+    }
+
+    /// Play a menu sound (no origin, full volume) by lump name.
+    fn play_ui_sound(&self, lump: &str) {
+        if let (Some(audio), Some(&id)) = (
+            &self.audio,
+            self.sfx_lookup
+                .get(&doom_wad::lump::LumpName::from_str(lump)),
+        ) {
+            audio.play_sfx(id, SfxPriority::High, 1.0, 0.0, None);
+        }
+    }
+
+    /// `D_StartTitle` after End Game: drop the game and show the title
+    /// screen with the menu closed (any key opens it again).
+    fn start_title(&mut self) {
+        self.menu.close();
+        self.intermission_renderer = None;
+        self.title_screen = Some(TitleScreen::new());
+        self.phase_controller = GamePhaseController::new_at_title();
+        self.start_title_music();
+    }
+
+    /// Tell the menu whether Save Game and End Game apply: a game the
+    /// player started (`usergame`) and whether it is in a level.
+    const fn update_menu_game_status(&mut self) {
+        let usergame = self.title_screen.is_none();
+        let in_level = usergame && matches!(self.phase_controller.phase(), GamePhase::Playing);
+        self.menu.set_game_status(usergame, in_level);
+    }
+
+    /// The message-box half of `M_Responder`. Returns `true` while a box
+    /// is up, so the caller skips the rest of its input handling.
+    fn route_menu_message(&mut self, input: &TicInput) -> bool {
+        if self.menu.message().is_none() {
+            return false;
+        }
+        if let Some(key) = menu_message_key(input) {
+            if let doom_game::menu::MessageKeyOutcome::Dismissed(result) =
+                self.menu.message_key(key)
+            {
+                self.play_ui_sound(doom_game::menu::message::MESSAGE_DISMISS_SOUND);
+                if let Some(result) = result {
+                    self.handle_menu_result(result);
+                }
+            }
+        }
+        true
+    }
+
+    /// Count down to exit after a confirmed Quit.
+    const fn tick_quit_countdown(&mut self) {
+        match self.quit_countdown {
+            Some(0) => self.quit_requested = true,
+            Some(n) => self.quit_countdown = Some(n - 1),
+            None => {}
+        }
+    }
+
+    /// Draw the menu, or the message box that replaces it.
+    fn draw_menu_overlay(&mut self, fb: &mut Framebuffer) {
+        if let Some(font) = self.wad_font.as_ref() {
+            if draw_menu_message(fb, &self.menu, font) {
+                return;
+            }
+        }
+        draw_menu_wad(
+            fb,
+            &self.menu,
+            &mut self.patch_cache,
+            &self.wad_stack,
+            &self.bitmap_font,
+        );
     }
 
     /// Apply config-file volumes (0–15) to the menu state and audio system.
@@ -1311,8 +1405,14 @@ impl DoomGame {
 }
 
 impl DoomApp for DoomGame {
+    fn wants_quit(&self) -> bool {
+        self.quit_requested
+    }
+
     fn tick(&mut self, input: TicInput) {
         let transition_pressed = self.transition_input_pressed(&input);
+        self.tick_quit_countdown();
+        self.update_menu_game_status();
 
         // --- Title screen mode ---
         // While the title screen is showing, route input to the menu and skip
@@ -1320,6 +1420,16 @@ impl DoomApp for DoomGame {
         if let Some(ref mut ts) = self.title_screen {
             ts.tick();
             self.menu.tick();
+            if self.route_menu_message(&input) {
+                return;
+            }
+            // Vanilla `G_Responder`: on the title screen any key opens the menu.
+            if !self.menu.is_active() {
+                if menu_message_key(&input).is_some() || input.menu_up || input.menu_down {
+                    self.menu.open();
+                }
+                return;
+            }
 
             // Edge-triggered navigation: Up/Down arrows, Escape = back.
             if input.menu_up {
@@ -1383,6 +1493,9 @@ impl DoomApp for DoomGame {
 
         // Tick menu skull animation each tic regardless of menu state.
         self.menu.tick();
+        if self.route_menu_message(&input) {
+            return;
+        }
 
         // Handle console / cheat input before forwarding movement to the
         // game simulation.
@@ -1612,13 +1725,7 @@ impl DoomApp for DoomGame {
                 &self.wad_stack,
                 &self.bitmap_font,
             );
-            draw_menu_wad(
-                fb,
-                &self.menu,
-                &mut self.patch_cache,
-                &self.wad_stack,
-                &self.bitmap_font,
-            );
+            self.draw_menu_overlay(fb);
             return;
         }
 
@@ -1652,13 +1759,7 @@ impl DoomApp for DoomGame {
                     ultimate: self.finale_ultimate,
                 };
                 draw_finale(fb, &mut assets, finale);
-                draw_menu_wad(
-                    fb,
-                    &self.menu,
-                    &mut self.patch_cache,
-                    &self.wad_stack,
-                    &self.bitmap_font,
-                );
+                self.draw_menu_overlay(fb);
                 return;
             }
             GamePhase::TitleScreen => {
@@ -1832,13 +1933,7 @@ impl DoomApp for DoomGame {
         }
 
         // Draw menu overlay on top of the game view (no-op when menu is not active).
-        draw_menu_wad(
-            fb,
-            &self.menu,
-            &mut self.patch_cache,
-            &self.wad_stack,
-            &self.bitmap_font,
-        );
+        self.draw_menu_overlay(fb);
 
         // Draw console overlay on top of everything (highest priority).
         if self.console.visible {
@@ -5282,13 +5377,10 @@ mod tests {
         assert_eq!(game.menu.items().len(), 3);
         game.menu.move_down();
         let result = game.menu.select();
-        assert_eq!(result, Some(MenuResult::EpisodeLocked));
-        game.handle_menu_result(MenuResult::EpisodeLocked);
-        assert_eq!(game.menu.page(), MenuPage::Episode);
-        assert!(
-            game.hud_messages.active_messages()[0]
-                .text()
-                .starts_with("this is the shareware version")
+        assert_eq!(result, Some(MenuResult::MessageShown));
+        assert_eq!(
+            game.menu.message(),
+            Some(doom_game::menu::SHAREWARE_EPISODE_MESSAGE)
         );
     }
 
