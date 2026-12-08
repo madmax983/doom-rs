@@ -93,7 +93,7 @@ pub struct MenuItem {
 pub enum MenuResult {
     /// Start a new game with the given episode and skill.
     StartGame {
-        /// Episode index (0-3).
+        /// Episode number (1-4; always 1 for Doom II).
         episode: u8,
         /// Skill level index (0-4).
         skill: u8,
@@ -110,6 +110,9 @@ pub enum MenuResult {
     SfxVolumeChanged(u8),
     /// Music volume slider moved; payload is the new value (0–15).
     MusicVolumeChanged(u8),
+    /// A shareware player picked an episode the IWAD does not have; the
+    /// caller shows [`SHAREWARE_EPISODE_MESSAGE`].
+    EpisodeLocked,
 }
 
 // ---------------------------------------------------------------------------
@@ -190,7 +193,21 @@ static EPISODE_ITEMS: &[MenuItem] = &[
         action: MenuAction::SelectEpisode(3),
         enabled: true,
     },
+    MenuItem {
+        label: "Thy Flesh Consumed",
+        action: MenuAction::SelectEpisode(4),
+        enabled: true,
+    },
 ];
+
+/// Episodes listed on the episode page: three, or four for The Ultimate
+/// Doom (vanilla `EpiDef.numitems`).
+const DEFAULT_EPISODES_LISTED: u8 = 3;
+
+/// The message vanilla shows when shareware players pick episode 2 or 3
+/// (`SWSTRING`).
+pub const SHAREWARE_EPISODE_MESSAGE: &str =
+    "this is the shareware version of doom.\n\nyou need to order the entire trilogy.";
 
 static SKILL_ITEMS: &[MenuItem] = &[
     MenuItem {
@@ -326,6 +343,10 @@ pub struct GameMenu {
     selected_episode: u8,
     /// Whether this is a Doom 2 game (skips episode selection).
     is_doom2: bool,
+    /// Episodes listed on the episode page (3, or 4 for The Ultimate Doom).
+    episodes_listed: u8,
+    /// Episodes the IWAD can start (1 for shareware).
+    episodes_playable: u8,
     /// Skull cursor animation tic (toggles between two frames).
     skull_tic: u32,
     /// SFX volume (0–15, vanilla scale).  Mirrors the `sfx_volume` config key.
@@ -344,10 +365,30 @@ impl GameMenu {
             cursor: 0,
             selected_episode: 1,
             is_doom2: game_version == GameVersion::Doom2,
+            episodes_listed: DEFAULT_EPISODES_LISTED,
+            episodes_playable: DEFAULT_EPISODES_LISTED,
             skull_tic: 0,
             sfx_volume: 8,
             music_volume: 8,
         }
+    }
+
+    /// Set how many episodes the IWAD has (vanilla `gamemode`): shareware
+    /// lists three but can only start the first, registered has three and
+    /// The Ultimate Doom four. Values are clamped to 1..=4.
+    pub fn set_episodes(&mut self, available: u8) {
+        let available = available.clamp(1, 4);
+        self.episodes_listed = available.max(DEFAULT_EPISODES_LISTED);
+        self.episodes_playable = available;
+        if self.page == MenuPage::Episode {
+            self.cursor = self.cursor.min(usize::from(self.episodes_listed) - 1);
+        }
+    }
+
+    /// Whether this menu is the Doom II one (no episode page).
+    #[must_use]
+    pub const fn is_doom2(&self) -> bool {
+        self.is_doom2
     }
 
     /// Current SFX volume (0–15).
@@ -455,7 +496,7 @@ impl GameMenu {
                     MAIN_ITEMS_DOOM1
                 }
             }
-            MenuPage::Episode => EPISODE_ITEMS,
+            MenuPage::Episode => &EPISODE_ITEMS[..usize::from(self.episodes_listed)],
             MenuPage::Skill => SKILL_ITEMS,
             MenuPage::Load => LOAD_ITEMS,
             MenuPage::Save => SAVE_ITEMS,
@@ -505,6 +546,9 @@ impl GameMenu {
                 self.page = page;
                 self.cursor = 0;
                 Some(MenuResult::PageChange)
+            }
+            MenuAction::SelectEpisode(ep) if ep > self.episodes_playable => {
+                Some(MenuResult::EpisodeLocked)
             }
             MenuAction::SelectEpisode(ep) => {
                 self.selected_episode = ep;
@@ -1480,5 +1524,52 @@ mod tests {
         }
         assert_eq!(ts.phase(), TitlePhase::Demo(1));
         assert_eq!(ts.tic(), 1000);
+    }
+
+    #[test]
+    fn ultimate_lists_four_episodes() {
+        let mut menu = GameMenu::new(GameVersion::Doom1);
+        menu.open();
+        assert_eq!(EPISODE_ITEMS.len(), 4);
+        menu.select(); // -> Episode
+        assert_eq!(menu.items().len(), 3, "registered default");
+        menu.set_episodes(4);
+        assert_eq!(menu.items().len(), 4);
+        menu.move_up(); // wraps to the last item
+        assert_eq!(menu.items()[menu.cursor()].label, "Thy Flesh Consumed");
+        menu.select(); // SelectEpisode(4) -> Skill
+        assert_eq!(menu.page(), MenuPage::Skill);
+        let result = menu.select();
+        assert_eq!(
+            result,
+            Some(MenuResult::StartGame {
+                episode: 4,
+                skill: 0
+            })
+        );
+        // Shrinking the list keeps the cursor on a listed item.
+        menu.back();
+        assert_eq!(menu.page(), MenuPage::Episode);
+        menu.move_up();
+        menu.set_episodes(3);
+        assert!(menu.cursor() < 3);
+    }
+
+    #[test]
+    fn shareware_locks_episodes_two_and_three() {
+        let mut menu = GameMenu::new(GameVersion::Doom1);
+        menu.set_episodes(1);
+        menu.open();
+        menu.select(); // -> Episode
+        assert_eq!(menu.items().len(), 3);
+        menu.move_down();
+        assert_eq!(menu.select(), Some(MenuResult::EpisodeLocked));
+        assert_eq!(menu.page(), MenuPage::Episode);
+        menu.move_up();
+        menu.select();
+        assert_eq!(menu.page(), MenuPage::Skill);
+        assert!(!menu.is_doom2());
+        menu.set_episodes(0);
+        menu.set_episodes(9);
     }
 }
