@@ -115,6 +115,13 @@ pub struct GameState {
     /// any caller that never freezes the boundary.
     pub thinker_setup_boundary: u32,
 
+    /// Use the Ultimate Doom (`exe_ultimate`+) `A_BossDeath` rules, where each
+    /// episode's exit only reacts to that episode's own boss. Chocolate Doom
+    /// selects these for the Ultimate (4-episode) IWAD; earlier executables
+    /// let any `ExM8` boss end the level. The app sets this from the detected
+    /// game mode; it defaults to `false` (the Doom 1.9 rules).
+    pub ultimate_boss_rules: bool,
+
     // --- Boss Brain (Icon of Sin) ---
     /// Set `true` once the Boss Brain's see state fires; cubes only
     /// start spawning after this flag is set.
@@ -161,6 +168,7 @@ impl GameState {
             seen_lines: Vec::new(),
             skill: Skill::Medium,
             thinker_setup_boundary: u32::MAX,
+            ultimate_boss_rules: false,
             brain_awake: false,
             brain_targets: Vec::new(),
             brain_target_index: 0,

@@ -1,4 +1,5 @@
-//! Verus proofs for the deterministic Doom RNG.
+//! Verus proofs for the deterministic Doom RNG and the monster code pointers
+//! in `monster_attacks.rs`.
 //!
 //! These proofs are verified with the Verus verifier, NOT `rustc`. Run
 //! `verus --crate-type lib crates/doom-game/src/proofs.rs` to verify (the
@@ -7,7 +8,11 @@
 //! They are about the *shape* of the real code in `random.rs` / `state.rs`:
 //! - `DoomRng::next_byte` advances `self.index = (self.index + 1) & 255` and
 //!   reads `RNG_TABLE[index]` (a 256-entry `[u8; 256]` table);
-//! - `GameState::p_subrandom` returns `p_random() as i32 - p_random() as i32`.
+//! - `GameState::p_subrandom` returns `p_random() as i32 - p_random() as i32`;
+//! - `monster_attacks::steer_toward` turns a revenant missile by at most
+//!   `TRACEANGLE` per adjustment;
+//! - `monster_attacks::a_pain_shoot_skull` refuses to spawn above 20 souls;
+//! - `monster_attacks::boss_death_effect` gates the boss-death specials.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -88,6 +93,207 @@ proof fn lemma_rng_deterministic(t: Seq<u8>, i: u32, j: u32)
 proof fn lemma_p_subrandom_range(a: u8, b: u8)
     ensures
         -255 <= (a as int) - (b as int) <= 255,
+{
+}
+
+// ---------------------------------------------------------------------------
+// monster_attacks.rs: A_Tracer steering
+// ---------------------------------------------------------------------------
+
+/// `TRACEANGLE` (`0x0c000000`).
+pub open spec fn traceangle() -> u32 {
+    0x0c00_0000u32
+}
+
+/// Models `monster_attacks::steer_toward` on wrapping `u32` BAM angles.
+pub open spec fn steer_toward_spec(angle: u32, exact: u32) -> u32 {
+    if exact == angle {
+        angle
+    } else if sub(exact, angle) > 0x8000_0000u32 {
+        if sub(exact, sub(angle, 0x0c00_0000u32)) < 0x8000_0000u32 {
+            exact
+        } else {
+            sub(angle, 0x0c00_0000u32)
+        }
+    } else {
+        if sub(exact, add(angle, 0x0c00_0000u32)) > 0x8000_0000u32 {
+            exact
+        } else {
+            add(angle, 0x0c00_0000u32)
+        }
+    }
+}
+
+/// A revenant missile on course stays on course.
+proof fn lemma_steer_fixed_point(angle: u32)
+    ensures
+        steer_toward_spec(angle, angle) == angle,
+{
+}
+
+/// `A_Tracer` never turns by more than `TRACEANGLE` in either direction:
+/// the new heading is within `TRACEANGLE` of the old one, measured the short
+/// way round the circle. This is what keeps homing missiles dodgeable.
+proof fn lemma_steer_turn_bounded(angle: u32, exact: u32)
+    ensures
+        sub(steer_toward_spec(angle, exact), angle) <= 0x0c00_0000u32
+            || sub(angle, steer_toward_spec(angle, exact)) <= 0x0c00_0000u32,
+{
+    assert(
+        sub(exact, angle) > 0x8000_0000u32 && sub(exact, sub(angle, 0x0c00_0000u32)) < 0x8000_0000u32
+            ==> sub(angle, exact) <= 0x0c00_0000u32
+    ) by (bit_vector);
+    assert(sub(angle, sub(angle, 0x0c00_0000u32)) == 0x0c00_0000u32) by (bit_vector);
+    assert(
+        exact != angle && sub(exact, angle) <= 0x8000_0000u32
+            && sub(exact, add(angle, 0x0c00_0000u32)) > 0x8000_0000u32
+            ==> sub(exact, angle) <= 0x0c00_0000u32
+    ) by (bit_vector);
+    assert(sub(add(angle, 0x0c00_0000u32), angle) == 0x0c00_0000u32) by (bit_vector);
+}
+
+/// When the target bearing is within one step, the missile snaps exactly onto
+/// it rather than overshooting and oscillating.
+proof fn lemma_steer_snaps_when_close(angle: u32, exact: u32)
+    requires
+        sub(exact, angle) <= 0x0c00_0000u32 || sub(angle, exact) <= 0x0c00_0000u32,
+    ensures
+        steer_toward_spec(angle, exact) == exact,
+{
+    assert(
+        exact != angle && sub(exact, angle) > 0x8000_0000u32 && sub(angle, exact) <= 0x0c00_0000u32
+            ==> sub(exact, sub(angle, 0x0c00_0000u32)) < 0x8000_0000u32
+    ) by (bit_vector);
+    assert(
+        exact != angle && sub(exact, angle) <= 0x8000_0000u32 && sub(exact, angle) <= 0x0c00_0000u32
+            ==> sub(exact, add(angle, 0x0c00_0000u32)) > 0x8000_0000u32
+    ) by (bit_vector);
+    assert(
+        exact != angle && sub(exact, angle) <= 0x8000_0000u32 && sub(angle, exact) <= 0x0c00_0000u32
+            ==> sub(exact, angle) >= 0xf400_0000u32
+    ) by (bit_vector);
+}
+
+// ---------------------------------------------------------------------------
+// monster_attacks.rs: A_PainShootSkull lost-soul cap
+// ---------------------------------------------------------------------------
+
+/// Models one `A_PainShootSkull` call on the lost-soul count: vanilla bails
+/// when `count > 20`, otherwise one soul is added.
+pub open spec fn pain_shoot_count(count: nat) -> nat {
+    if count > 20 {
+        count
+    } else {
+        count + 1
+    }
+}
+
+/// Pain elementals alone can never push a level past 21 lost souls: the
+/// bound is preserved by every `A_PainAttack` and each of the three
+/// `A_PainDie` spits.
+proof fn lemma_lost_soul_cap_preserved(count: nat)
+    requires
+        count <= 21,
+    ensures
+        pain_shoot_count(count) <= 21,
+        pain_shoot_count(pain_shoot_count(pain_shoot_count(count))) <= 21,
+{
+}
+
+// ---------------------------------------------------------------------------
+// monster_attacks.rs: A_BossDeath gating
+// ---------------------------------------------------------------------------
+
+/// `MobjKind` discriminants used by the boss rules.
+pub open spec fn k_baron() -> u8 { 8 }
+pub open spec fn k_baby() -> u8 { 10 }
+pub open spec fn k_fatso() -> u8 { 13 }
+pub open spec fn k_spider() -> u8 { 15 }
+pub open spec fn k_cyber() -> u8 { 16 }
+
+/// `BossDeathEffect` as codes: 0 None, 1 LowerFloor666, 2 RaiseFloor667,
+/// 3 BlazeOpenDoor666, 4 ExitLevel.
+pub open spec fn boss_death_effect_spec(
+    commercial: bool,
+    ultimate: bool,
+    episode: u8,
+    map: u8,
+    kind: u8,
+) -> u8 {
+    if commercial {
+        if map == 7 && kind == k_fatso() {
+            1
+        } else if map == 7 && kind == k_baby() {
+            2
+        } else {
+            0
+        }
+    } else {
+        let boss_end = if ultimate {
+            if episode == 1 {
+                map == 8 && kind == k_baron()
+            } else if episode == 2 {
+                map == 8 && kind == k_cyber()
+            } else if episode == 3 {
+                map == 8 && kind == k_spider()
+            } else if episode == 4 {
+                (map == 6 && kind == k_cyber()) || (map == 8 && kind == k_spider())
+            } else {
+                map == 8
+            }
+        } else {
+            map == 8 && !(kind == k_baron() && episode != 1)
+        };
+        if !boss_end {
+            0
+        } else if episode == 1 || (episode == 4 && map == 8) {
+            1
+        } else if episode == 4 && map == 6 {
+            3
+        } else {
+            4
+        }
+    }
+}
+
+/// Doom II only reacts on MAP07, and only to mancubi and arachnotrons.
+proof fn lemma_boss_doom2_only_map07(ultimate: bool, episode: u8, map: u8, kind: u8)
+    ensures
+        boss_death_effect_spec(true, ultimate, episode, map, kind) != 0 ==> map == 7
+            && (kind == k_fatso() || kind == k_baby()),
+{
+}
+
+/// Before Ultimate Doom every boss special is on a map-8 level, and a stray
+/// baron outside episode 1 never ends the level.
+proof fn lemma_boss_pre_ultimate_map8(episode: u8, map: u8, kind: u8)
+    ensures
+        boss_death_effect_spec(false, false, episode, map, kind) != 0 ==> map == 8,
+        kind == k_baron() && episode != 1 ==> boss_death_effect_spec(
+            false,
+            false,
+            episode,
+            map,
+            kind,
+        ) == 0,
+{
+}
+
+/// Under the Ultimate rules the shorter E2M8/E3M8 boss fights only end when
+/// that episode's own boss dies (the fix for the baron-on-E2M8 exploit).
+proof fn lemma_boss_ultimate_own_boss_only(map: u8, kind: u8)
+    ensures
+        boss_death_effect_spec(false, true, 2, map, kind) != 0 ==> kind == k_cyber(),
+        boss_death_effect_spec(false, true, 3, map, kind) != 0 ==> kind == k_spider(),
+        boss_death_effect_spec(false, true, 1, map, kind) != 0 ==> kind == k_baron(),
+{
+}
+
+/// The E4M6 blazing door is reachable only under the Ultimate rules.
+proof fn lemma_boss_e4m6_door_is_ultimate_only(commercial: bool, ultimate: bool, kind: u8)
+    ensures
+        boss_death_effect_spec(commercial, ultimate, 4, 6, kind) == 3 ==> ultimate && !commercial
+            && kind == k_cyber(),
 {
 }
 

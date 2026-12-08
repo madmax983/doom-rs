@@ -156,12 +156,43 @@ pub enum Action {
     /// `xdeathstate` chain (this action) instead of the normal `deathstate`
     /// chain, so it must not advance the shared RNG stream.
     XScream = 56,
+    /// `A_Pain`: play the actor's pain sound.
+    Pain = 57,
+    /// `A_SkelWhoosh`: revenant punch wind-up sound.
+    SkelWhoosh = 58,
+    /// `A_SkelFist`: revenant melee punch.
+    SkelFist = 59,
+    /// `A_FatRaise`: mancubus attack wind-up.
+    FatRaise = 60,
+    /// `A_BossDeath`: open the exit / end the level when the last boss dies.
+    BossDeath = 61,
+    /// `A_CPosRefire`: chaingunner keeps firing while the target is visible.
+    CposRefire = 62,
+    /// `A_Metal`: cyberdemon / spider footstep, then `A_Chase`.
+    Metal = 63,
+    /// `A_SpidRefire`: spider / arachnotron keep firing while the target is visible.
+    SpidRefire = 64,
+    /// `A_BabyMetal`: arachnotron footstep, then `A_Chase`.
+    BabyMetal = 65,
+    /// `A_Hoof`: cyberdemon hoof step, then `A_Chase`.
+    Hoof = 66,
+    /// `A_PainDie`: pain elemental death — spits three lost souls.
+    PainDie = 67,
+    /// `A_KeenDie`: open tag 666 when the last Commander Keen dies.
+    KeenDie = 68,
+    /// `A_StartFire`: arch-vile fire ignition sound + `A_Fire`.
+    StartFire = 69,
+    /// `A_FireCrackle`: arch-vile fire crackle sound + `A_Fire`.
+    FireCrackle = 70,
+    /// `A_Tracer`: revenant missile homing + smoke trail.
+    Tracer = 71,
 }
 
 use doom_types::{Bam, Fixed16_16};
 
 use crate::mobj::MobjHandle;
 use crate::mobj::flags;
+use crate::monster_attacks as ma;
 use crate::state::GameState;
 use crate::{mobjinfo, states};
 use doom_types::mobj_kind::MobjKind;
@@ -198,7 +229,7 @@ use doom_types::mobj_kind::MobjKind;
 /// player put a pellet through the Sergeant that had killed him).
 ///
 /// Returns the target handle if it exists (non-NULL and still allocated).
-fn get_existing_target(gs: &GameState, handle: MobjHandle) -> Option<MobjHandle> {
+pub(crate) fn get_existing_target(gs: &GameState, handle: MobjHandle) -> Option<MobjHandle> {
     let mo = gs.mobjslab.get(handle)?;
     if mo.target == MobjHandle::NULL {
         return None;
@@ -260,26 +291,27 @@ pub fn dispatch_action(gs: &mut GameState, handle: MobjHandle, action: u8, level
             Action::TrooAttack => a_troo_attack(gs, handle, level),
             Action::SargAttack => a_sarg_attack(gs, handle, level),
             Action::Fall => a_fall(gs, handle),
-            Action::HeadAttack => a_head_attack(gs, handle),
-            Action::BruisAttack => a_bruis_attack(gs, handle),
+            Action::HeadAttack => ma::a_head_attack(gs, handle, level),
+            Action::BruisAttack => ma::a_bruis_attack(gs, handle, level),
             Action::FaceTarget => a_face_target(gs, handle),
             Action::CposAttack => a_cpos_attack(gs, handle, level),
-            Action::CyberAttack => a_cyber_attack(gs, handle),
-            Action::SkelMissile => a_skel_missile(gs, handle),
-            Action::FatAttack1 => a_fat_attack1(gs, handle),
-            Action::FatAttack2 => a_fat_attack2(gs, handle),
-            Action::FatAttack3 => a_fat_attack3(gs, handle),
-            Action::SkullAttack => a_skull_attack(gs, handle),
-            Action::BspiAttack => a_bspi_attack(gs, handle),
-            Action::SpidAttack => a_spid_attack(gs, handle, level),
-            Action::PainAttack => a_pain_attack(gs, handle),
+            Action::CyberAttack => ma::a_cyber_attack(gs, handle),
+            Action::SkelMissile => ma::a_skel_missile(gs, handle),
+            Action::FatAttack1 => ma::a_fat_attack(gs, handle, ma::FatVolley::First),
+            Action::FatAttack2 => ma::a_fat_attack(gs, handle, ma::FatVolley::Second),
+            Action::FatAttack3 => ma::a_fat_attack(gs, handle, ma::FatVolley::Third),
+            Action::SkullAttack => ma::a_skull_attack(gs, handle),
+            Action::BspiAttack => ma::a_bspi_attack(gs, handle),
+            // Vanilla's spider fires `A_SPosAttack` (S_SPID_ATK2/3).
+            Action::SpidAttack => a_spos_attack(gs, handle, level),
+            Action::PainAttack => ma::a_pain_attack(gs, handle, level),
             Action::Scream => a_scream(gs, handle),
             Action::XScream => a_xscream(gs, handle),
-            Action::VileChase => a_vile_chase(gs, handle, level),
-            Action::VileStart => a_vile_start(gs, handle),
-            Action::VileTarget => a_vile_target(gs, handle),
-            Action::VileAttack => a_vile_attack(gs, handle),
-            Action::Fire => a_fire(gs, handle),
+            Action::VileChase => ma::a_vile_chase(gs, handle, level),
+            Action::VileStart => ma::a_vile_start(gs, handle),
+            Action::VileTarget => ma::a_vile_target(gs, handle, level),
+            Action::VileAttack => ma::a_vile_attack(gs, handle, level),
+            Action::Fire => ma::a_fire(gs, handle, level),
             Action::BrainAwake => a_brain_awake(gs),
             Action::BrainSpit => a_brain_spit(gs, handle),
             Action::SpawnFly => a_spawn_fly(gs, handle),
@@ -287,6 +319,22 @@ pub fn dispatch_action(gs: &mut GameState, handle: MobjHandle, action: u8, level
             Action::BrainScream => a_brain_scream(gs, handle),
             Action::BrainExplode => a_brain_explode(gs, handle),
             Action::Explode => a_explode(gs, handle, level),
+            Action::Pain => ma::a_pain(gs, handle),
+            Action::SkelWhoosh => ma::a_skel_whoosh(gs, handle),
+            Action::SkelFist => ma::a_skel_fist(gs, handle, level),
+            Action::FatRaise => ma::a_fat_raise(gs, handle),
+            Action::BossDeath => ma::a_boss_death(gs, handle, level),
+            Action::CposRefire => ma::a_cpos_refire(gs, handle, level),
+            Action::Metal => ma::a_metal(gs, handle, level),
+            Action::SpidRefire => ma::a_spid_refire(gs, handle, level),
+            Action::BabyMetal => ma::a_baby_metal(gs, handle, level),
+            Action::Hoof => ma::a_hoof(gs, handle, level),
+            Action::PainDie => ma::a_pain_die(gs, handle, level),
+            Action::KeenDie => ma::a_keen_die(gs, handle, level),
+            Action::StartFire => ma::a_start_fire(gs, handle, level),
+            Action::FireCrackle => ma::a_fire_crackle(gs, handle, level),
+            Action::Tracer => ma::a_tracer(gs, handle, level),
+            // Player weapon pointers are dispatched by the psprite code.
             _ => {}
         }
     }
@@ -748,7 +796,7 @@ fn a_look(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
 const fn see_sound_variants(kind: MobjKind) -> u8 {
     match kind {
         // seesound sfx_posit1 / sfx_posit2 -> P_Random()%3
-        MobjKind::Trooper | MobjKind::Sergeant => 3,
+        MobjKind::Trooper | MobjKind::Sergeant | MobjKind::Chaingunner => 3,
         // seesound sfx_bgsit1 -> P_Random()%2
         MobjKind::Imp => 2,
         _ => 0,
@@ -1003,7 +1051,7 @@ pub fn p_new_chase_dir(gs: &mut GameState, handle: MobjHandle, level: Option<&Le
 ///    - Enter `missile_state` and set `MF_JUSTATTACKED`.
 /// 6. Movement: call `P_Move`; if blocked, call `P_NewChaseDir`.
 /// 7. Active sound: randomly play `active_sound` (`p_random` < 3).
-fn a_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
+pub(crate) fn a_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
     let _rng_ctx = crate::random::rng_ctx("A_Chase");
     // --- reactiontime-- (A_Chase top) ---
     {
@@ -1145,7 +1193,11 @@ fn a_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
 
 /// Vanilla `P_CheckMeleeRange` (`p_enemy.c`). No RNG. Uses exact fixed-point
 /// `P_AproxDistance` and the v1.5+ range `MELEERANGE - 20 + target->radius`.
-fn p_check_melee_range(gs: &GameState, handle: MobjHandle, level: Option<&Level>) -> bool {
+pub(crate) fn p_check_melee_range(
+    gs: &GameState,
+    handle: MobjHandle,
+    level: Option<&Level>,
+) -> bool {
     let Some(mo) = gs.mobjslab.get(handle) else {
         return false;
     };
@@ -1172,6 +1224,20 @@ fn p_check_melee_range(gs: &GameState, handle: MobjHandle, level: Option<&Level>
     level.map_or_else(
         || p_check_sight_local(gs, handle, target, None),
         |lv| crate::sight::p_check_sight(gs, lv, handle, target),
+    )
+}
+
+/// `P_CheckSight(a, b)` against the level when one is loaded, falling back to
+/// the coarse REJECT/distance check used by level-less unit tests.
+pub(crate) fn sight_or_local(
+    gs: &GameState,
+    a: MobjHandle,
+    b: MobjHandle,
+    level: Option<&Level>,
+) -> bool {
+    level.map_or_else(
+        || p_check_sight_local(gs, a, b, None),
+        |lv| crate::sight::p_check_sight(gs, lv, a, b),
     )
 }
 
@@ -1261,7 +1327,7 @@ fn set_mobj_state(gs: &mut GameState, handle: MobjHandle, state: crate::mobj::St
 ///
 /// Computes the angle from the monster's position to the target using
 /// a proper integer `atan2` approximation, yielding a full 32-bit BAM angle.
-fn a_face_target(gs: &mut GameState, handle: MobjHandle) {
+pub(crate) fn a_face_target(gs: &mut GameState, handle: MobjHandle) {
     let _rng_ctx = crate::random::rng_ctx("A_FaceTarget");
     let Some(mo) = gs.mobjslab.get(handle) else {
         return;
@@ -1328,7 +1394,7 @@ fn bam_from_xy(dx: i32, dy: i32) -> Bam {
 /// Called on the first death-state frame.  Clears `MF_SOLID` and
 /// `MF_COUNTKILL` so corpses no longer block movement and are no longer
 /// tallied in the kill count again.
-fn a_fall(gs: &mut GameState, handle: MobjHandle) {
+pub(crate) fn a_fall(gs: &mut GameState, handle: MobjHandle) {
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
         mo.flags &= !(crate::mobj::flags::MF_SOLID | crate::mobj::flags::MF_COUNTKILL);
     }
@@ -1361,7 +1427,8 @@ fn a_scream(gs: &mut GameState, handle: MobjHandle) {
         // sfx_podth1/2/3 -> P_Random()%3
         //   Trooper  = MT_POSSESSED (sfx_podth1)
         //   Sergeant = MT_SHOTGUY   (sfx_podth2)
-        Some(MobjKind::Trooper | MobjKind::Sergeant) => 3,
+        //   Chaingunner = MT_CHAINGUY (sfx_podth2)
+        Some(MobjKind::Trooper | MobjKind::Sergeant | MobjKind::Chaingunner) => 3,
         // sfx_bgdth1/2 -> P_Random()%2
         //   Imp = MT_TROOP (sfx_bgdth2)
         Some(MobjKind::Imp) => 2,
@@ -1574,59 +1641,6 @@ fn a_sarg_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
 }
 
 // ---------------------------------------------------------------------------
-// A_HeadAttack (Cacodemon fireball projectile)
-// ---------------------------------------------------------------------------
-
-/// Port of `A_HeadAttack` from Doom's `p_enemy.c`.
-///
-/// Faces the target, then spawns a `CacoFireball` projectile.
-fn a_head_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::CacoFireball);
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Cacodemon,
-                handle,
-                mo.x,
-                mo.y,
-            ));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// A_BruisAttack (Baron/Hell Knight plasma ball)
-// ---------------------------------------------------------------------------
-
-/// Port of `A_BruisAttack` from Doom's `p_enemy.c`.
-///
-/// Faces the target, then spawns a `BaronBall` projectile.
-fn a_bruis_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    let bruis_kind = gs
-        .mobjslab
-        .get(handle)
-        .map_or(MobjKind::BaronOfHell, |mo| mo.kind);
-    crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::BaronBall);
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                bruis_kind, handle, mo.x, mo.y,
-            ));
-    }
-}
-
-// ---------------------------------------------------------------------------
 // A_CPosAttack (Chaingunner — hitscan like Zombieman)
 // ---------------------------------------------------------------------------
 
@@ -1670,510 +1684,6 @@ fn a_cpos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
             .push(crate::state::SoundRequest::MonsterAttack(
                 cpos_kind, handle, mo.x, mo.y,
             ));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// A_CyberAttack (Cyberdemon — spawns Rocket projectile)
-// ---------------------------------------------------------------------------
-
-/// Port of `A_CyberAttack` from Doom's `p_enemy.c`.
-///
-/// Faces the target, then spawns a `Rocket` projectile aimed at the target.
-fn a_cyber_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::Rocket);
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Cyberdemon,
-                handle,
-                mo.x,
-                mo.y,
-            ));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// A_SkelMissile (Revenant — spawns Tracer projectile)
-// ---------------------------------------------------------------------------
-
-/// Port of `A_SkelMissile` from Doom's `p_enemy.c`.
-///
-/// Faces the target, then spawns a `Tracer` (homing) projectile.
-fn a_skel_missile(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::Tracer);
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Revenant,
-                handle,
-                mo.x,
-                mo.y,
-            ));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// FATSPREAD constant for Mancubus attack spread
-// ---------------------------------------------------------------------------
-
-/// Mancubus fireball angular spread in BAM units.
-///
-/// Corresponds to Doom's `FATSPREAD` constant (ANG90/8 = `0x0400_0000`).
-const FATSPREAD: u32 = 0x0400_0000;
-
-// ---------------------------------------------------------------------------
-// A_FatAttack1/2/3 (Mancubus spread fire)
-// ---------------------------------------------------------------------------
-
-/// Spawn a `FatShot` projectile at the given angle offset from the actor's
-/// facing direction.
-///
-/// Helper shared by `a_fat_attack1`, `a_fat_attack2`, `a_fat_attack3`.
-fn fat_shoot(gs: &mut GameState, handle: MobjHandle, angle_offset: u32) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    // Spawn the missile aimed at target, then adjust its angle + momentum.
-    if let Some(proj_h) = crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::FatShot)
-    {
-        // Read the source angle (already set by face_target).
-        let mo_angle = gs.mobjslab.get(handle).map_or(0, |mo| mo.angle.0);
-        let new_angle = Bam(mo_angle.wrapping_add(angle_offset));
-
-        // Adjust the projectile's angle and recompute momentum from the new angle.
-        if let Some(proj) = gs.mobjslab.get_mut(proj_h) {
-            proj.angle = new_angle;
-            let speed_f = proj.momx.to_int() as f32;
-            let spd_y = proj.momy.to_int() as f32;
-            let speed = (speed_f * speed_f + spd_y * spd_y).sqrt().max(1.0);
-            let angle_rad =
-                f64::from(new_angle.0) / (f64::from(u32::MAX) + 1.0) * std::f64::consts::TAU;
-            let cos = angle_rad.cos() as f32;
-            let sin = angle_rad.sin() as f32;
-            proj.momx = Fixed16_16::from_int((cos * speed) as i32);
-            proj.momy = Fixed16_16::from_int((sin * speed) as i32);
-        }
-    }
-}
-
-/// Port of `A_FatAttack1` from Doom's `p_enemy.c`.
-///
-/// Mancubus spread fire #1: face target, then fire two `FatShot` projectiles
-/// at +FATSPREAD and 0.
-fn a_fat_attack1(gs: &mut GameState, handle: MobjHandle) {
-    let Some(_target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    fat_shoot(gs, handle, FATSPREAD);
-    fat_shoot(gs, handle, 0);
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Mancubus,
-                handle,
-                mo.x,
-                mo.y,
-            ));
-    }
-}
-
-/// Port of `A_FatAttack2` from Doom's `p_enemy.c`.
-///
-/// Mancubus spread fire #2: face target, then fire two `FatShot` projectiles
-/// at −FATSPREAD and 0.
-fn a_fat_attack2(gs: &mut GameState, handle: MobjHandle) {
-    let Some(_target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    fat_shoot(gs, handle, 0u32.wrapping_sub(FATSPREAD));
-    fat_shoot(gs, handle, 0);
-}
-
-/// Port of `A_FatAttack3` from Doom's `p_enemy.c`.
-///
-/// Mancubus spread fire #3: face target, then fire two `FatShot` projectiles
-/// at +FATSPREAD/2 and −FATSPREAD/2.
-fn a_fat_attack3(gs: &mut GameState, handle: MobjHandle) {
-    let Some(_target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    fat_shoot(gs, handle, FATSPREAD / 2);
-    fat_shoot(gs, handle, 0u32.wrapping_sub(FATSPREAD / 2));
-}
-
-// ---------------------------------------------------------------------------
-// A_SkullAttack (Lost Soul charge)
-// ---------------------------------------------------------------------------
-
-/// Speed of the Lost Soul charge attack in map units per tic.
-const SKULLSPEED: i32 = 20;
-
-/// Port of `A_SkullAttack` from Doom's `p_enemy.c`.
-///
-/// Sets `MF_SKULLFLY` and computes momentum toward the target at `SKULLSPEED`.
-fn a_skull_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    // Set the skull-fly flag so the Lost Soul damages on contact.
-    if let Some(mo) = gs.mobjslab.get_mut(handle) {
-        mo.flags |= flags::MF_SKULLFLY;
-    }
-
-    // Read positions for velocity computation.
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let (sx, sy) = (mo.x, mo.y);
-
-    let Some(t) = gs.mobjslab.get(target) else {
-        return;
-    };
-    let (tx, ty) = (t.x, t.y);
-
-    // Face the target.
-    a_face_target(gs, handle);
-
-    // Compute momentum toward target at SKULLSPEED.
-    let dx_f = (tx - sx).to_int() as f32;
-    let dy_f = (ty - sy).to_int() as f32;
-    let dist = (dx_f * dx_f + dy_f * dy_f).sqrt().max(1.0);
-    let speed = SKULLSPEED as f32;
-
-    if let Some(mo) = gs.mobjslab.get_mut(handle) {
-        mo.momx = Fixed16_16::from_int((dx_f / dist * speed) as i32);
-        mo.momy = Fixed16_16::from_int((dy_f / dist * speed) as i32);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// A_BspiAttack (Arachnotron — spawns ArachPlaz projectile)
-// ---------------------------------------------------------------------------
-
-/// Port of `A_BspiAttack` from Doom's `p_enemy.c`.
-///
-/// Faces the target, then spawns an `ArachPlaz` projectile.
-fn a_bspi_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::ArachPlaz);
-}
-
-// ---------------------------------------------------------------------------
-// A_SpidAttack (Spider Mastermind — hitscan like Chaingunner)
-// ---------------------------------------------------------------------------
-
-/// Port of `A_SpidAttack` from Doom's `p_enemy.c`.
-///
-/// Fires a single hitscan bolt with angle spread, identical to the
-/// Chaingunner attack pattern.
-fn a_spid_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    let Some(_target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let bangle = mo.angle;
-
-    // Spider Mastermind uses the A_SPosAttack pellet pattern.
-    let aim =
-        crate::combat::p_aim_line_attack(gs, handle, bangle, crate::combat::MISSILERANGE, level);
-    let shot_angle = Bam(bangle.0.wrapping_add((gs.p_subrandom() << 20) as u32));
-    let damage = (i32::from(gs.p_random()) % 5 + 1) * 3;
-    crate::combat::p_line_attack(
-        gs,
-        handle,
-        shot_angle,
-        crate::combat::MISSILERANGE,
-        aim.slope,
-        damage,
-        level,
-    );
-}
-
-// ---------------------------------------------------------------------------
-// A_PainAttack (Pain Elemental — spawns Lost Soul)
-// ---------------------------------------------------------------------------
-
-/// Maximum number of Lost Souls permitted in the level at once.
-///
-/// Doom enforces a cap of 21; `A_PainAttack` skips spawning if the count
-/// is at or above this threshold.
-const LOST_SOUL_MAX: usize = 21;
-
-/// Port of `A_PainAttack` from Doom's `p_enemy.c`.
-///
-/// Faces the target, then spawns a `LostSoul` if the current count of Lost
-/// Souls in the level is below `LOST_SOUL_MAX` (21).
-fn a_pain_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-
-    a_face_target(gs, handle);
-
-    // Count existing Lost Souls. If at cap, do not spawn.
-    let lost_soul_count = gs
-        .mobjslab
-        .iter_handles()
-        .filter(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::LostSoul && m.health > 0)
-        })
-        .count();
-
-    if lost_soul_count >= LOST_SOUL_MAX {
-        return;
-    }
-
-    // Spawn a new Lost Soul at the Pain Elemental's position, aimed at the target.
-    // We use the angle of the PE to spawn the skull slightly forward.
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let sx = mo.x;
-    let sy = mo.y;
-    let sz = mo.z;
-    let s_angle = mo.angle;
-
-    // Spawn the Lost Soul slightly ahead of the Pain Elemental.
-    // Use f64 for the offset direction calculation (non-deterministic path — spawn position only).
-    let angle_rad = f64::from(s_angle.0) / (f64::from(u32::MAX) + 1.0) * std::f64::consts::TAU;
-    let offset = 4; // map units forward
-    let spawn_x = sx + Fixed16_16::from_int((angle_rad.cos() * f64::from(offset)) as i32);
-    let spawn_y = sy + Fixed16_16::from_int((angle_rad.sin() * f64::from(offset)) as i32);
-
-    let mut skull = crate::mobj::Mobj::new(MobjKind::LostSoul, spawn_x, spawn_y, s_angle);
-    skull.z = sz + Fixed16_16::from_int(8); // spawn slightly above PE
-    skull.health = 100; // default Lost Soul health
-    skull.flags = flags::MF_SOLID
-        | flags::MF_SHOOTABLE
-        | flags::MF_NOGRAVITY
-        | flags::MF_FLOAT
-        | flags::MF_COUNTKILL
-        | flags::MF_SKULLFLY;
-    skull.radius = Fixed16_16::from_int(16);
-    skull.height = Fixed16_16::from_int(56);
-
-    // Set momentum toward target (skull attack charge).
-    let Some(t) = gs.mobjslab.get(target) else {
-        return;
-    };
-    let tx = t.x;
-    let ty = t.y;
-    let dx_f = (tx - spawn_x).to_int() as f32;
-    let dy_f = (ty - spawn_y).to_int() as f32;
-    let dist = (dx_f * dx_f + dy_f * dy_f).sqrt().max(1.0);
-    let speed = SKULLSPEED as f32;
-    skull.momx = Fixed16_16::from_int((dx_f / dist * speed) as i32);
-    skull.momy = Fixed16_16::from_int((dy_f / dist * speed) as i32);
-    skull.target = target;
-
-    gs.mobjslab.alloc(skull);
-}
-
-// ===========================================================================
-// Arch-Vile actions
-// ===========================================================================
-
-/// Port of `A_VileChase` from Doom's `p_enemy.c`.
-///
-/// Performs a standard chase, but on each call also scans the slab for nearby
-/// corpses that can be resurrected (have a non-`S_NULL` `raise_state` and
-/// the `MF_CORPSE` flag). If a suitable corpse is found within 128 map units
-/// (Manhattan distance), the vile sets its target to the corpse, enters
-/// `S_VILE_ATK1`, and the corpse is restored to life.
-fn a_vile_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let (vx, vy) = (mo.x.to_int(), mo.y.to_int());
-
-    // Scan for raisable corpses.
-    let mut corpse_handle: Option<MobjHandle> = None;
-    for h in gs.mobjslab.iter_handles() {
-        let raisable = {
-            let Some(mo) = gs.mobjslab.get(h) else {
-                continue;
-            };
-            if mo.flags & flags::MF_CORPSE == 0 {
-                continue;
-            }
-            // Check Manhattan distance <= 128.
-            let dx = (mo.x.to_int() - vx).abs();
-            let dy = (mo.y.to_int() - vy).abs();
-            if dx > 128 || dy > 128 {
-                continue;
-            }
-            // Check that the monster type has a raise_state.
-            let info = &mobjinfo::MOBJINFO[mo.kind as usize];
-            info.raise_state.0 != states::ids::S_NULL
-        };
-        if raisable {
-            corpse_handle = Some(h);
-            break;
-        }
-    }
-
-    if let Some(ch) = corpse_handle {
-        // Resurrect the corpse: restore health, clear corpse flag, set raise_state.
-        let kind_idx = gs.mobjslab.get(ch).map_or(0, |m| m.kind as usize);
-        let info = &mobjinfo::MOBJINFO[kind_idx];
-        let raise_sn = info.raise_state;
-        let full_hp = info.spawn_health;
-        let orig_flags = info.flags;
-
-        if let Some(corpse) = gs.mobjslab.get_mut(ch) {
-            corpse.health = full_hp;
-            corpse.flags = orig_flags;
-            corpse.state = raise_sn;
-            if let Some(e) = states::STATES.get(raise_sn.0 as usize) {
-                corpse.tics = e.tics;
-            }
-        }
-
-        // Set the vile's target to the corpse handle and enter attack state.
-        if let Some(vile) = gs.mobjslab.get_mut(handle) {
-            vile.target = ch;
-        }
-        // Transition to vile attack sequence (S_VILE_ATK1).
-        let atk_sn = crate::mobj::StateNum(states::ids::S_VILE_ATK1);
-        if let Some(vile) = gs.mobjslab.get_mut(handle) {
-            vile.state = atk_sn;
-            if let Some(e) = states::STATES.get(atk_sn.0 as usize) {
-                vile.tics = e.tics;
-            }
-        }
-        a_face_target(gs, handle);
-        return;
-    }
-
-    // No corpse found — normal chase.
-    a_chase(gs, handle, level);
-}
-
-/// Port of `A_VileStart` from Doom's `p_enemy.c`.
-///
-/// First attack frame: sets the Arch-Vile's tracer to its current target
-/// so `A_Fire` knows whom to track.
-fn a_vile_start(gs: &mut GameState, handle: MobjHandle) {
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    if mo.target == MobjHandle::NULL {
-        return;
-    }
-    let target = mo.target;
-
-    a_face_target(gs, handle);
-    if let Some(mo) = gs.mobjslab.get_mut(handle) {
-        mo.tracer = target;
-    }
-}
-
-/// Port of `A_VileTarget` from Doom's `p_enemy.c`.
-///
-/// Spawns a `VileFire` actor at the target's position, sets the fire's
-/// `target` to the Vile (owner) and `tracer` to the target (tracking).
-fn a_vile_target(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-    a_face_target(gs, handle);
-
-    let Some(t) = gs.mobjslab.get(target) else {
-        return;
-    };
-    let (tx, ty, tz) = (t.x, t.y, t.z);
-
-    let mut fire = crate::mobj::Mobj::new(MobjKind::VileFire, tx, ty, Bam(0));
-    fire.z = tz;
-    fire.health = 1;
-    fire.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
-    fire.target = handle; // owner = the vile
-    fire.tracer = target; // tracking = the victim
-    let fire_h = gs.mobjslab.alloc(fire);
-
-    // Store fire handle in the vile's tracer for reference.
-    if let Some(vile) = gs.mobjslab.get_mut(handle) {
-        vile.tracer = fire_h;
-    }
-}
-
-/// Port of `A_VileAttack` from Doom's `p_enemy.c`.
-///
-/// Deals 20 direct damage + 70 blast damage to the target and applies
-/// an upward thrust of 15 map units (momz).
-fn a_vile_attack(gs: &mut GameState, handle: MobjHandle) {
-    let Some(target) = get_existing_target(gs, handle) else {
-        return;
-    };
-    a_face_target(gs, handle);
-
-    // Direct damage: 20 hit points.
-    if let Some(t) = gs.mobjslab.get_mut(target) {
-        t.health -= 20;
-    }
-
-    // Blast damage: 70 hit points.
-    if let Some(t) = gs.mobjslab.get_mut(target) {
-        t.health -= 70;
-    }
-
-    // Upward thrust: momz += 15 * FRACUNIT (1000/256 ~ 62915, but we use
-    // simpler from_int for clarity — this is Doom's `1000<<8/256`).
-    if let Some(t) = gs.mobjslab.get_mut(target) {
-        t.momz += Fixed16_16::from_int(15);
-    }
-}
-
-/// Port of `A_Fire` from Doom's `p_enemy.c`.
-///
-/// Each tic the fire column tracks its tracer's position, staying at the
-/// target's feet. If the tracer handle is stale, the fire does nothing.
-fn a_fire(gs: &mut GameState, handle: MobjHandle) {
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let tracer = mo.tracer;
-
-    let Some(t) = gs.mobjslab.get(tracer) else {
-        return;
-    };
-    let (tx, ty) = (t.x, t.y);
-
-    if let Some(fire) = gs.mobjslab.get_mut(handle) {
-        fire.x = tx;
-        fire.y = ty;
     }
 }
 
@@ -4660,288 +4170,6 @@ mod tests {
         dispatch_action(&mut gs, h, Action::PainAttack as u8, None);
     }
 
-    // --- Cyberdemon spawns Rocket ---
-
-    #[test]
-    fn cyber_attack_spawns_rocket_projectile() {
-        let mut gs = make_game_state();
-        let cyber = spawn_monster_targeting_player(&mut gs, MobjKind::Cyberdemon, 200, 0, 4000);
-
-        let count_before = gs.mobjslab.len();
-        a_cyber_attack(&mut gs, cyber);
-        let count_after = gs.mobjslab.len();
-
-        assert!(
-            count_after > count_before,
-            "cyberdemon attack must spawn a projectile"
-        );
-
-        // Find the Rocket.
-        let rocket = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::Rocket)
-        });
-        assert!(rocket.is_some(), "must spawn a Rocket MobjKind");
-    }
-
-    // --- Revenant spawns Tracer ---
-
-    #[test]
-    fn skel_missile_spawns_tracer_projectile() {
-        let mut gs = make_game_state();
-        let skel = spawn_monster_targeting_player(&mut gs, MobjKind::Revenant, 200, 0, 300);
-
-        a_skel_missile(&mut gs, skel);
-
-        let tracer = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::Tracer)
-        });
-        assert!(tracer.is_some(), "must spawn a Tracer MobjKind");
-    }
-
-    // --- Arachnotron spawns ArachPlaz ---
-
-    #[test]
-    fn bspi_attack_spawns_arachplaz() {
-        let mut gs = make_game_state();
-        let bspi = spawn_monster_targeting_player(&mut gs, MobjKind::Arachnotron, 200, 0, 500);
-
-        a_bspi_attack(&mut gs, bspi);
-
-        let plaz = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::ArachPlaz)
-        });
-        assert!(plaz.is_some(), "must spawn an ArachPlaz MobjKind");
-    }
-
-    // --- Mancubus spawns FatShot (two per attack) ---
-
-    #[test]
-    fn fat_attack1_spawns_two_fatshots() {
-        let mut gs = make_game_state();
-        let manc = spawn_monster_targeting_player(&mut gs, MobjKind::Mancubus, 200, 0, 600);
-
-        let count_before = gs.mobjslab.len();
-        a_fat_attack1(&mut gs, manc);
-        let count_after = gs.mobjslab.len();
-
-        // Two FatShots should be spawned.
-        assert_eq!(
-            count_after - count_before,
-            2,
-            "fat_attack1 must spawn exactly 2 projectiles"
-        );
-
-        let fatshot_count = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::FatShot)
-            })
-            .count();
-        assert_eq!(fatshot_count, 2, "both projectiles must be FatShot");
-    }
-
-    #[test]
-    fn fat_attack2_spawns_two_fatshots() {
-        let mut gs = make_game_state();
-        let manc = spawn_monster_targeting_player(&mut gs, MobjKind::Mancubus, 200, 0, 600);
-
-        a_fat_attack2(&mut gs, manc);
-
-        let fatshot_count = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::FatShot)
-            })
-            .count();
-        assert_eq!(fatshot_count, 2, "fat_attack2 must spawn 2 FatShots");
-    }
-
-    #[test]
-    fn fat_attack3_spawns_two_fatshots() {
-        let mut gs = make_game_state();
-        let manc = spawn_monster_targeting_player(&mut gs, MobjKind::Mancubus, 200, 0, 600);
-
-        a_fat_attack3(&mut gs, manc);
-
-        let fatshot_count = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::FatShot)
-            })
-            .count();
-        assert_eq!(fatshot_count, 2, "fat_attack3 must spawn 2 FatShots");
-    }
-
-    // --- Lost Soul skull attack ---
-
-    #[test]
-    fn skull_attack_sets_skullfly_flag() {
-        let mut gs = make_game_state();
-        let skull = spawn_monster_targeting_player(&mut gs, MobjKind::LostSoul, 200, 0, 100);
-
-        a_skull_attack(&mut gs, skull);
-
-        let mo = gs.mobjslab.get(skull).expect("item must exist in tests");
-        assert_ne!(
-            mo.flags & flags::MF_SKULLFLY,
-            0,
-            "skull attack must set MF_SKULLFLY"
-        );
-    }
-
-    #[test]
-    fn skull_attack_sets_momentum_toward_target() {
-        let mut gs = make_game_state();
-        // Skull at (200,0), player at (0,0) — skull should fly west.
-        let skull = spawn_monster_targeting_player(&mut gs, MobjKind::LostSoul, 200, 0, 100);
-
-        a_skull_attack(&mut gs, skull);
-
-        let mo = gs.mobjslab.get(skull).expect("item must exist in tests");
-        assert!(
-            mo.momx < Fixed16_16::ZERO,
-            "momx should be negative (flying west toward player), got {:?}",
-            mo.momx
-        );
-        // Speed should be approximately SKULLSPEED (20).
-        let speed_sq = mo.momx.to_int() * mo.momx.to_int() + mo.momy.to_int() * mo.momy.to_int();
-        let speed = (speed_sq as f32).sqrt();
-        assert!(
-            (15.0..=25.0).contains(&speed),
-            "skull speed should be ~20, got {speed}"
-        );
-    }
-
-    // --- Pain Elemental spawns Lost Soul ---
-
-    #[test]
-    fn pain_attack_spawns_lost_soul() {
-        let mut gs = make_game_state();
-        let pe = spawn_monster_targeting_player(&mut gs, MobjKind::PainElemental, 200, 0, 400);
-
-        let count_before = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::LostSoul)
-            })
-            .count();
-
-        a_pain_attack(&mut gs, pe);
-
-        let count_after = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::LostSoul)
-            })
-            .count();
-
-        assert_eq!(
-            count_after,
-            count_before + 1,
-            "pain attack must spawn exactly 1 Lost Soul"
-        );
-    }
-
-    #[test]
-    fn pain_attack_respects_lost_soul_cap() {
-        let mut gs = make_game_state();
-        let pe = spawn_monster_targeting_player(&mut gs, MobjKind::PainElemental, 200, 0, 400);
-
-        // Spawn 21 Lost Souls to reach the cap.
-        for i in 0..21 {
-            let mut skull = Mobj::new(
-                MobjKind::LostSoul,
-                Fixed16_16::from_int(500 + i * 10),
-                Fixed16_16::from_int(500),
-                Bam::ZERO,
-            );
-            skull.health = 100;
-            skull.flags = flags::MF_SOLID | flags::MF_SHOOTABLE;
-            gs.mobjslab.alloc(skull);
-        }
-
-        let count_before = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::LostSoul && m.health > 0)
-            })
-            .count();
-
-        a_pain_attack(&mut gs, pe);
-
-        let count_after = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::LostSoul && m.health > 0)
-            })
-            .count();
-
-        assert_eq!(
-            count_before, count_after,
-            "pain attack must NOT spawn Lost Soul when cap ({LOST_SOUL_MAX}) is reached"
-        );
-    }
-
-    #[test]
-    fn pain_attack_spawns_when_under_cap() {
-        let mut gs = make_game_state();
-        let pe = spawn_monster_targeting_player(&mut gs, MobjKind::PainElemental, 200, 0, 400);
-
-        // Spawn 20 Lost Souls — one below the cap.
-        for i in 0..20 {
-            let mut skull = Mobj::new(
-                MobjKind::LostSoul,
-                Fixed16_16::from_int(500 + i * 10),
-                Fixed16_16::from_int(500),
-                Bam::ZERO,
-            );
-            skull.health = 100;
-            skull.flags = flags::MF_SOLID | flags::MF_SHOOTABLE;
-            gs.mobjslab.alloc(skull);
-        }
-
-        a_pain_attack(&mut gs, pe);
-
-        let count = gs
-            .mobjslab
-            .iter_handles()
-            .filter(|h| {
-                gs.mobjslab
-                    .get(*h)
-                    .is_some_and(|m| m.kind == MobjKind::LostSoul && m.health > 0)
-            })
-            .count();
-
-        assert_eq!(count, 21, "pain attack should spawn 1 more (20->21)");
-    }
-
     // --- No-target / dead-target edge cases ---
 
     #[test]
@@ -5011,23 +4239,6 @@ mod tests {
         dispatch_action(&mut gs, h, Action::BspiAttack as u8, None);
         dispatch_action(&mut gs, h, Action::SpidAttack as u8, None);
         dispatch_action(&mut gs, h, Action::PainAttack as u8, None);
-    }
-
-    // --- Constants ---
-
-    #[test]
-    fn fatspread_constant_is_correct() {
-        assert_eq!(FATSPREAD, 0x0400_0000, "FATSPREAD must be ANG90/8");
-    }
-
-    #[test]
-    fn skullspeed_constant_is_20() {
-        assert_eq!(SKULLSPEED, 20, "Lost Soul charge speed must be 20");
-    }
-
-    #[test]
-    fn lost_soul_max_is_21() {
-        assert_eq!(LOST_SOUL_MAX, 21, "Lost Soul cap must be 21");
     }
 
     #[test]
@@ -5122,196 +4333,6 @@ mod tests {
         fire.tracer = gs.player.handle;
         let h = gs.mobjslab.alloc(fire);
         dispatch_action(&mut gs, h, Action::Fire as u8, None);
-    }
-
-    #[test]
-    fn vile_start_sets_tracer() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-
-        a_vile_start(&mut gs, vile);
-
-        let mo = gs.mobjslab.get(vile).expect("item must exist in tests");
-        assert_eq!(
-            mo.tracer, gs.player.handle,
-            "vile_start must set tracer to the target"
-        );
-    }
-
-    #[test]
-    fn vile_target_spawns_fire() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-
-        let count_before = gs.mobjslab.len();
-        a_vile_target(&mut gs, vile);
-        let count_after = gs.mobjslab.len();
-
-        assert!(
-            count_after > count_before,
-            "vile_target must spawn a VileFire actor"
-        );
-
-        let fire = gs.mobjslab.iter_handles().find(|h| {
-            gs.mobjslab
-                .get(*h)
-                .is_some_and(|m| m.kind == MobjKind::VileFire)
-        });
-        assert!(fire.is_some(), "must spawn a VileFire MobjKind");
-    }
-
-    #[test]
-    fn vile_attack_damages_target() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-        let hp_before = gs
-            .mobjslab
-            .get(gs.player.handle)
-            .expect("item must exist in tests")
-            .health;
-
-        a_vile_attack(&mut gs, vile);
-
-        let hp_after = gs
-            .mobjslab
-            .get(gs.player.handle)
-            .expect("item must exist in tests")
-            .health;
-        assert_eq!(
-            hp_before - hp_after,
-            90,
-            "vile_attack must deal 20+70=90 total damage"
-        );
-    }
-
-    #[test]
-    fn vile_attack_applies_upward_thrust() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-
-        a_vile_attack(&mut gs, vile);
-
-        let momz = gs
-            .mobjslab
-            .get(gs.player.handle)
-            .expect("item must exist in tests")
-            .momz;
-        assert_eq!(
-            momz,
-            Fixed16_16::from_int(15),
-            "vile_attack must apply momz of 15"
-        );
-    }
-
-    #[test]
-    fn fire_tracks_tracer_position() {
-        let mut gs = make_game_state();
-        // Move the player to a known position.
-        gs.mobjslab
-            .get_mut(gs.player.handle)
-            .expect("item must exist in tests")
-            .x = Fixed16_16::from_int(500);
-        gs.mobjslab
-            .get_mut(gs.player.handle)
-            .expect("item must exist in tests")
-            .y = Fixed16_16::from_int(300);
-
-        let mut fire = Mobj::new(
-            MobjKind::VileFire,
-            Fixed16_16::from_int(100),
-            Fixed16_16::from_int(100),
-            Bam::ZERO,
-        );
-        fire.health = 1;
-        fire.tracer = gs.player.handle;
-        let fh = gs.mobjslab.alloc(fire);
-
-        a_fire(&mut gs, fh);
-
-        let fire_mo = gs.mobjslab.get(fh).expect("item must exist in tests");
-        assert_eq!(fire_mo.x, Fixed16_16::from_int(500));
-        assert_eq!(fire_mo.y, Fixed16_16::from_int(300));
-    }
-
-    #[test]
-    fn vile_chase_resurrects_nearby_corpse() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-
-        // Create a trooper corpse within 128 units of the vile.
-        let mut corpse = Mobj::new(
-            MobjKind::Trooper,
-            Fixed16_16::from_int(210),
-            Fixed16_16::from_int(10),
-            Bam::ZERO,
-        );
-        corpse.health = 0;
-        corpse.flags = flags::MF_CORPSE;
-        let corpse_h = gs.mobjslab.alloc(corpse);
-
-        a_vile_chase(&mut gs, vile, None);
-
-        // The corpse should be resurrected.
-        let raised = gs.mobjslab.get(corpse_h).expect("item must exist in tests");
-        assert!(
-            raised.health > 0,
-            "resurrected corpse must have health > 0, got {}",
-            raised.health
-        );
-        assert_eq!(
-            raised.flags & flags::MF_CORPSE,
-            0,
-            "resurrected corpse must not have MF_CORPSE flag"
-        );
-    }
-
-    #[test]
-    fn vile_chase_ignores_distant_corpse() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-
-        // Create a trooper corpse far from the vile (> 128 units).
-        let mut corpse = Mobj::new(
-            MobjKind::Trooper,
-            Fixed16_16::from_int(500),
-            Fixed16_16::from_int(500),
-            Bam::ZERO,
-        );
-        corpse.health = 0;
-        corpse.flags = flags::MF_CORPSE;
-        let corpse_h = gs.mobjslab.alloc(corpse);
-
-        a_vile_chase(&mut gs, vile, None);
-
-        // The corpse should remain dead (too far away).
-        let still_dead = gs.mobjslab.get(corpse_h).expect("item must exist in tests");
-        assert_eq!(
-            still_dead.health, 0,
-            "distant corpse must not be resurrected"
-        );
-    }
-
-    #[test]
-    fn vile_chase_ignores_non_raisable_corpse() {
-        let mut gs = make_game_state();
-        let vile = spawn_monster_targeting_player(&mut gs, MobjKind::ArchVile, 200, 0, 700);
-
-        // Create a Lost Soul corpse nearby (Lost Soul has raise_state = S_NULL).
-        let mut corpse = Mobj::new(
-            MobjKind::LostSoul,
-            Fixed16_16::from_int(210),
-            Fixed16_16::from_int(10),
-            Bam::ZERO,
-        );
-        corpse.health = 0;
-        corpse.flags = flags::MF_CORPSE;
-        let corpse_h = gs.mobjslab.alloc(corpse);
-
-        a_vile_chase(&mut gs, vile, None);
-
-        // Lost Soul should remain dead (not raisable).
-        let still_dead = gs.mobjslab.get(corpse_h).expect("item must exist in tests");
-        assert_eq!(still_dead.health, 0, "non-raisable corpse must stay dead");
     }
 
     // -----------------------------------------------------------------------

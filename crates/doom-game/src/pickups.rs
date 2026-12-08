@@ -66,6 +66,7 @@ pub const fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
         7 => Some(MobjKind::SpiderMastermind),
         16 => Some(MobjKind::Cyberdemon),
         84 => Some(MobjKind::WolfSS),
+        65 => Some(MobjKind::Chaingunner),
 
         // Weapons
         2001 => Some(MobjKind::Shotgun),
@@ -153,6 +154,7 @@ pub const fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
         MobjKind::SpiderMastermind => 7,
         MobjKind::Cyberdemon => 16,
         MobjKind::WolfSS => 84,
+        MobjKind::Chaingunner => 65,
         // Weapons
         MobjKind::Shotgun => 2001,
         MobjKind::SuperShotgun => 82,

@@ -2922,10 +2922,10 @@ mod tests {
     }
 
     #[test]
-    fn state_transition_run4_back_to_run1() {
+    fn state_transition_run8_back_to_run1() {
         let mut gs = make_game_state();
-        // S_POSS_RUN4: 4 tics, next = S_POSS_RUN1, action = A_Chase.
-        let trooper = make_trooper(StateNum(ids::S_POSS_RUN4), 1);
+        // Vanilla S_POSS_RUN8: 4 tics, next = S_POSS_RUN1, action = A_Chase.
+        let trooper = make_trooper(StateNum(ids::S_POSS_RUN8), 1);
         let handle = gs.mobjslab.alloc(trooper);
         gs.mobjslab
             .get_mut(handle)
@@ -2992,12 +2992,19 @@ mod tests {
     #[test]
     fn state_transition_pain_without_target_returns_to_idle() {
         let mut gs = make_game_state();
-        // S_POSS_PAIN now resumes S_POSS_RUN1, but without a target A_Chase
-        // immediately falls back to idle.
+        // Vanilla S_POSS_PAIN (3 tics) -> S_POSS_PAIN2 (3 tics, A_Pain) ->
+        // S_POSS_RUN1. Without a target A_Chase immediately falls back to idle.
         let trooper = make_trooper(StateNum(ids::S_POSS_PAIN), 1);
         let handle = gs.mobjslab.alloc(trooper);
 
         tick_mobj(&mut gs, handle, None);
+        let mo = gs.mobjslab.get(handle).expect("trooper mobj should exist");
+        assert_eq!(mo.state, StateNum(ids::S_POSS_PAIN2));
+        assert_eq!(mo.tics, 3);
+
+        for _ in 0..3 {
+            tick_mobj(&mut gs, handle, None);
+        }
 
         let mo = gs.mobjslab.get(handle).expect("trooper mobj should exist");
         assert_eq!(mo.state, StateNum(ids::S_POSS_STND));

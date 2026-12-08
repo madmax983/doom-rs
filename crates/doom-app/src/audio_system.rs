@@ -446,6 +446,10 @@ pub const fn sound_request_sfx(
         doom_game::SoundRequest::MonsterAttack(kind, _, _, _) => {
             Some((monster_attack_lump(kind), SfxPriority::Medium))
         }
+        doom_game::SoundRequest::MonsterPain(kind, _, _, _) => {
+            Some((monster_pain_lump(kind), SfxPriority::Medium))
+        }
+        doom_game::SoundRequest::ActorSfx(sfx, _, _, _) => Some((sfx.lump(), SfxPriority::Medium)),
         doom_game::SoundRequest::MonsterDie(kind, _, _, _) => {
             Some((monster_death_lump(kind), SfxPriority::High))
         }
@@ -521,22 +525,21 @@ fn sfx_candidate_names(wad: &WadStack) -> impl Iterator<Item = doom_wad::lump::L
 pub const fn monster_wake_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
     use doom_types::mobj_kind::MobjKind;
     match kind {
-        MobjKind::Trooper => "DSPOSSIT",
-        MobjKind::Sergeant => "DSSGTSIT",
+        MobjKind::Trooper => "DSPOSIT1",
+        MobjKind::Sergeant | MobjKind::Chaingunner => "DSPOSIT2",
         MobjKind::Imp => "DSBGSIT1",
         MobjKind::Demon | MobjKind::Spectre => "DSSGTSIT",
-        MobjKind::LostSoul => "DSSKLATK",
         MobjKind::Cacodemon => "DSCACSIT",
         MobjKind::BaronOfHell => "DSBRSSIT",
         MobjKind::HellKnight => "DSKNTSIT",
-        MobjKind::Arachnotron => "DSBSPIT",
+        MobjKind::Arachnotron => "DSBSPSIT",
         MobjKind::PainElemental => "DSPESIT",
         MobjKind::Revenant => "DSSKESIT",
-        MobjKind::Mancubus => "DSMNTSIT",
+        MobjKind::Mancubus => "DSMANSIT",
         MobjKind::ArchVile => "DSVILSIT",
-        MobjKind::SpiderMastermind => "DSSPIDSIT",
+        MobjKind::SpiderMastermind => "DSSPISIT",
         MobjKind::Cyberdemon => "DSCYBSIT",
-        MobjKind::WolfSS => "DSSPOSSIT",
+        MobjKind::WolfSS => "DSSSSIT",
         _ => "",
     }
 }
@@ -548,8 +551,8 @@ pub const fn monster_attack_lump(kind: doom_types::mobj_kind::MobjKind) -> &'sta
     use doom_types::mobj_kind::MobjKind;
     match kind {
         MobjKind::Trooper | MobjKind::WolfSS => "DSPISTOL",
-        MobjKind::Sergeant => "DSSHOTGN",
-        MobjKind::Imp => "DSBGSIT1",
+        MobjKind::Sergeant | MobjKind::Chaingunner => "DSSHOTGN",
+        MobjKind::Imp => "DSCLAW",
         MobjKind::Demon | MobjKind::Spectre => "DSSGTATK",
         MobjKind::Cacodemon => "DSCLAW1",
         MobjKind::BaronOfHell | MobjKind::HellKnight => "DSBAREXP",
@@ -563,27 +566,60 @@ pub const fn monster_attack_lump(kind: doom_types::mobj_kind::MobjKind) -> &'sta
     }
 }
 
+/// Return the Doom DS* lump name for a monster's pain sound (`info->painsound`).
+///
+/// Returns `""` for kinds that have no pain sound.
+pub const fn monster_pain_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
+    use doom_types::mobj_kind::MobjKind;
+    match kind {
+        MobjKind::Trooper
+        | MobjKind::Sergeant
+        | MobjKind::Imp
+        | MobjKind::Revenant
+        | MobjKind::WolfSS
+        | MobjKind::Chaingunner => "DSPOPAIN",
+        MobjKind::Demon
+        | MobjKind::Spectre
+        | MobjKind::LostSoul
+        | MobjKind::Cacodemon
+        | MobjKind::BaronOfHell
+        | MobjKind::HellKnight
+        | MobjKind::Arachnotron
+        | MobjKind::SpiderMastermind
+        | MobjKind::Cyberdemon => "DSDMPAIN",
+        MobjKind::PainElemental => "DSPEPAIN",
+        MobjKind::Mancubus => "DSMNPAIN",
+        MobjKind::ArchVile => "DSVIPAIN",
+        MobjKind::CommanderKeen => "DSKEENPN",
+        MobjKind::BossBrain => "DSBOSPN",
+        _ => "",
+    }
+}
+
 /// Return the Doom DS* lump name for a monster's death sound.
 ///
 /// Returns `""` for kinds that have no death sound.
 pub const fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
     use doom_types::mobj_kind::MobjKind;
     match kind {
-        MobjKind::Trooper | MobjKind::WolfSS => "DSPODTH1",
-        MobjKind::Sergeant => "DSSGTDTH",
+        MobjKind::Trooper => "DSPODTH1",
+        MobjKind::Sergeant | MobjKind::Chaingunner => "DSPODTH2",
         MobjKind::Imp => "DSBGDTH1",
         MobjKind::Demon | MobjKind::Spectre => "DSSGTDTH",
         MobjKind::LostSoul => "DSFIRXPL",
         MobjKind::Cacodemon => "DSCACDTH",
-        MobjKind::BaronOfHell => "DSBRDTH1",
+        MobjKind::BaronOfHell => "DSBRSDTH",
         MobjKind::HellKnight => "DSKNTDTH",
-        MobjKind::Arachnotron => "DSBSDTH",
+        MobjKind::Arachnotron => "DSBSPDTH",
         MobjKind::PainElemental => "DSPEDTH",
-        MobjKind::Revenant => "DSSKEPCH1",
-        MobjKind::Mancubus => "DSMNTDTH",
+        MobjKind::Revenant => "DSSKEDTH",
+        MobjKind::Mancubus => "DSMANDTH",
         MobjKind::ArchVile => "DSVILDTH",
         MobjKind::SpiderMastermind => "DSSPIDTH",
         MobjKind::Cyberdemon => "DSCYBDTH",
+        MobjKind::WolfSS => "DSSSDTH",
+        MobjKind::CommanderKeen => "DSKEENDT",
+        MobjKind::BossBrain => "DSBOSDTH",
         // A barrel's "death" is its explosion.
         MobjKind::Barrel => "DSBAREXP",
         _ => "",

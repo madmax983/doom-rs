@@ -109,6 +109,7 @@ pub const fn is_monster(kind: MobjKind) -> bool {
             | MobjKind::SpiderMastermind
             | MobjKind::Cyberdemon
             | MobjKind::WolfSS
+            | MobjKind::Chaingunner
             | MobjKind::BossBrain
             | MobjKind::CommanderKeen
     )
@@ -159,6 +160,7 @@ pub const fn entity_glyph(kind: MobjKind, health: i32) -> TileGlyph {
         MobjKind::SpiderMastermind => monster_glyph('S', (120, 120, 120)),
         MobjKind::Cyberdemon => monster_glyph('X', (180, 0, 0)),
         MobjKind::WolfSS => monster_glyph('w', (100, 100, 160)),
+        MobjKind::Chaingunner => monster_glyph('h', (160, 0, 0)),
         MobjKind::BossBrain => monster_glyph('$', (180, 0, 0)),
         MobjKind::CommanderKeen => monster_glyph('K', (0, 160, 0)),
 
@@ -487,6 +489,7 @@ mod tests {
             MobjKind::SpiderMastermind,
             MobjKind::Cyberdemon,
             MobjKind::WolfSS,
+            MobjKind::Chaingunner,
             MobjKind::BossBrain,
             MobjKind::CommanderKeen,
         ];

@@ -659,7 +659,9 @@ impl DoomGame {
                 // Map skill index to Skill enum (0=Baby..4=Nightmare).
                 let sk = Skill::from_num(skill).unwrap_or(Skill::Medium);
                 // Re-spawn the level with the chosen skill.
+                let ultimate_boss_rules = self.gs.ultimate_boss_rules;
                 self.gs = GameState::new(&self.gs.level_name.clone());
+                self.gs.ultimate_boss_rules = ultimate_boss_rules;
                 spawn_level_things(
                     &mut self.gs,
                     &self.level,
@@ -799,6 +801,7 @@ impl DoomGame {
         let carried_player =
             (carry_player_state == PlayerStateCarry::Carry).then(|| self.gs.player.clone());
         let mut gs = GameState::new(&map_name);
+        gs.ultimate_boss_rules = self.gs.ultimate_boss_rules;
         let player_handle = spawn_level_things(
             &mut gs,
             &level,
@@ -2502,6 +2505,7 @@ fn verify_replay_once(
     demo_bytes: &[u8],
     rng_trace: bool,
     actor_dump: bool,
+    ultimate_boss_rules: bool,
 ) -> Result<VerifyRun> {
     if rng_trace {
         doom_game::rng_trace_enable();
@@ -2514,6 +2518,7 @@ fn verify_replay_once(
     // only RNG advancement before the first tic comes from monster-spawn tic
     // randomization inside `spawn_level_things`, exactly as in vanilla.
     let mut gs = GameState::new(warp_str);
+    gs.ultimate_boss_rules = ultimate_boss_rules;
 
     // Skill is driven by the demo header (0-based: 0=ITYTD .. 4=Nightmare).
     let skill = Skill::from_num(header.skill).unwrap_or(Skill::Medium);
@@ -2687,7 +2692,12 @@ fn verify_resolve_demo_bytes(wad_stack: &WadStack, source: &str) -> Result<(Vec<
         )), |data| Ok((data.to_vec(), format!("lump:{source}"))))
 }
 
-fn run_verify_demo(args: &Args, wad_stack: &WadStack, source: &str) -> Result<()> {
+fn run_verify_demo(
+    args: &Args,
+    wad_stack: &WadStack,
+    source: &str,
+    game_mode: iwad::GameMode,
+) -> Result<()> {
     let (demo_bytes, source_label) = verify_resolve_demo_bytes(wad_stack, source)?;
 
     let header = doom_demo::LmpHeader::from_bytes(&demo_bytes).ok_or_else(|| {
@@ -2709,6 +2719,7 @@ fn run_verify_demo(args: &Args, wad_stack: &WadStack, source: &str) -> Result<()
             &demo_bytes,
             trace,
             actor_dump,
+            game_mode.uses_ultimate_boss_rules(),
         )?);
     }
 
@@ -2884,7 +2895,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     // header, and writes a per-tic determinism log. Trig tables were already
     // initialized at the top of `run_doom`.
     if let Some(ref source) = args.verify_demo {
-        return run_verify_demo(&args, &wad_stack, source);
+        return run_verify_demo(&args, &wad_stack, source, game_mode);
     }
 
     // Build the PLAYPAL blit palette (for terminal RGB conversion).
@@ -3392,6 +3403,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
 
     // Create game state and spawn ALL level things (player, monsters, items, keys).
     let mut gs = GameState::new(warp_str);
+    gs.ultimate_boss_rules = game_mode.uses_ultimate_boss_rules();
     let skill = args
         .skill
         .checked_sub(1)

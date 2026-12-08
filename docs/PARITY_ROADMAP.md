@@ -2,7 +2,9 @@
 
 > Goal: bring **doom-rs** to feature parity with **Chocolate Doom**, the reference vanilla-accurate Doom source port. This document is a current-state inventory, a gap list grouped by subsystem, and a prioritized milestone plan. It is analysis only — no features are implemented yet.
 >
-> _Last updated: 2026-07-08._
+> _Last updated: 2026-12-08._
+>
+> **Status note (2026-12-08):** M3 (IWAD detection), M4 (config) and M5 (CLI) have shipped, and M10 below (monster state/code-pointer parity) landed. The executive summary and §2 table are kept as the July 2026 baseline; read §5 for what is done.
 
 ## 0. Executive summary
 
@@ -66,7 +68,7 @@ Repo layout (lines approximate):
 | WAD loading | **FULL** | `doom-wad/src/wad.rs` (`WadFile::parse`, IWAD/PWAD kind, `find_map_marker`), classic + UDMF lump groups; PWAD override stack (last-wins); PNAMES/TEXTURE1/2/flats/sprites consumed by renderer. |
 | Renderer (software BSP) | **FULL** | `doom-renderer/src/render.rs` (`render_level*`); BSP + seg walls, visplanes (`visplane.rs`), spans, masked/transparent midtextures, sprite ordering, sky (map-specific), colormaps/lighting, palette flashes, screen melt (`wipe.rs`), animated flats/switches. _Presentation is terminal, not SDL._ |
 | Playsim / thinkers | **FULL** | `Fixed16_16` FRACBITS=16 (`fixed.rs`), BAM angles; ticker/phase machine; `p_try_move`/`p_slide_move`, blockmap+intercepts (`trace.rs`, `sight.rs`); full mobj/state tables. |
-| Monster AI | **FULL** | `doom-game/src/actions.rs` — all vanilla `A_*` functions incl. every monster attack and boss brain; targeting, infighting, sound propagation, ambush flags; unit-tested. |
+| Monster AI | **FULL** (since M10) | `doom-game/src/actions.rs` + `monster_attacks.rs`. Before M10 the monster state tables were abridged (4-frame walk cycles, 1-frame pain, missing raise/xdeath chains) and several `A_*` pointers were approximations; M10 regenerated every monster chain from `info.c` and ported the remaining `p_enemy.c` pointers line for line. `tests/vanilla_monster_chains.rs` pins all 630 reachable states. Known remaining actor gaps: `A_BFGSpray` (BFG tracers), `A_BrainPain`, `A_SpawnSound`. |
 | Map specials | **FULL** | `specials.rs` + `linedef_dispatch.rs` + `switch.rs` + `movers.rs`: doors, lifts/plats (incl. perpetual), floors/ceilings, crushers, stairs, donut, teleports, scrollers, all light effects, textured switches. |
 | Player / weapons | **FULL** | health/armor/god/berserk; all 9 weapons, ammo types, switching, all `A_*` weapon actions; view bob; radius/LOS-gated damage. |
 | Pickups | **FULL** | weapons/ammo/health/armor/keys/powerups/backpack; item-count stats. |
@@ -163,6 +165,12 @@ A vanilla-compatible peer-lockstep mode + dedicated-server, distinct from the ex
 
 ### M9 — Content polish _(S–M)_
 Doom II cast call, finale art/bunny screens, and DeHackEd BEX completeness (`[PARS]`, `[HELPER]`, `[SPRITES]`, string mnemonics). **Acceptance:** Doom II ending plays the cast call; BEX patches apply fully.
+
+### M10 — Monster state and code-pointer parity _(L)_ — **done 2026-12-08**
+Every monster's `info.c` state chain (spawn, see, pain, melee, missile, death, xdeath, raise) and `mobjinfo` stats, plus the monster projectiles, are now generated from Chocolate Doom's `info.c`, and the remaining `p_enemy.c` code pointers are line-for-line ports (`A_VileChase` corpse raising, `A_Tracer` homing, `A_FatAttack1-3`, `A_PainShootSkull`, `A_BossDeath` incl. the Ultimate/Doom II rules, `A_KeenDie`, refires, footsteps). Adds the Chaingunner (`MT_CHAINGUY`). Decision record: [ADR 0004](adr/0004-vanilla-info-c-fixture.md). **Acceptance:** the `info.c` fixture test passes, and DEMO1-3 per-tic logs are byte-identical before and after.
+
+### M11 — Remaining actor pointers _(S)_ — next
+`A_BFGSpray` (the 40 BFG tracer rays and `MT_EXTRABFG` flashes; today the BFG ball only explodes), `A_BrainPain`, `A_SpawnSound`. Extend the `info.c` fixture to `MT_BFG`, `MT_BOSSBRAIN` and `MT_SPAWNSHOT` once they land.
 
 ### Sequencing rationale
 M1 is the bedrock — demo sync validates the entire playsim and is prerequisite for M8. M2 is next because limit/overflow behavior is the sharpest *observable* divergence and shares test infrastructure with M1. M3 unblocks correct content for demos and CLI. M4/M5 are the compatibility surface users touch first and are low-risk. M6/M7 are self-contained. M8 depends on M1. M9 is polish and can slot in opportunistically.

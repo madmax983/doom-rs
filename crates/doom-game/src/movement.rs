@@ -858,6 +858,84 @@ fn move_blocked_by_solid_thing(
     false
 }
 
+/// Vanilla `P_CheckPosition` used as a pure fit test (`PIT_VileCheck`).
+///
+/// Returns `false` when the actor's box at `(x, y)` overlaps another `MF_SOLID`
+/// thing, or straddles a line that `PIT_CheckLine` treats as a wall: one-sided,
+/// `ML_BLOCKING` (for non-missiles), or `ML_BLOCKMONSTERS` for any non-player.
+/// Unlike [`p_try_move`] it ignores opening heights, step-ups and dropoffs —
+/// vanilla only applies those in `P_TryMove`.
+#[must_use]
+pub fn p_check_position(
+    slab: &MobjSlab,
+    handle: MobjHandle,
+    x: Fixed16_16,
+    y: Fixed16_16,
+    level: &Level,
+    is_player: bool,
+) -> bool {
+    let Some(mo) = slab.get(handle) else {
+        return false;
+    };
+    let (radius, mo_flags) = (mo.radius, mo.flags);
+    if mo_flags & flags::MF_NOCLIP != 0 {
+        return true;
+    }
+    if move_blocked_by_solid_thing(slab, handle, radius, mo_flags, x, y) {
+        return false;
+    }
+    let (left, right, bottom, top) = (x - radius, x + radius, y - radius, y + radius);
+    let bm = &level.blockmap;
+    let to_block = |world: Fixed16_16, origin: i16, count: u16| -> usize {
+        let cell = (world.to_int() - i32::from(origin)) / BLOCK_SIZE;
+        cell.max(0).min(i32::from(count) - 1) as usize
+    };
+    let is_missile = mo_flags & flags::MF_MISSILE != 0;
+    for row in to_block(bottom, bm.y_origin, bm.y_count)..=to_block(top, bm.y_origin, bm.y_count) {
+        for col in
+            to_block(left, bm.x_origin, bm.x_count)..=to_block(right, bm.x_origin, bm.x_count)
+        {
+            for ld_idx in bm.block_linedefs(col, row) {
+                let Some(ld) = level.linedefs.get(ld_idx as usize) else {
+                    continue;
+                };
+                let v1 = &level.vertexes[ld.from_vertex as usize];
+                let v2 = &level.vertexes[ld.to_vertex as usize];
+                let (lx1, ly1) = (
+                    Fixed16_16::from_int(i32::from(v1.x)),
+                    Fixed16_16::from_int(i32::from(v1.y)),
+                );
+                let (lx2, ly2) = (
+                    Fixed16_16::from_int(i32::from(v2.x)),
+                    Fixed16_16::from_int(i32::from(v2.y)),
+                );
+                if right <= lx1.min(lx2)
+                    || left >= lx1.max(lx2)
+                    || top <= ly1.min(ly2)
+                    || bottom >= ly1.max(ly2)
+                {
+                    continue;
+                }
+                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
+                    continue;
+                }
+                if !ld.is_two_sided() {
+                    return false;
+                }
+                if !is_missile {
+                    if ld.flags & doom_map::lumps::FLAG_BLOCKING != 0 {
+                        return false;
+                    }
+                    if !is_player && ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0 {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
+}
+
 fn try_move_with_blocker(
     slab: &MobjSlab,
     handle: MobjHandle,

@@ -342,9 +342,10 @@ mod tests {
     #[test]
     fn resolve_different_states_produce_different_frames() {
         let run1 = &STATES[ids::S_POSS_RUN1 as usize];
-        let run2 = &STATES[ids::S_POSS_RUN2 as usize];
+        // Vanilla shows each walk frame twice: RUN1/RUN2 are A, RUN3 is B.
+        let run3 = &STATES[ids::S_POSS_RUN3 as usize];
         let r1 = resolve_sprite(run1, 0, 0).expect("run1");
-        let r2 = resolve_sprite(run2, 0, 0).expect("run2");
+        let r2 = resolve_sprite(run3, 0, 0).expect("run3");
         assert_eq!(r1.sprite_name, r2.sprite_name); // both POSS
         assert_ne!(
             r1.frame, r2.frame,
@@ -678,17 +679,17 @@ mod tests {
             ids::S_TBALL1,
             ids::S_TBALL2,
             ids::S_TBALLX1,
-            ids::S_BRBALL1,
-            ids::S_BRBALL2,
+            ids::S_RBALL1,
+            ids::S_RBALL2,
             ids::S_ROCKET,
             ids::S_EXPLODE1,
-            ids::S_PLASBALL1,
+            ids::S_PLASBALL,
             ids::S_PLASBALL2,
             ids::S_BFGSHOT1,
             ids::S_BFGSHOT2,
-            ids::S_TRACER1,
+            ids::S_TRACER,
             ids::S_TRACER2,
-            ids::S_ARACH_PLAZ1,
+            ids::S_ARACH_PLAZ,
             ids::S_FATSHOT1,
         ];
         for &sid in projectile_states {
@@ -911,7 +912,7 @@ mod tests {
 
     #[test]
     fn resolve_plasma_ball_fly_state() {
-        let state = &STATES[ids::S_PLASBALL1 as usize];
+        let state = &STATES[ids::S_PLASBALL as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "PLSS");
         assert!(resolved.fullbright);

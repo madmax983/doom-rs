@@ -929,6 +929,19 @@ fn queue_locked_door_feedback(gs: &mut GameState, activator: MobjHandle, color: 
 ///
 /// If `tag` is 0, use the back (left) sidedef's sector.
 /// If `tag` is non-zero, find all sectors with that tag.
+/// Vanilla `EV_DoDoor` on every sector tagged `tag` (a synthetic `junk` line,
+/// as `A_BossDeath`/`A_KeenDie` use). `tag` must be non-zero.
+pub(crate) fn ev_do_door_by_tag(
+    gs: &mut GameState,
+    level: &Level,
+    tag: u16,
+    behavior: DoorBehavior,
+    speed: DoorSpeed,
+) {
+    debug_assert_ne!(tag, 0, "tag 0 would select the (nonexistent) back sector");
+    door_by_tag_or_back(gs, level, usize::MAX, tag, behavior, speed);
+}
+
 fn door_by_tag_or_back(
     gs: &mut GameState,
     level: &Level,
