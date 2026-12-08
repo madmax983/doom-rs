@@ -54,7 +54,7 @@ features (`loom`, `window`, `style_meter`, `telemetry`, `director`,
    `VERUS=<path>` overrides the binary. The `verify` CI job needs no other
    job, caches `target/verus` keyed on the pin file, and `cargo xtask ci`
    runs it last. Before this job, proofs were only checked by hand, and two
-   doom-game lemmas from M11 had in fact never verified.
+   doom-game lemmas (from M10 and M11) had in fact never verified.
 
 ## Consequences
 
