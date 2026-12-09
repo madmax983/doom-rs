@@ -138,3 +138,24 @@ fn moving_on_a_page_without_rows_does_nothing() {
     menu.move_down();
     assert_eq!(menu.cursor(), 0);
 }
+
+#[test]
+fn size_display_steps_and_clamps_like_m_size_display() {
+    let mut menu = GameMenu::new(GameVersion::Doom1);
+    assert_eq!(menu.options().screenblocks, 9);
+    assert_eq!(
+        menu.size_display(1),
+        Some(MenuResult::ScreenSizeChanged(10))
+    );
+    assert_eq!(
+        menu.size_display(5),
+        Some(MenuResult::ScreenSizeChanged(11)),
+        "one step per key"
+    );
+    assert_eq!(menu.size_display(1), None, "11 is the largest");
+    for _ in 0..20 {
+        let _ = menu.size_display(-1);
+    }
+    assert_eq!(menu.options().screenblocks, MIN_SCREENBLOCKS);
+    assert_eq!(menu.size_display(-1), None, "3 is the smallest");
+}

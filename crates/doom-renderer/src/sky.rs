@@ -220,9 +220,17 @@ pub fn sky_texture_name(map_name: &str) -> [u8; 8] {
 /// Uses `atan` for perspective-correct mapping.
 #[must_use]
 pub fn column_to_angle(x: usize) -> Bam {
-    let dx = x as f32 - 160.0;
-    // atan(dx / focal_len) where focal_len = 160 gives the angle offset
-    let angle_rad = (dx / 160.0).atan();
+    column_to_angle_in_view(x, 160, 160)
+}
+
+/// [`column_to_angle`] for a view window whose centre column is `center_x`
+/// and whose horizontal projection is `x_focal` (both in rendered columns).
+#[must_use]
+pub fn column_to_angle_in_view(x: usize, center_x: i32, x_focal: i32) -> Bam {
+    let dx = x as f32 - center_x as f32;
+    // atan(dx / focal_len) gives the angle offset; focal_len = centerx keeps
+    // the field of view at 90 degrees for every window size.
+    let angle_rad = (dx / x_focal.max(1) as f32).atan();
     // Convert radians to BAM: full circle = 2*pi = 2^32 BAM units
     // Negative because screen-left = positive angle in Doom's coordinate system
     let bam_f64 = f64::from(-angle_rad) / std::f64::consts::TAU * (f64::from(u32::MAX) + 1.0);
@@ -303,34 +311,20 @@ pub fn draw_sky_columns(
     }
 }
 
-/// Draw sky columns from a per-column coverage mask.
+/// Draw sky columns from a per-column coverage mask (full-screen view).
 pub fn draw_sky_coverage_columns(
     fb: &mut Framebuffer,
     coverage: &SkyCoverage,
     player_angle: Bam,
     sky_tex: &WallTexture,
 ) {
-    let tex_w = sky_tex.width as usize;
-    let tex_h = sky_tex.logical_height as usize;
-    let tex_stride = sky_tex.height as usize;
-
-    if tex_w == 0 || tex_h == 0 || tex_stride == 0 {
-        return;
-    }
-
-    for x in 0..SCREEN_W {
-        let view_angle = player_angle + column_to_angle(x);
-        let sky_u = ((view_angle.0 >> 22) as usize) % tex_w;
-        let col_offset = sky_u * tex_stride;
-        for y in 0..SCREEN_H {
-            if !coverage.contains(x, y) {
-                continue;
-            }
-            let v = sky_texel_row(y, tex_h);
-            let pixel = sky_tex.data[col_offset + v];
-            fb.set_pixel(x, y, pixel);
-        }
-    }
+    draw_sky_coverage_columns_in_view(
+        fb,
+        coverage,
+        player_angle,
+        sky_tex,
+        &doom_types::ViewWindow::FULL,
+    );
 }
 
 /// Draw a solid-colour sky fallback when no sky texture is available.
@@ -350,6 +344,59 @@ pub fn draw_sky_fallback(fb: &mut Framebuffer, ceil_top: &[i32; 320], ceil_bot: 
             fb.set_pixel(x, y as usize, SKY_FALLBACK_COLOR);
         }
     }
+}
+
+/// Draw sky columns from a per-column coverage mask into the view window
+/// `view` (view-local coordinates).
+///
+/// Vanilla `R_DrawPlanes` draws the sky with `dc_texturemid = skytexturemid`
+/// (100 rows) and `dc_iscale = pspriteiscale >> detailshift`, i.e. one texel
+/// per `320 / scaledviewwidth` screen rows, so the sky keeps its size
+/// relative to the screen while the horizon moves with `centery`.
+pub fn draw_sky_coverage_columns_in_view(
+    fb: &mut Framebuffer,
+    coverage: &SkyCoverage,
+    player_angle: Bam,
+    sky_tex: &WallTexture,
+    view: &doom_types::ViewWindow,
+) {
+    let tex_w = sky_tex.width as usize;
+    let tex_h = sky_tex.logical_height as usize;
+    let tex_stride = sky_tex.height as usize;
+
+    if tex_w == 0 || tex_h == 0 || tex_stride == 0 {
+        return;
+    }
+
+    let vw = view.width_usize().min(SCREEN_W);
+    let vh = view.height_usize().min(SCREEN_H);
+    let (cx, cy, fx) = (view.center_x(), view.center_y(), view.x_focal());
+    let iscale = sky_row_step(view);
+    for x in 0..vw {
+        let view_angle = player_angle + column_to_angle_in_view(x, cx, fx);
+        let sky_u = ((view_angle.0 >> 22) as usize) % tex_w;
+        let col_offset = sky_u * tex_stride;
+        for y in 0..vh {
+            if !coverage.contains(x, y) {
+                continue;
+            }
+            let frac = (i64::from(SKY_TEXTURE_MID_ROWS) << 16) + i64::from(y as i32 - cy) * iscale;
+            let v = (frac >> 16).rem_euclid(tex_h as i64) as usize;
+            let pixel = sky_tex.data[col_offset + v];
+            fb.set_pixel(x, y, pixel);
+        }
+    }
+}
+
+/// Sky texels per screen row in 16.16 (`pspriteiscale >> detailshift`).
+#[must_use]
+pub const fn sky_row_step(view: &doom_types::ViewWindow) -> i64 {
+    let width = if view.width == 0 {
+        1
+    } else {
+        view.width as i64
+    };
+    ((65536 * 320) / width) >> view.detail.shift()
 }
 
 /// Draw fallback sky from a per-column coverage mask.
@@ -845,6 +892,44 @@ mod tests {
         draw_sky_fallback(&mut fb, &ceil_top, &ceil_bot);
         assert_eq!(fb.get_pixel(0, 0), Some(SKY_FALLBACK_COLOR));
         assert_eq!(fb.get_pixel(0, 199), Some(SKY_FALLBACK_COLOR));
+    }
+
+    #[test]
+    fn sky_in_view_scales_rows_and_stays_in_the_window() {
+        use doom_types::{Detail, ViewWindow};
+        // FULL: one texel per row, row y samples texel y.
+        assert_eq!(sky_row_step(&ViewWindow::FULL), 65536);
+        // Half-width window: two texels per row (pspriteiscale).
+        assert_eq!(sky_row_step(&ViewWindow::new(5, Detail::High)), 2 * 65536);
+        // Low detail keeps the high-detail step.
+        assert_eq!(
+            sky_row_step(&ViewWindow::new(10, Detail::Low)),
+            sky_row_step(&ViewWindow::new(10, Detail::High))
+        );
+
+        // One column whose texel value equals its row.
+        let sky_tex = WallTexture {
+            width: 1,
+            logical_height: 128,
+            height: 128,
+            data: (0..128u8).collect(),
+        };
+        let mut coverage = SkyCoverage::new();
+        for x in 0..SCREEN_W {
+            coverage.record_span(x, 0, SCREEN_H as i32 - 1);
+        }
+        let view = ViewWindow::new(10, Detail::High);
+        let mut fb = Framebuffer::new();
+        fb.clear(251);
+        draw_sky_coverage_columns_in_view(&mut fb, &coverage, Bam::ZERO, &sky_tex, &view);
+        // Horizon row 84 samples texel 100 (skytexturemid).
+        assert_eq!(fb.get_pixel(5, 84), Some(100));
+        assert_eq!(fb.get_pixel(5, 0), Some(16));
+        assert_eq!(
+            fb.get_pixel(5, 168),
+            Some(251),
+            "below the window untouched"
+        );
     }
 
     #[test]
