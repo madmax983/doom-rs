@@ -2892,7 +2892,7 @@ mod tests {
         assert_eq!(gs.player.pending_weapon, Some(WeaponType::Shotgun));
         assert_eq!(
             gs.player.psprites[crate::player::psprite_slots::WEAPON].state,
-            StateNum(ids::S_PISTOL_DOWN)
+            StateNum(ids::S_PISTOLDOWN)
         );
     }
 
