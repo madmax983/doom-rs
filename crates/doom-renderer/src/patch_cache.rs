@@ -45,6 +45,15 @@ impl PatchCache {
         }
     }
 
+    /// Returns an already-loaded patch without touching the WAD.
+    ///
+    /// Takes `&self`, so several cached patches can be borrowed at once (the
+    /// finale's two-patch bunny scroll) after [`Self::get`] has loaded them.
+    #[must_use]
+    pub fn peek(&self, name: &str) -> Option<&PatchImage> {
+        self.patches.get(&LumpName::from_str(name))
+    }
+
     /// Preload all menu patches so first frame has no stutter.
     ///
     /// Missing lumps are silently skipped (e.g. Doom 2 has no episode patches).

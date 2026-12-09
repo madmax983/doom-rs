@@ -636,6 +636,18 @@ impl GameMenu {
         self.options = options.clamped();
     }
 
+    /// `M_SizeDisplay`: grow (`delta > 0`) or shrink the view by one
+    /// `screenblocks` step, as the `=` / `-` keys do during play. Returns
+    /// [`MenuResult::ScreenSizeChanged`] when the size actually changed.
+    pub fn size_display(&mut self, delta: i32) -> Option<MenuResult> {
+        let old = self.options.screenblocks;
+        let new = step(old, delta.signum(), MIN_SCREENBLOCKS, MAX_SCREENBLOCKS);
+        (new != old).then(|| {
+            self.options.screenblocks = new;
+            MenuResult::ScreenSizeChanged(new)
+        })
+    }
+
     /// Adjust the highlighted slider by `delta` (left = -1, right = +1).
     ///
     /// Returns the corresponding [`MenuResult`] when the highlighted item
