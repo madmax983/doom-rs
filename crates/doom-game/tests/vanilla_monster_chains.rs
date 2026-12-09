@@ -6546,7 +6546,7 @@ fn every_monster_mobjinfo_stat_matches_vanilla() {
     for &(kind, health, pain_chance, mass, speed, radius, height, mf) in VANILLA_MOBJ_STATS {
         let mi = &MOBJINFO[kind as usize];
         // Monster speeds are plain map units per step; missiles are fixed point.
-        let raw = mi.speed.0;
+        let raw = mi.speed;
         let speed_ok = raw == speed || raw == speed << 16;
         let got = (
             mi.spawn_health,

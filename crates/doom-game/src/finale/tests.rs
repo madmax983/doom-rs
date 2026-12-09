@@ -1,5 +1,4 @@
 use super::*;
-use crate::mobjinfo::MOBJINFO;
 
 fn run(finale: &mut Finale, tics: u32, buttons: bool) -> Vec<FinaleAudio> {
     let mut audio = Vec::new();
@@ -311,7 +310,7 @@ fn cast_loops_through_every_member_and_wraps() {
         finale.ticker(false);
         sounds.extend(finale.take_audio());
         let cast = finale.cast();
-        assert!(usize::from(cast.state) < STATES.len());
+        assert!(usize::from(cast.state) < crate::tables::states().len());
         assert!(cast.tics >= 0, "state {} tics {}", cast.state, cast.tics);
         if seen.last() != Some(&cast.num) {
             seen.push(cast.num);
@@ -332,7 +331,7 @@ fn cast_table_matches_mobjinfo() {
         if member.kind == MobjKind::Player {
             continue;
         }
-        let info = &MOBJINFO[member.kind as usize];
+        let info = &crate::tables::mobjinfo()[member.kind as usize];
         assert_eq!(member.see_state, info.see_state.0, "{}", member.name);
         assert_eq!(member.melee_state, info.melee_state.0, "{}", member.name);
         assert_eq!(

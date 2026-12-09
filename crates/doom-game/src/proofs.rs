@@ -16,7 +16,12 @@
 //! - `boss_brain::a_brain_spit` keeps `braintargeton` in range and, on the
 //!   easy skills, fires on exactly every other call;
 //! - `finale` keeps the cast index in range, never lands on `S_NULL` when a
-//!   monster has any attack, and clamps the bunny scroll to the screen.
+//!   monster has any attack, and clamps the bunny scroll to the screen;
+//! - `player::PlayerState::ammo_slot`/`decrease_ammo_slot` map every
+//!   `DeHackEd`-reachable ammo type (0..8) onto `ammo[]` or `maxammo[]` in
+//!   bounds, and never underflow; `give_ammo` (vanilla `P_GiveAmmo`) keeps
+//!   `0 <= ammo <= maxammo`; `pickups::give_ammo`'s clip amount is never
+//!   negative; `tic::tick_player_counters` strictly counts timed powers down.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -213,12 +218,13 @@ proof fn lemma_lost_soul_cap_preserved(count: nat)
 // monster_attacks.rs: A_BossDeath gating
 // ---------------------------------------------------------------------------
 
-/// `MobjKind` discriminants used by the boss rules.
-pub open spec fn k_baron() -> u8 { 8 }
-pub open spec fn k_baby() -> u8 { 10 }
-pub open spec fn k_fatso() -> u8 { 13 }
-pub open spec fn k_spider() -> u8 { 15 }
-pub open spec fn k_cyber() -> u8 { 16 }
+/// `MobjKind` discriminants used by the boss rules (vanilla `mobjtype_t`:
+/// `MT_BRUISER`, `MT_BABY`, `MT_FATSO`, `MT_SPIDER`, `MT_CYBORG`).
+pub open spec fn k_baron() -> u8 { 15 }
+pub open spec fn k_baby() -> u8 { 20 }
+pub open spec fn k_fatso() -> u8 { 8 }
+pub open spec fn k_spider() -> u8 { 19 }
+pub open spec fn k_cyber() -> u8 { 21 }
 
 /// `BossDeathEffect` as codes: 0 None, 1 LowerFloor666, 2 RaiseFloor667,
 /// 3 BlazeOpenDoor666, 4 ExitLevel.
@@ -451,6 +457,94 @@ pub open spec fn bunny_scrolled(count: int) -> int {
 proof fn lemma_bunny_scroll_on_screen(count: int)
     ensures
         0 <= bunny_scrolled(count) <= 320,
+{
+}
+
+
+// ---------------------------------------------------------------------------
+// Ammo slots and pickups (M12d)
+// ---------------------------------------------------------------------------
+
+/// Models `PlayerState::ammo_slot`'s index mapping: indices 0..4 address
+/// `ammo[i]` (`false`), 4 and up address `maxammo[i - 4]` (`true`), the way
+/// vanilla's unchecked `player->ammo[i]` overflows into `maxammo[]`.
+pub open spec fn ammo_slot_target(i: nat) -> (bool, nat) {
+    if i < 4 { (false, i) } else { (true, (i - 4) as nat) }
+}
+
+/// Every ammo type a `DeHackEd` weapon may carry (validated to 0..8) lands
+/// inside one of the two 4-entry arrays.
+proof fn lemma_ammo_slot_in_bounds(i: nat)
+    requires i < 8,
+    ensures ammo_slot_target(i).1 < 4,
+{
+}
+
+/// `am_noammo` (5) aliases `maxammo[am_shell]`, which is why vanilla's
+/// `P_CheckAmmo` must test for it before reading the slot.
+proof fn lemma_noammo_aliases_max_shells()
+    ensures ammo_slot_target(5) == (true, 1nat),
+{
+}
+
+/// Models `decrease_ammo_slot`'s saturating `DecreaseAmmo`.
+pub open spec fn decrease_ammo_spec(cur: nat, amount: nat) -> nat {
+    if cur >= amount { (cur - amount) as nat } else { 0 }
+}
+
+proof fn lemma_decrease_ammo_never_grows(cur: nat, amount: nat)
+    ensures
+        decrease_ammo_spec(cur, amount) <= cur,
+        amount <= cur ==> decrease_ammo_spec(cur, amount) + amount == cur,
+{
+}
+
+/// Models `PlayerState::give_ammo` (vanilla `P_GiveAmmo` after the amount
+/// is computed): refused at exactly `max`, else add and clamp to `max`.
+pub open spec fn give_ammo_spec(cur: int, max: int, n: int) -> int {
+    if cur == max { cur } else if cur + n > max { max } else { cur + n }
+}
+
+/// The `0 <= ammo <= maxammo` invariant survives any pickup.
+proof fn lemma_give_ammo_keeps_invariant(cur: int, max: int, n: int)
+    requires 0 <= cur <= max, n >= 0,
+    ensures 0 <= give_ammo_spec(cur, max, n) <= max,
+{
+}
+
+/// Above the maximum (a `DeHackEd` weapon drained `maxammo[]`), a pickup
+/// pulls the count down to the maximum, as vanilla's clamp does.
+proof fn lemma_give_ammo_clamps_overflowed_count(cur: int, max: int, n: int)
+    requires cur > max, n >= 0,
+    ensures give_ammo_spec(cur, max, n) == max,
+{
+}
+
+/// Models `pickups::give_ammo`'s amount: `num` clips (0 means half a clip),
+/// doubled on I'm Too Young To Die and Nightmare.
+pub open spec fn clip_amount_spec(num: int, clip: int, double: bool) -> int {
+    let base = if num == 0 { clip / 2 } else { num * clip };
+    if double { base * 2 } else { base }
+}
+
+proof fn lemma_clip_amount_non_negative(num: int, clip: int, double: bool)
+    requires num >= 0, clip >= 0,
+    ensures clip_amount_spec(num, clip, double) >= 0,
+{
+    assert(num * clip >= 0) by (nonlinear_arith)
+        requires num >= 0, clip >= 0;
+}
+
+/// Models one tic of a timed power in `tick_player_counters`.
+pub open spec fn power_countdown(p: nat) -> nat {
+    if p == 0 { 0 } else { (p - 1) as nat }
+}
+
+/// An active timed power strictly decreases, so it always runs out.
+proof fn lemma_power_runs_out(p: nat)
+    ensures
+        p > 0 ==> power_countdown(p) < p,
+        p == 0 ==> power_countdown(p) == 0,
 {
 }
 

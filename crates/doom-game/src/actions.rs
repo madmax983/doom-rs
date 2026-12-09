@@ -271,6 +271,95 @@ fn get_alive_target_with_pos(
     Some((target, mo_x, mo_y))
 }
 
+impl Action {
+    /// Look up a vanilla code pointer by name, as a `DeHackEd` BEX `[CODEPTR]`
+    /// section writes it: `A_Chase` or `Chase`, in any case. `NULL` (or
+    /// `A_NULL`) is no action. Covers every pointer vanilla `info.c` uses.
+    #[must_use]
+    pub fn from_codeptr_name(name: &str) -> Option<Self> {
+        let upper = name.trim().to_ascii_uppercase();
+        let bare = upper.strip_prefix("A_").unwrap_or(&upper);
+        Some(match bare {
+            "NULL" => Self::NoAction,
+            "BFGSPRAY" => Self::BfgSpray,
+            "BFGSOUND" => Self::BfgSound,
+            "BABYMETAL" => Self::BabyMetal,
+            "BOSSDEATH" => Self::BossDeath,
+            "BRAINAWAKE" => Self::BrainAwake,
+            "BRAINDIE" => Self::BrainDie,
+            "BRAINEXPLODE" => Self::BrainExplode,
+            "BRAINPAIN" => Self::BrainPain,
+            "BRAINSCREAM" => Self::BrainScream,
+            "BRAINSPIT" => Self::BrainSpit,
+            "BRUISATTACK" => Self::BruisAttack,
+            "BSPIATTACK" => Self::BspiAttack,
+            "CPOSATTACK" => Self::CposAttack,
+            "CPOSREFIRE" => Self::CposRefire,
+            "CHASE" => Self::Chase,
+            "CHECKRELOAD" => Self::CheckReload,
+            "CLOSESHOTGUN2" => Self::CloseShotgun2,
+            "CYBERATTACK" => Self::CyberAttack,
+            "EXPLODE" => Self::Explode,
+            "FACETARGET" => Self::FaceTarget,
+            "FALL" => Self::Fall,
+            "FATATTACK1" => Self::FatAttack1,
+            "FATATTACK2" => Self::FatAttack2,
+            "FATATTACK3" => Self::FatAttack3,
+            "FATRAISE" => Self::FatRaise,
+            "FIRE" => Self::Fire,
+            "FIREBFG" => Self::FireBfg,
+            "FIRECGUN" => Self::FireCgun,
+            "FIRECRACKLE" => Self::FireCrackle,
+            "FIREMISSILE" => Self::FireMissile,
+            "FIREPISTOL" => Self::FirePistol,
+            "FIREPLASMA" => Self::FirePlasma,
+            "FIRESHOTGUN" => Self::FireShotgun,
+            "FIRESHOTGUN2" => Self::FireShotgun2,
+            "GUNFLASH" => Self::GunFlash,
+            "HEADATTACK" => Self::HeadAttack,
+            "HOOF" => Self::Hoof,
+            "KEENDIE" => Self::KeenDie,
+            "LIGHT0" => Self::Light0,
+            "LIGHT1" => Self::Light1,
+            "LIGHT2" => Self::Light2,
+            "LOADSHOTGUN2" => Self::LoadShotgun2,
+            "LOOK" => Self::Look,
+            "LOWER" => Self::Lower,
+            "METAL" => Self::Metal,
+            "OPENSHOTGUN2" => Self::OpenShotgun2,
+            "PAIN" => Self::Pain,
+            "PAINATTACK" => Self::PainAttack,
+            "PAINDIE" => Self::PainDie,
+            "PLAYERSCREAM" => Self::PlayerScream,
+            "POSATTACK" => Self::PosAttack,
+            "PUNCH" => Self::Punch,
+            "RAISE" => Self::Raise,
+            "REFIRE" => Self::Refire,
+            "SPOSATTACK" => Self::SposAttack,
+            "SARGATTACK" => Self::SargAttack,
+            "SAW" => Self::Saw,
+            "SCREAM" => Self::Scream,
+            "SKELFIST" => Self::SkelFist,
+            "SKELMISSILE" => Self::SkelMissile,
+            "SKELWHOOSH" => Self::SkelWhoosh,
+            "SKULLATTACK" => Self::SkullAttack,
+            "SPAWNFLY" => Self::SpawnFly,
+            "SPAWNSOUND" => Self::SpawnSound,
+            "SPIDREFIRE" => Self::SpidRefire,
+            "STARTFIRE" => Self::StartFire,
+            "TRACER" => Self::Tracer,
+            "TROOPATTACK" => Self::TrooAttack,
+            "VILEATTACK" => Self::VileAttack,
+            "VILECHASE" => Self::VileChase,
+            "VILESTART" => Self::VileStart,
+            "VILETARGET" => Self::VileTarget,
+            "WEAPONREADY" => Self::WeaponReady,
+            "XSCREAM" => Self::XScream,
+            _ => return None,
+        })
+    }
+}
+
 /// Dispatches a monster or projectile behavior action by its index.
 ///
 /// This is the primary router for the `A_*` functions (e.g. `A_Look`, `A_Chase`),
@@ -514,7 +603,7 @@ fn p_check_missile_range(
         return false;
     }
 
-    let Some(info) = mobjinfo::MOBJINFO.get(mo_kind as usize) else {
+    let Some(info) = crate::tables::mobjinfo().get(mo_kind as usize) else {
         return false;
     };
     let Some(t) = gs.mobjslab.get(target) else {
@@ -583,9 +672,9 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
     let Some(mo) = gs.mobjslab.get(handle) else {
         return false;
     };
-    let spd = mobjinfo::MOBJINFO
+    let spd = crate::tables::mobjinfo()
         .get(mo.kind as usize)
-        .map_or(Fixed16_16::ZERO, |i| i.speed);
+        .map_or(Fixed16_16::ZERO, mobjinfo::MobjInfo::monster_speed);
     let (mo_x, mo_y, dir, speed) = (mo.x, mo.y, mo.movedir, spd);
 
     if dir == DI_NODIR || dir > 8 {
@@ -827,7 +916,7 @@ fn transition_to_see_state(
     level: Option<&Level>,
 ) {
     // Resolve see_state from mobjinfo.
-    let see_sn = match mobjinfo::MOBJINFO.get(kind as usize) {
+    let see_sn = match crate::tables::mobjinfo().get(kind as usize) {
         Some(info) if info.see_state.0 != 0 => info.see_state,
         _ => return,
     };
@@ -1119,7 +1208,7 @@ pub(crate) fn a_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
         Some(mo) => mo.kind,
         None => return,
     };
-    let info = match mobjinfo::MOBJINFO.get(mo_kind as usize) {
+    let info = match crate::tables::mobjinfo().get(mo_kind as usize) {
         Some(i) => *i,
         None => return,
     };
@@ -1222,7 +1311,7 @@ pub(crate) fn p_check_melee_range(
         return false;
     };
     let (tx, ty) = (t.x.raw(), t.y.raw());
-    let t_radius = mobjinfo::MOBJINFO
+    let t_radius = crate::tables::mobjinfo()
         .get(t.kind as usize)
         .map_or(0, |i| i.radius.raw());
 
@@ -1827,11 +1916,9 @@ mod tests {
     }
 
     fn spawn_trooper(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
-        use crate::mobjinfo::MOBJINFO;
-        use crate::states::STATES;
         use doom_types::mobj_kind::MobjKind;
         let kind = MobjKind::Trooper;
-        let spawn_sn = MOBJINFO[kind as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[kind as usize].spawn_state;
         let mut mo = Mobj::new(
             kind,
             Fixed16_16::from_int(x),
@@ -1841,7 +1928,7 @@ mod tests {
         mo.health = 20;
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
         mo.state = spawn_sn;
-        mo.tics = STATES[spawn_sn.0 as usize].tics;
+        mo.tics = crate::tables::states()[spawn_sn.0 as usize].tics;
         mo.reactiontime = crate::mobjinfo::reactiontime(kind);
         // Face the player at the origin so A_Look's vanilla front-180 test
         // (P_LookForPlayers allaround=false) sees the player as in front.
@@ -1862,10 +1949,8 @@ mod tests {
         y: i32,
         extra_flags: u32,
     ) -> MobjHandle {
-        use crate::mobjinfo::MOBJINFO;
-        use crate::states::STATES;
         let kind = MobjKind::Trooper;
-        let spawn_sn = MOBJINFO[kind as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[kind as usize].spawn_state;
         let mut mo = Mobj::new(
             kind,
             Fixed16_16::from_int(x),
@@ -1875,7 +1960,7 @@ mod tests {
         mo.health = 20;
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL | extra_flags;
         mo.state = spawn_sn;
-        mo.tics = STATES[spawn_sn.0 as usize].tics;
+        mo.tics = crate::tables::states()[spawn_sn.0 as usize].tics;
         mo.reactiontime = crate::mobjinfo::reactiontime(kind);
         mo.angle = Bam(crate::geom::r_point_to_angle2(
             Fixed16_16::from_int(x).raw(),
@@ -2007,7 +2092,7 @@ mod tests {
         }
 
         let mo = gs.mobjslab.get(trooper).expect("item must exist in tests");
-        let see_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].see_state;
         assert_eq!(
             mo.state, see_sn,
             "trooper must be in see_state after A_Look fires"
@@ -2020,7 +2105,7 @@ mod tests {
         let mut gs = make_game_state();
         // Trooper 5000 units away — beyond Manhattan distance 4096.
         let trooper = spawn_trooper(&mut gs, 5000, 0);
-        let spawn_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].spawn_state;
 
         for _ in 0..15 {
             gs.tick(TicCmd::default(), None);
@@ -2039,7 +2124,7 @@ mod tests {
     fn a_look_direct_call_sets_target_and_see_state() {
         let mut gs = make_game_state();
         let trooper = spawn_trooper(&mut gs, 100, 0);
-        let see_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].see_state;
 
         dispatch_action(&mut gs, trooper, Action::Look as u8, None);
 
@@ -2052,7 +2137,7 @@ mod tests {
     fn a_look_does_nothing_when_player_dead() {
         let mut gs = make_game_state();
         let trooper = spawn_trooper(&mut gs, 100, 0);
-        let spawn_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].spawn_state;
 
         // Kill the player.
         gs.mobjslab
@@ -2074,7 +2159,7 @@ mod tests {
     fn a_look_with_sound_target_wakes_non_ambush() {
         let mut gs = make_game_state();
         let trooper = spawn_trooper(&mut gs, 100, 0);
-        let see_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].see_state;
 
         // Set up sound targets: the trooper is in subsector 0 which resolves
         // to sector 0. Without a level, we can't resolve sectors, so we need
@@ -2156,7 +2241,7 @@ mod tests {
         }
 
         let mo = gs.mobjslab.get(trooper).expect("item must exist in tests");
-        let spawn_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].spawn_state;
         assert_eq!(
             mo.state, spawn_sn,
             "trooper must revert to spawn state when target is dead"
@@ -2170,7 +2255,7 @@ mod tests {
     fn a_chase_reaction_time_prevents_attack() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
 
         // Spawn trooper already in chase state with high reaction_time.
         let mut mo = Mobj::new(
@@ -2202,7 +2287,7 @@ mod tests {
     fn a_chase_justattacked_clears_flag_and_skips_attack() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
 
         let mut mo = Mobj::new(
             kind,
@@ -2234,8 +2319,8 @@ mod tests {
     fn a_chase_enters_melee_when_close() {
         let mut gs = make_game_state();
         let kind = MobjKind::Demon; // Has melee state
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
-        let melee_sn = mobjinfo::MOBJINFO[kind as usize].melee_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
+        let melee_sn = crate::tables::mobjinfo()[kind as usize].melee_state;
 
         assert_ne!(melee_sn, StateNum::NULL, "Demon must have melee state");
 
@@ -2267,8 +2352,8 @@ mod tests {
     fn a_chase_enters_missile_state_when_in_range() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
-        let missile_sn = mobjinfo::MOBJINFO[kind as usize].missile_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
+        let missile_sn = crate::tables::mobjinfo()[kind as usize].missile_state;
 
         assert_ne!(
             missile_sn,
@@ -2318,8 +2403,8 @@ mod tests {
     fn a_chase_faces_target_on_attack_entry() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
-        let missile_sn = mobjinfo::MOBJINFO[kind as usize].missile_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
+        let missile_sn = crate::tables::mobjinfo()[kind as usize].missile_state;
 
         let mut mo = Mobj::new(
             kind,
@@ -2356,8 +2441,8 @@ mod tests {
     fn a_chase_does_not_fire_when_movecount_positive() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
-        let missile_sn = mobjinfo::MOBJINFO[kind as usize].missile_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
+        let missile_sn = crate::tables::mobjinfo()[kind as usize].missile_state;
 
         // Spawn trooper within range but with movecount > 0.
         let mut mo = Mobj::new(
@@ -2421,8 +2506,8 @@ mod tests {
     fn a_chase_can_fire_after_movecount_counts_down() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
-        let missile_sn = mobjinfo::MOBJINFO[kind as usize].missile_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
+        let missile_sn = crate::tables::mobjinfo()[kind as usize].missile_state;
 
         let mut mo = Mobj::new(
             kind,
@@ -2606,8 +2691,8 @@ mod tests {
     fn a_chase_far_trooper_respects_random_missile_gate() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
-        let missile_sn = mobjinfo::MOBJINFO[kind as usize].missile_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
+        let missile_sn = crate::tables::mobjinfo()[kind as usize].missile_state;
 
         let mut mo = Mobj::new(
             kind,
@@ -3281,9 +3366,8 @@ mod tests {
         y: i32,
         health: i32,
     ) -> MobjHandle {
-        use crate::mobjinfo::MOBJINFO;
-        use crate::states::{STATES, ids};
-        let see_sn = MOBJINFO[kind as usize].see_state;
+        use crate::states::ids;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
         let fallback_sn = if see_sn.0 != 0 {
             see_sn
         } else {
@@ -3298,7 +3382,7 @@ mod tests {
         mo.health = health;
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
         mo.state = fallback_sn;
-        mo.tics = STATES[fallback_sn.0 as usize].tics;
+        mo.tics = crate::tables::states()[fallback_sn.0 as usize].tics;
         mo.target = gs.player.handle;
         mo.threshold = 60;
         gs.mobjslab.alloc(mo)
@@ -3413,7 +3497,6 @@ mod tests {
     /// DIE3 for the hitscan zombies, DIE4 for the imp/demon).
     #[test]
     fn scream_and_fall_actions_on_vanilla_death_frames() {
-        use crate::states::STATES;
         use crate::states::ids;
 
         // (scream_state, fall_state, name)
@@ -3425,12 +3508,12 @@ mod tests {
         ];
         for &(scream, fall, name) in cases {
             assert_eq!(
-                STATES[scream as usize].action,
+                crate::tables::states()[scream as usize].action,
                 Action::Scream as u8,
                 "{name} A_Scream must fire on the vanilla death frame"
             );
             assert_eq!(
-                STATES[fall as usize].action,
+                crate::tables::states()[fall as usize].action,
                 Action::Fall as u8,
                 "{name} A_Fall must fire on the vanilla death frame"
             );
@@ -3482,10 +3565,8 @@ mod tests {
 
     /// Spawn a monster in its see state with movedir=NODIR, movecount=0.
     fn spawn_monster_chasing_at(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
-        use crate::mobjinfo::MOBJINFO;
-        use crate::states::STATES;
         let kind = MobjKind::Trooper;
-        let see_sn = MOBJINFO[kind as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
         let mut mo = Mobj::new(
             kind,
             Fixed16_16::from_int(x),
@@ -3495,7 +3576,7 @@ mod tests {
         mo.health = 20;
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
         mo.state = see_sn;
-        mo.tics = STATES[see_sn.0 as usize].tics;
+        mo.tics = crate::tables::states()[see_sn.0 as usize].tics;
         mo.target = MobjHandle::NULL;
         mo.threshold = 60;
         mo.movedir = super::DI_NODIR;
@@ -3768,7 +3849,7 @@ mod tests {
     #[test]
     fn a_chase_demon_melee_only_no_missile() {
         // Demon has melee_state but missile_state is S_NULL.
-        let info = &mobjinfo::MOBJINFO[MobjKind::Demon as usize];
+        let info = &crate::tables::mobjinfo()[MobjKind::Demon as usize];
         assert_ne!(info.melee_state, StateNum::NULL);
         assert_eq!(info.missile_state, StateNum::NULL);
     }
@@ -3776,7 +3857,7 @@ mod tests {
     #[test]
     fn a_chase_trooper_missile_only_no_melee() {
         // Trooper has missile_state but melee_state is S_NULL.
-        let info = &mobjinfo::MOBJINFO[MobjKind::Trooper as usize];
+        let info = &crate::tables::mobjinfo()[MobjKind::Trooper as usize];
         assert_eq!(info.melee_state, StateNum::NULL);
         assert_ne!(info.missile_state, StateNum::NULL);
     }
@@ -3785,7 +3866,7 @@ mod tests {
     fn a_chase_with_dead_target_finds_new_target_if_player_alive() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
 
         // Create a "fake" monster target that is dead.
         let dead_mo = Mobj::new(
@@ -3878,7 +3959,7 @@ mod tests {
     fn set_mobj_state_updates_state_and_tics() {
         let mut gs = make_game_state();
         let trooper = spawn_trooper(&mut gs, 100, 0);
-        let see_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].see_state;
 
         set_mobj_state(&mut gs, trooper, see_sn);
 
@@ -3891,7 +3972,7 @@ mod tests {
     fn transition_to_see_state_sets_all_fields() {
         let mut gs = make_game_state();
         let trooper = spawn_trooper(&mut gs, 100, 0);
-        let see_sn = mobjinfo::MOBJINFO[MobjKind::Trooper as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[MobjKind::Trooper as usize].see_state;
 
         let ph = gs.player.handle;
         transition_to_see_state(&mut gs, trooper, MobjKind::Trooper, ph, None);
@@ -3908,7 +3989,7 @@ mod tests {
     fn a_chase_reaction_time_decrements_each_call() {
         let mut gs = make_game_state();
         let kind = MobjKind::Trooper;
-        let see_sn = mobjinfo::MOBJINFO[kind as usize].see_state;
+        let see_sn = crate::tables::mobjinfo()[kind as usize].see_state;
 
         let mut mo = Mobj::new(
             kind,

@@ -40,7 +40,10 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 /// Bumped to 5 when the state table was renumbered to vanilla `info.c` order:
 /// saves store raw state numbers, so a version-4 save would restore every
 /// mobj and psprite into the wrong state.
-const SAVE_VERSION: u32 = 5;
+/// Bumped to 6 when `MobjKind` and the `MF_*` flag bits became vanilla
+/// `mobjtype_t` and `mobjflag_t` numbers: saves store both raw.
+/// Bumped to 7 when the player gained the vanilla `backpack` flag.
+const SAVE_VERSION: u32 = 7;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,6 +494,7 @@ fn write_player_state(w: &mut WriteCursor, p: &PlayerState) {
     for max_ammo in p.max_ammo.iter().copied() {
         w.write_u32(max_ammo);
     }
+    w.write_bool(p.backpack);
     for i in 0..NUM_WEAPONS {
         w.write_bool(p.weapons[i]);
     }
@@ -540,6 +544,7 @@ fn read_player_state(r: &mut ReadCursor<'_>) -> Result<PlayerState, SaveError> {
         *slot = r.read_u32()?;
     }
 
+    let backpack = r.read_bool()?;
     let mut weapons = [false; NUM_WEAPONS];
     for slot in &mut weapons {
         *slot = r.read_bool()?;
@@ -597,15 +602,11 @@ fn read_player_state(r: &mut ReadCursor<'_>) -> Result<PlayerState, SaveError> {
     }
     ps.armor_type = armor_type;
 
-    // Set ammo: drain the default 50 bullets first, then give exact amounts.
-    for i in 0..NUM_AMMO {
-        // Drain all existing ammo by using a huge amount.
-        let _ = ps.use_ammo(i, ps.ammo(i));
-        // Now give the exact saved amount (may exceed default max if backpack was collected).
-    }
+    // Restore ammo and its maxima exactly, with no clamp or weapon switch.
     ps.max_ammo = max_ammo;
+    ps.backpack = backpack;
     for (i, amount) in ammo.iter().copied().enumerate() {
-        ps.give_ammo(i, amount);
+        ps.set_ammo(i, amount);
     }
 
     ps.weapons = weapons;
@@ -1389,9 +1390,10 @@ mod tests {
     fn mobj_kind_roundtrip() {
         // Enumerate over all valid discriminants and ensure they parse properly.
         // And also make sure we test out of bounds.
-        let count = u16::try_from(crate::mobjinfo::MOBJINFO.len()).expect("small table");
+        let count = u16::try_from(crate::tables::mobjinfo().len()).expect("small table");
         for disc in 0..count {
-            let kind = MobjKind::from_repr(disc).expect("every MOBJINFO index maps to a MobjKind");
+            let kind = MobjKind::from_repr(disc)
+                .expect("every crate::tables::mobjinfo() index maps to a MobjKind");
             let mut w = WriteCursor::new(2);
             write_mobj_kind(&mut w, kind);
             let mut r = ReadCursor::new(&w.buf);

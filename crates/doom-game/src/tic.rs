@@ -94,7 +94,7 @@ pub fn p_set_mobj_state(
             return false;
         }
 
-        let entry = match crate::states::STATES.get(state.0 as usize) {
+        let entry = match crate::tables::states().get(state.0 as usize) {
             Some(entry) => *entry,
             None => return false,
         };
@@ -230,7 +230,7 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
 
     // --- Phase 3: State transition ---
     // Look up next_state from the STATES table.
-    let next_sn = crate::states::STATES
+    let next_sn = crate::tables::states()
         .get(cur_state.0 as usize)
         .map_or(StateNum::NULL, |e| e.next_state);
 
@@ -631,6 +631,7 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
     }
 
     crate::weapons::tick_psprites(gs, cmd, level.as_deref());
+    tick_player_counters(gs);
 
     if let Some((x, y, z, subsector)) = post_move_pos
         && let Some(mo) = gs.mobjslab.get_mut(gs.player.handle)
@@ -642,6 +643,37 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
     }
 
     tick_player_mobj_state(gs, level.as_deref());
+}
+
+/// The counters at the end of vanilla `P_PlayerThink`: berserk counts up
+/// (fading its red tint), the timed powers count down, and the invisibility
+/// sphere's `MF_SHADOW` drops off the player when it runs out. The damage and
+/// bonus palette flashes fade one step per tic. Not run while dead.
+pub fn tick_player_counters(gs: &mut GameState) {
+    use crate::player::powers;
+
+    let p = &mut gs.player;
+    if p.powers[powers::PW_STRENGTH] != 0 {
+        p.powers[powers::PW_STRENGTH] = p.powers[powers::PW_STRENGTH].saturating_add(1);
+    }
+    for power in [
+        powers::PW_INVULNERABILITY,
+        powers::PW_INFRARED,
+        powers::PW_IRONFEET,
+    ] {
+        p.powers[power] = p.powers[power].saturating_sub(1);
+    }
+    if p.powers[powers::PW_INVISIBILITY] != 0 {
+        p.powers[powers::PW_INVISIBILITY] -= 1;
+        if p.powers[powers::PW_INVISIBILITY] == 0
+            && let Some(mo) = gs.mobjslab.get_mut(gs.player.handle)
+        {
+            mo.flags &= !crate::mobj::flags::MF_SHADOW;
+        }
+    }
+    let p = &mut gs.player;
+    p.damage_count = p.damage_count.saturating_sub(1);
+    p.bonus_count = p.bonus_count.saturating_sub(1);
 }
 
 /// The state countdown of the player's own `P_MobjThinker`: run, attack,
@@ -665,7 +697,7 @@ fn tick_player_mobj_state(gs: &mut GameState, level: Option<&Level>) {
         }
         mo.state
     };
-    let next_sn = crate::states::STATES
+    let next_sn = crate::tables::states()
         .get(usize::from(cur_state.0))
         .map_or(StateNum::NULL, |e| e.next_state);
     if next_sn != StateNum::NULL {
@@ -755,7 +787,7 @@ impl GameState {
         };
 
         // Step 2: look up next_state.
-        let next_sn = crate::states::STATES
+        let next_sn = crate::tables::states()
             .get(cur_state.0 as usize)
             .map_or(StateNum::NULL, |e| e.next_state);
 
@@ -1351,7 +1383,7 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
         if flags0 & flags::MF_SKULLFLY != 0 {
             let spawn_state = {
                 let mo = gs.mobjslab.get(handle).expect("mobj exists");
-                crate::mobjinfo::MOBJINFO[mo.kind as usize].spawn_state
+                crate::tables::mobjinfo()[mo.kind as usize].spawn_state
             };
             if let Some(mo) = gs.mobjslab.get_mut(handle) {
                 mo.flags &= !flags::MF_SKULLFLY;
@@ -1720,7 +1752,9 @@ fn missile_check_things(
                 if other == m_target {
                     continue; // never hit the actor that fired it
                 }
-                if t_kind != MobjKind::Player {
+                // `DeHackEd` `Monsters Infight = 202` (Chocolate Doom's
+                // `deh_species_infighting`) lets kin hurt each other.
+                if t_kind != MobjKind::Player && !crate::tables::misc().species_infighting {
                     // Explode, but do no damage (monsters don't hurt kin).
                     return false;
                 }
@@ -1753,7 +1787,7 @@ fn p_explode_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&Leve
         mo.momx = Fixed16_16::ZERO;
         mo.momy = Fixed16_16::ZERO;
         mo.momz = Fixed16_16::ZERO;
-        crate::mobjinfo::MOBJINFO[mo.kind as usize].death_state
+        crate::tables::mobjinfo()[mo.kind as usize].death_state
     };
 
     // P_SetMobjState(deathstate) fires the death-state action (rocket ->
@@ -1952,7 +1986,7 @@ mod tests {
         mo.health = 1000;
         let handle = gs.mobjslab.alloc(mo);
 
-        let death_state = crate::mobjinfo::MOBJINFO[MobjKind::ImpFireball as usize].death_state;
+        let death_state = crate::tables::mobjinfo()[MobjKind::ImpFireball as usize].death_state;
         let before = gs.rng.index();
         p_explode_missile(&mut gs, handle, None);
         assert_eq!(
@@ -1971,7 +2005,7 @@ mod tests {
         assert_eq!(mo.momx, Fixed16_16::ZERO);
         assert_eq!(mo.momy, Fixed16_16::ZERO);
         assert_eq!(mo.momz, Fixed16_16::ZERO);
-        let base = crate::states::STATES[death_state.0 as usize].tics;
+        let base = crate::tables::states()[death_state.0 as usize].tics;
         assert!(
             mo.tics >= 1 && mo.tics <= base,
             "tics {} in [1,{base}]",
@@ -2236,7 +2270,10 @@ mod tests {
 
         let mo = gs.mobjslab.get(handle).expect("trooper mobj should exist");
         assert_eq!(mo.state, StateNum(ids::S_POSS_STND2));
-        assert_eq!(mo.tics, 10, "should have reloaded tics from STATES table");
+        assert_eq!(
+            mo.tics, 10,
+            "should have reloaded tics from crate::tables::states() table"
+        );
     }
 
     #[test]
@@ -2540,6 +2577,40 @@ mod tests {
     // =======================================================================
     // Tests: tick_player
     // =======================================================================
+
+    #[test]
+    fn player_counters_run_powers_down_and_drop_the_shadow() {
+        use crate::player::powers;
+        let mut gs = make_game_state();
+        gs.player.powers[powers::PW_INVULNERABILITY] = 2;
+        gs.player.powers[powers::PW_INVISIBILITY] = 1;
+        gs.player.powers[powers::PW_STRENGTH] = 1;
+        gs.player.powers[powers::PW_ALLMAP] = 1;
+        gs.player.bonus_count = 1;
+        gs.player.damage_count = 2;
+        if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
+            mo.flags |= flags::MF_SHADOW;
+        }
+        tick_player_counters(&mut gs);
+        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 1);
+        assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 0);
+        assert_eq!(
+            gs.player.powers[powers::PW_STRENGTH],
+            2,
+            "berserk counts up"
+        );
+        assert_eq!(
+            gs.player.powers[powers::PW_ALLMAP],
+            1,
+            "the map is permanent"
+        );
+        assert_eq!((gs.player.bonus_count, gs.player.damage_count), (0, 1));
+        let shadow = gs
+            .mobjslab
+            .get(gs.player.handle)
+            .is_some_and(|mo| mo.flags & flags::MF_SHADOW != 0);
+        assert!(!shadow);
+    }
 
     #[test]
     fn tick_player_applies_angle_turn() {
@@ -2933,7 +3004,7 @@ mod tests {
     #[test]
     fn tick_mobj_invalid_state_transitions_to_null() {
         let mut gs = make_game_state();
-        let invalid_state = StateNum(crate::states::STATES.len() as u16 + 100);
+        let invalid_state = StateNum(crate::tables::states().len() as u16 + 100);
         let trooper = make_trooper(invalid_state, 1);
         let handle = gs.mobjslab.alloc(trooper);
 

@@ -6,149 +6,13 @@
 //! `p_radius_attack` (splash) from `combat.rs`.
 
 use doom_map::Level;
-use doom_types::{Bam, Fixed16_16};
 
-use crate::combat::{MISSILERANGE, p_line_attack};
-use crate::mobj::{MobjHandle, StateNum};
+use crate::mobj::StateNum;
 use crate::player::{PlayerState, PspriteState, psprite_slots};
-use crate::projectile::p_spawn_player_missile;
 use crate::state::{GameState, SoundRequest};
-use crate::states::{STATES, ids, sprite_names};
-use doom_types::mobj_kind::MobjKind;
-use doom_types::weapons::AmmoType;
+use crate::states::ids;
 use doom_types::weapons::WeaponType;
 use doom_types::{TicCmd, bt};
-
-// ---------------------------------------------------------------------------
-// Weapon stat table
-// ---------------------------------------------------------------------------
-
-/// Per-weapon static firing parameters.
-#[allow(dead_code)]
-struct WeaponInfo {
-    /// Ammo type consumed, or `None` for melee weapons (Fist, Chainsaw).
-    ammo_type: Option<AmmoType>,
-    /// Units of ammo consumed per firing event.
-    ammo_use: u32,
-    /// Minimum damage roll (inclusive).
-    damage_lo: i32,
-    /// Maximum damage roll (inclusive).
-    damage_hi: i32,
-    /// Number of hitscan rays per shot (0 = radius attack, e.g. rocket).
-    pellets: u8,
-    /// Maximum hitscan range in fixed-point map units.
-    range: Fixed16_16,
-    /// Angular spread between pellets in BAM units (0 = no spread).
-    spread: u32,
-    /// True if weapon is melee (Fist, Chainsaw).
-    is_melee: bool,
-}
-
-/// Weapon info table indexed by `WeaponType as usize`.
-///
-/// Entries correspond to: Fist(0), Pistol(1), Shotgun(2), Chaingun(3),
-/// RocketLauncher(4), PlasmaRifle(5), Bfg(6), Chainsaw(7), SuperShotgun(8).
-static WEAPON_INFO: [WeaponInfo; 9] = [
-    // 0 — Fist
-    WeaponInfo {
-        ammo_type: None,
-        ammo_use: 0,
-        damage_lo: 10,
-        damage_hi: 110,
-        pellets: 1,
-        range: Fixed16_16(64 << 16),
-        spread: 0,
-        is_melee: true,
-    },
-    // 1 — Pistol
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Bullets),
-        ammo_use: 1,
-        damage_lo: 5,
-        damage_hi: 15,
-        pellets: 1,
-        range: MISSILERANGE,
-        spread: 0,
-        is_melee: false,
-    },
-    // 2 — Shotgun
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Shells),
-        ammo_use: 1,
-        damage_lo: 5,
-        damage_hi: 15,
-        pellets: 7,
-        range: MISSILERANGE,
-        spread: 0x1400_0000, // ≈ 5.6° per pellet in BAM
-        is_melee: false,
-    },
-    // 3 — Chaingun
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Bullets),
-        ammo_use: 1,
-        damage_lo: 5,
-        damage_hi: 15,
-        pellets: 1,
-        range: MISSILERANGE,
-        spread: 0,
-        is_melee: false,
-    },
-    // 4 — RocketLauncher (pellets=0 → radius attack)
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Rockets),
-        ammo_use: 1,
-        damage_lo: 80,
-        damage_hi: 160,
-        pellets: 0,
-        range: Fixed16_16::ZERO, // unused — radius attack
-        spread: 0,
-        is_melee: false,
-    },
-    // 5 — PlasmaRifle
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Cells),
-        ammo_use: 1,
-        damage_lo: 5,
-        damage_hi: 40,
-        pellets: 1,
-        range: MISSILERANGE,
-        spread: 0,
-        is_melee: false,
-    },
-    // 6 — BFG 9000
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Cells),
-        ammo_use: 40,
-        damage_lo: 100,
-        damage_hi: 800,
-        pellets: 1,
-        range: MISSILERANGE,
-        spread: 0,
-        is_melee: false,
-    },
-    // 7 — Chainsaw
-    WeaponInfo {
-        ammo_type: None,
-        ammo_use: 0,
-        damage_lo: 10,
-        damage_hi: 110,
-        pellets: 1,
-        range: Fixed16_16(64 << 16),
-        spread: 0,
-        is_melee: true,
-    },
-    // 8 — SuperShotgun
-    WeaponInfo {
-        ammo_type: Some(AmmoType::Shells),
-        ammo_use: 2,
-        damage_lo: 5,
-        damage_hi: 15,
-        pellets: 20,
-        range: MISSILERANGE,
-        spread: 0x1400_0000, // same spread as regular shotgun
-        is_melee: false,
-    },
-];
 
 /// Normal fully-raised (resting) psprite Y offset.
 ///
@@ -176,85 +40,9 @@ const FINEMASK: u32 = 8191;
 /// `finesine`/`finecosine` table index can reuse the BAM-indexed trig helpers.
 const FINE_TO_BAM_SHIFT: u32 = 19;
 
-#[derive(Clone, Copy)]
-struct WeaponPspriteInfo {
-    up: StateNum,
-    down: StateNum,
-    ready: StateNum,
-    attack: StateNum,
-}
-
-const fn weapon_psprite_sprite(weapon: WeaponType) -> u16 {
-    match weapon {
-        WeaponType::Fist => sprite_names::SPR_PUNG,
-        WeaponType::Pistol => sprite_names::SPR_PISG,
-        WeaponType::Shotgun => sprite_names::SPR_SHTG,
-        WeaponType::Chaingun => sprite_names::SPR_CHGG,
-        WeaponType::RocketLauncher => sprite_names::SPR_MISG,
-        WeaponType::PlasmaRifle => sprite_names::SPR_PLSG,
-        WeaponType::Bfg => sprite_names::SPR_BFGG,
-        WeaponType::Chainsaw => sprite_names::SPR_SAWG,
-        WeaponType::SuperShotgun => sprite_names::SPR_SHT2,
-    }
-}
-
-const fn weapon_psprite_info(weapon: WeaponType) -> WeaponPspriteInfo {
-    match weapon {
-        WeaponType::Fist => WeaponPspriteInfo {
-            up: StateNum(ids::S_PUNCHUP),
-            down: StateNum(ids::S_PUNCHDOWN),
-            ready: StateNum(ids::S_PUNCH),
-            attack: StateNum(ids::S_PUNCH1),
-        },
-        WeaponType::Pistol => WeaponPspriteInfo {
-            up: StateNum(ids::S_PISTOLUP),
-            down: StateNum(ids::S_PISTOLDOWN),
-            ready: StateNum(ids::S_PISTOL),
-            attack: StateNum(ids::S_PISTOL1),
-        },
-        WeaponType::Shotgun => WeaponPspriteInfo {
-            up: StateNum(ids::S_SGUNUP),
-            down: StateNum(ids::S_SGUNDOWN),
-            ready: StateNum(ids::S_SGUN),
-            attack: StateNum(ids::S_SGUN1),
-        },
-        WeaponType::Chaingun => WeaponPspriteInfo {
-            up: StateNum(ids::S_CHAINUP),
-            down: StateNum(ids::S_CHAINDOWN),
-            ready: StateNum(ids::S_CHAIN),
-            attack: StateNum(ids::S_CHAIN1),
-        },
-        WeaponType::RocketLauncher => WeaponPspriteInfo {
-            up: StateNum(ids::S_MISSILEUP),
-            down: StateNum(ids::S_MISSILEDOWN),
-            ready: StateNum(ids::S_MISSILE),
-            attack: StateNum(ids::S_MISSILE1),
-        },
-        WeaponType::PlasmaRifle => WeaponPspriteInfo {
-            up: StateNum(ids::S_PLASMAUP),
-            down: StateNum(ids::S_PLASMADOWN),
-            ready: StateNum(ids::S_PLASMA),
-            attack: StateNum(ids::S_PLASMA1),
-        },
-        WeaponType::Bfg => WeaponPspriteInfo {
-            up: StateNum(ids::S_BFGUP),
-            down: StateNum(ids::S_BFGDOWN),
-            ready: StateNum(ids::S_BFG),
-            attack: StateNum(ids::S_BFG1),
-        },
-        WeaponType::Chainsaw => WeaponPspriteInfo {
-            up: StateNum(ids::S_SAWUP),
-            down: StateNum(ids::S_SAWDOWN),
-            ready: StateNum(ids::S_SAW),
-            attack: StateNum(ids::S_SAW1),
-        },
-        WeaponType::SuperShotgun => WeaponPspriteInfo {
-            up: StateNum(ids::S_DSGUNUP),
-            down: StateNum(ids::S_DSGUNDOWN),
-            ready: StateNum(ids::S_DSGUN),
-            attack: StateNum(ids::S_DSGUN1),
-        },
-    }
+/// The live (`DeHackEd`-patchable) `weaponinfo[]` entry for `weapon`.
+fn weapon_info(weapon: WeaponType) -> &'static crate::tables::WeaponInfo {
+    &crate::tables::weaponinfo()[weapon as usize]
 }
 
 fn init_psprite_state(player: &mut PlayerState, slot: usize, state: StateNum) {
@@ -265,7 +53,7 @@ fn init_psprite_state(player: &mut PlayerState, slot: usize, state: StateNum) {
         return;
     }
 
-    let Some(entry) = STATES.get(state.0 as usize) else {
+    let Some(entry) = crate::tables::states().get(state.0 as usize) else {
         psprite.state = StateNum::NULL;
         psprite.tics = 0;
         return;
@@ -274,7 +62,7 @@ fn init_psprite_state(player: &mut PlayerState, slot: usize, state: StateNum) {
     psprite.tics = i32::from(entry.tics);
 }
 
-fn set_psprite_state(
+pub(crate) fn set_psprite_state(
     gs: &mut GameState,
     slot: usize,
     mut state: StateNum,
@@ -288,7 +76,7 @@ fn set_psprite_state(
             return;
         }
 
-        let Some(entry) = STATES.get(state.0 as usize) else {
+        let Some(entry) = crate::tables::states().get(state.0 as usize) else {
             gs.player.psprites[slot].state = StateNum::NULL;
             gs.player.psprites[slot].tics = 0;
             return;
@@ -296,6 +84,15 @@ fn set_psprite_state(
 
         gs.player.psprites[slot].state = state;
         gs.player.psprites[slot].tics = i32::from(entry.tics);
+
+        // Vanilla `P_SetPsprite`: a state with a non-zero `misc1` places the
+        // psprite at `(misc1, misc2)` ("coordinate set"). No vanilla state
+        // does; `DeHackEd` `Unknown 1`/`Unknown 2` can. `sx` is kept in whole
+        // pixels and `sy` in 16.16 fixed point.
+        if entry.misc1 != 0 {
+            gs.player.psprites[slot].sx = entry.misc1;
+            gs.player.psprites[slot].sy = entry.misc2 << 16;
+        }
 
         if entry.action != crate::actions::Action::NoAction as u8 {
             dispatch_psprite_action(gs, entry.action, cmd, level);
@@ -314,7 +111,7 @@ fn set_psprite_state(
 
 fn bring_up_weapon(player: &mut PlayerState) {
     let weapon = player.pending_weapon.take().unwrap_or(player.weapon);
-    let info = weapon_psprite_info(weapon);
+    let up = weapon_info(weapon).upstate;
     player.weapon = weapon;
     player.psprites[psprite_slots::WEAPON].sx = 0;
     // Vanilla `P_BringUpWeapon` sets sy = WEAPONBOTTOM and then immediately runs
@@ -324,17 +121,28 @@ fn bring_up_weapon(player: &mut PlayerState) {
     // one extra tic, delaying every weapon bring-up (and thus the first shot
     // after a weapon switch) by a tic.  The step never reaches WEAPONTOP
     // (128-6 > 32), so no ready transition happens this tic, exactly as vanilla.
-    player.psprites[psprite_slots::WEAPON].sy = WEAPON_BOTTOM - RAISE_SPEED;
-    init_psprite_state(player, psprite_slots::WEAPON, info.up);
+    // A `DeHackEd` up-state with another action gets no pre-step.
+    let raises = crate::tables::states()
+        .get(up.0 as usize)
+        .is_some_and(|entry| entry.action == crate::actions::Action::Raise as u8);
+    player.psprites[psprite_slots::WEAPON].sy = if raises {
+        WEAPON_BOTTOM - RAISE_SPEED
+    } else {
+        WEAPON_BOTTOM
+    };
+    init_psprite_state(player, psprite_slots::WEAPON, up);
 }
 
 fn begin_lower_weapon(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    let info = weapon_psprite_info(gs.player.weapon);
-    set_psprite_state(gs, psprite_slots::WEAPON, info.down, cmd, level);
+    let down = weapon_info(gs.player.weapon).downstate;
+    set_psprite_state(gs, psprite_slots::WEAPON, down, cmd, level);
 }
 
+/// Vanilla `P_CheckAmmo` (`p_pspr.c`): `true` when the ready weapon has
+/// enough ammo for one shot; otherwise pick the replacement weapon by the
+/// fixed vanilla preferences and start lowering the current one.
 fn check_ammo(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) -> bool {
-    if player_can_fire(gs) {
+    if crate::weapon_fire::has_ammo(&gs.player, gs.player.weapon) {
         return true;
     }
     // Vanilla `P_CheckAmmo` (p_pspr.c) does NOT reset `player->refire`: the reset
@@ -345,7 +153,7 @@ fn check_ammo(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) -> bool {
     // `P_GunShot`, drawing the two extra `P_SubRandom` spread bytes vanilla draws).
     // Zeroing it here made that first shot spuriously accurate, dropping two
     // P_Random draws versus vanilla.
-    gs.player.pending_weapon = crate::weapon_fire::select_next_weapon(gs);
+    gs.player.pending_weapon = Some(crate::weapon_fire::select_next_weapon(gs));
     begin_lower_weapon(gs, cmd, level);
     false
 }
@@ -360,7 +168,9 @@ fn queue_weapon_sound_and_noise(gs: &mut GameState, weapon: WeaponType, _level: 
 }
 
 fn set_player_mobj_state(gs: &mut GameState, state: StateNum) {
-    let tics = STATES.get(state.0 as usize).map_or(0, |entry| entry.tics);
+    let tics = crate::tables::states()
+        .get(state.0 as usize)
+        .map_or(0, |entry| entry.tics);
     if let Some(player_mobj) = gs.mobjslab.get_mut(gs.player.handle) {
         player_mobj.state = state;
         player_mobj.tics = tics;
@@ -390,40 +200,22 @@ fn begin_player_weapon_attack(gs: &mut GameState) {
     set_player_mobj_state(gs, StateNum(ids::S_PLAY_ATK1));
 }
 
-fn start_weapon_flash(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    let weapon_state = gs.player.psprites[psprite_slots::WEAPON].state;
-    let flash_state = match gs.player.weapon {
-        WeaponType::Fist | WeaponType::Chainsaw => StateNum::NULL,
-        WeaponType::Pistol => StateNum(ids::S_PISTOLFLASH),
-        WeaponType::Shotgun => StateNum(ids::S_SGUNFLASH1),
-        WeaponType::SuperShotgun => StateNum(ids::S_DSGUNFLASH1),
-        WeaponType::Chaingun => {
-            if weapon_state == StateNum(ids::S_CHAIN2) {
-                StateNum(ids::S_CHAINFLASH2)
-            } else {
-                StateNum(ids::S_CHAINFLASH1)
-            }
-        }
-        WeaponType::RocketLauncher => StateNum(ids::S_MISSILEFLASH1),
-        WeaponType::PlasmaRifle => {
-            if gs.p_random() & 1 == 0 {
-                StateNum(ids::S_PLASMAFLASH1)
-            } else {
-                StateNum(ids::S_PLASMAFLASH2)
-            }
-        }
-        WeaponType::Bfg => StateNum(ids::S_BFGFLASH1),
-    };
+/// Vanilla `P_SetPsprite(player, ps_flash, state)` as the `A_Fire*` and
+/// `A_GunFlash` actions call it. The flash psprite's position follows the
+/// weapon's at the end of every [`tick_psprites`].
+fn set_flash(gs: &mut GameState, state: StateNum, cmd: TicCmd, level: Option<&Level>) {
+    set_psprite_state(gs, psprite_slots::FLASH, state, cmd, level);
+}
 
-    if flash_state == StateNum::NULL {
-        return;
-    }
-
-    set_player_mobj_state(gs, StateNum(ids::S_PLAY_ATK2));
-    let weapon_psprite = gs.player.psprites[psprite_slots::WEAPON];
-    gs.player.psprites[psprite_slots::FLASH].sx = weapon_psprite.sx;
-    gs.player.psprites[psprite_slots::FLASH].sy = WEAPON_TOP;
-    set_psprite_state(gs, psprite_slots::FLASH, flash_state, cmd, level);
+/// `weaponinfo[readyweapon].flashstate + offset`, the arithmetic vanilla's
+/// plasma rifle and chaingun use to pick between their two flash frames.
+fn flash_state_plus(gs: &GameState, offset: u16) -> StateNum {
+    StateNum(
+        weapon_info(gs.player.weapon)
+            .flashstate
+            .0
+            .wrapping_add(offset),
+    )
 }
 
 fn apply_pending_weapon_change(gs: &mut GameState, cmd: TicCmd) {
@@ -443,7 +235,9 @@ fn a_weapon_ready(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     ensure_player_mobj_state(gs);
     restore_player_ready_state(gs);
 
-    if gs.player.pending_weapon.is_some() || !player_can_fire(gs) {
+    // Vanilla lowers only for a pending change or a dead player; running out
+    // of ammo is caught by `P_CheckAmmo` when the trigger is pulled.
+    if gs.player.pending_weapon.is_some() || gs.player.health() == 0 {
         begin_lower_weapon(gs, cmd, level);
         return;
     }
@@ -503,7 +297,7 @@ fn a_weapon_ready_bob(gs: &mut GameState) {
 /// several tics **before** the muzzle-flash frame actually fires the shot.
 /// Vanilla wakes nearby monsters at trigger-pull time, not at bullet time, so
 /// the sound-propagation cascade must start here, not in `A_Fire*`.
-fn p_fire_weapon(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
+pub(crate) fn p_fire_weapon(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     // Vanilla `P_FireWeapon` (p_pspr.c) checks ammo BEFORE entering the attack
     // state: `if (!P_CheckAmmo(player)) return;`.  When ammo is insufficient
     // (e.g. `A_ReFire` pulls the trigger on the last shell), `P_CheckAmmo`
@@ -516,8 +310,8 @@ fn p_fire_weapon(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
         return;
     }
     begin_player_weapon_attack(gs);
-    let info = weapon_psprite_info(gs.player.weapon);
-    set_psprite_state(gs, psprite_slots::WEAPON, info.attack, cmd, level);
+    let attack = weapon_info(gs.player.weapon).atkstate;
+    set_psprite_state(gs, psprite_slots::WEAPON, attack, cmd, level);
     if let Some(lv) = level {
         let handle = gs.player.handle;
         crate::sound::p_noise_alert(gs, lv, handle, handle);
@@ -527,22 +321,32 @@ fn p_fire_weapon(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
 fn a_lower(gs: &mut GameState) {
     let weapon = &mut gs.player.psprites[psprite_slots::WEAPON];
     weapon.sy = (weapon.sy + LOWER_SPEED).min(WEAPON_BOTTOM);
-    if weapon.sy == WEAPON_BOTTOM {
-        bring_up_weapon(&mut gs.player);
+    if weapon.sy < WEAPON_BOTTOM {
+        return;
     }
+    // Vanilla `A_Lower`: a dead player keeps the weapon off screen.
+    if gs.player.health() == 0 {
+        gs.player.psprites[psprite_slots::WEAPON].state = StateNum::NULL;
+        gs.player.psprites[psprite_slots::WEAPON].tics = 0;
+        return;
+    }
+    bring_up_weapon(&mut gs.player);
 }
 
 fn a_raise(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     let weapon = &mut gs.player.psprites[psprite_slots::WEAPON];
     weapon.sy = (weapon.sy - RAISE_SPEED).max(WEAPON_TOP);
     if weapon.sy == WEAPON_TOP {
-        let ready = weapon_psprite_info(gs.player.weapon).ready;
+        let ready = weapon_info(gs.player.weapon).readystate;
         set_psprite_state(gs, psprite_slots::WEAPON, ready, cmd, level);
     }
 }
 
+/// Vanilla `A_GunFlash`: the rocket launcher and BFG muzzle flash.
 fn a_gun_flash(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    start_weapon_flash(gs, cmd, level);
+    set_player_mobj_state(gs, StateNum(ids::S_PLAY_ATK2));
+    let flash = weapon_info(gs.player.weapon).flashstate;
+    set_flash(gs, flash, cmd, level);
 }
 
 fn a_refire(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
@@ -597,70 +401,96 @@ fn a_punch(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
     queue_weapon_sound_and_noise(gs, WeaponType::Fist, level);
 }
 
+/// Vanilla `DecreaseAmmo(player, weaponinfo[readyweapon].ammo, amount)`.
+fn decrease_ammo(gs: &mut GameState, amount: u32) {
+    let ammo = crate::weapon_fire::weapon_ammo(gs.player.weapon);
+    gs.player.decrease_ammo_slot(ammo, amount);
+}
+
+/// The shared opening of vanilla `A_FirePistol`, `A_FireShotgun` and
+/// `A_FireShotgun2`: fire sound, `S_PLAY_ATK2`, `DecreaseAmmo`, then the
+/// muzzle flash, all before the shot itself.
+fn begin_hitscan_shot(
+    gs: &mut GameState,
+    sound: WeaponType,
+    ammo_used: u32,
+    cmd: TicCmd,
+    level: Option<&Level>,
+) {
+    queue_weapon_sound_and_noise(gs, sound, level);
+    set_player_mobj_state(gs, StateNum(ids::S_PLAY_ATK2));
+    decrease_ammo(gs, ammo_used);
+    let flash = weapon_info(gs.player.weapon).flashstate;
+    set_flash(gs, flash, cmd, level);
+}
+
+/// Vanilla `A_FirePistol`.
 fn a_fire_pistol(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
-        return;
-    }
+    begin_hitscan_shot(gs, WeaponType::Pistol, 1, cmd, level);
     crate::weapon_fire::p_fire_pistol(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::Pistol, level);
-    start_weapon_flash(gs, cmd, level);
 }
 
+/// Vanilla `A_FireShotgun`.
 fn a_fire_shotgun(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
-        return;
-    }
+    begin_hitscan_shot(gs, WeaponType::Shotgun, 1, cmd, level);
     crate::weapon_fire::p_fire_shotgun(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::Shotgun, level);
-    start_weapon_flash(gs, cmd, level);
 }
 
+/// Vanilla `A_FireShotgun2`.
 fn a_fire_shotgun2(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
-        return;
-    }
+    begin_hitscan_shot(gs, WeaponType::SuperShotgun, 2, cmd, level);
     crate::weapon_fire::p_fire_super_shotgun(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::SuperShotgun, level);
-    start_weapon_flash(gs, cmd, level);
 }
 
+/// Vanilla `A_FireCGun`: plays the sound, then does nothing more when the
+/// ready weapon's ammo is empty. The flash frame follows the firing frame:
+/// `flashstate + (psp->state - S_CHAIN1)`.
 fn a_fire_cgun(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
+    queue_weapon_sound_and_noise(gs, WeaponType::Chaingun, level);
+    let ammo = crate::weapon_fire::weapon_ammo(gs.player.weapon);
+    if gs.player.ammo_slot(ammo) == 0 {
         return;
     }
+    set_player_mobj_state(gs, StateNum(ids::S_PLAY_ATK2));
+    decrease_ammo(gs, 1);
+    let offset = gs.player.psprites[psprite_slots::WEAPON]
+        .state
+        .0
+        .wrapping_sub(ids::S_CHAIN1);
+    let flash = flash_state_plus(gs, offset);
+    set_flash(gs, flash, cmd, level);
     crate::weapon_fire::p_fire_chaingun(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::Chaingun, level);
-    start_weapon_flash(gs, cmd, level);
 }
 
-fn a_fire_missile(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
-        return;
-    }
+/// Vanilla `A_FireMissile`: no flash of its own (the launcher's `A_GunFlash`
+/// frame comes first).
+fn a_fire_missile(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
+    decrease_ammo(gs, 1);
     crate::weapon_fire::p_fire_rocket(gs, level);
     queue_weapon_sound_and_noise(gs, WeaponType::RocketLauncher, level);
-    let _ = cmd;
 }
 
+/// Vanilla `A_FirePlasma`: the flash frame is `flashstate + (P_Random()&1)`,
+/// drawn BEFORE the missile spawns (whose own `P_Random` follows).
 fn a_fire_plasma(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
-        return;
-    }
+    decrease_ammo(gs, 1);
+    let offset = u16::from(gs.p_random() & 1);
+    let flash = flash_state_plus(gs, offset);
+    set_flash(gs, flash, cmd, level);
     crate::weapon_fire::p_fire_plasma(gs, level);
     queue_weapon_sound_and_noise(gs, WeaponType::PlasmaRifle, level);
-    start_weapon_flash(gs, cmd, level);
 }
 
 fn a_bfg_sound(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
     queue_weapon_sound_and_noise(gs, WeaponType::Bfg, level);
 }
 
-fn a_fire_bfg(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    if !check_ammo(gs, cmd, level) {
-        return;
-    }
+/// Vanilla `A_FireBFG`: uses `BFG cells/shot` from the Misc table and sets
+/// no flash (the BFG's `A_GunFlash` frame comes first).
+fn a_fire_bfg(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
+    let cells = u32::try_from(crate::tables::misc().bfg_cells_per_shot).unwrap_or(0);
+    decrease_ammo(gs, cells);
     crate::weapon_fire::p_fire_bfg(gs, level);
-    start_weapon_flash(gs, cmd, level);
 }
 
 fn a_saw(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
@@ -715,7 +545,7 @@ fn tick_psprite_slot(gs: &mut GameState, slot: usize, cmd: TicCmd, level: Option
         return;
     }
 
-    let next_state = STATES
+    let next_state = crate::tables::states()
         .get(state.0 as usize)
         .map_or(StateNum::NULL, |entry| entry.next_state);
     set_psprite_state(gs, slot, next_state, cmd, level);
@@ -739,121 +569,27 @@ pub fn tick_psprites(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     if gs.player.psprites[psprite_slots::WEAPON].state == StateNum::NULL && !gs.player.is_dead() {
         setup_psprites(&mut gs.player);
     }
-    if let Some(state) = STATES.get(gs.player.psprites[psprite_slots::WEAPON].state.0 as usize)
-        && state.sprite != weapon_psprite_sprite(gs.player.weapon)
-        && !gs.player.is_dead()
-    {
-        setup_psprites(&mut gs.player);
-    }
     apply_pending_weapon_change(gs, cmd);
     tick_psprite_slot(gs, psprite_slots::FLASH, cmd, level);
     tick_psprite_slot(gs, psprite_slots::WEAPON, cmd, level);
     gs.player.attack_down = cmd.buttons & bt::BT_ATTACK != 0;
+    // End of vanilla `P_MovePsprites`: the flash is drawn where the weapon is.
+    let weapon = gs.player.psprites[psprite_slots::WEAPON];
+    gs.player.psprites[psprite_slots::FLASH].sx = weapon.sx;
+    gs.player.psprites[psprite_slots::FLASH].sy = weapon.sy;
 }
 
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
-/// Fire the player's current weapon once.
+/// Returns `true` if the ready weapon has enough ammo for one shot
+/// (vanilla `P_CheckAmmo`'s test, using the live weapon and Misc tables).
 ///
-/// Called when `bt::BT_ATTACK` is set in a `TicCmd` and the player is alive.
-///
-/// # Ammo check
-/// If the current weapon requires ammo and the player has insufficient ammo,
-/// this function returns immediately without firing or consuming ammo.
-///
-/// # Projectile weapons
-/// Rocket Launcher, Plasma Rifle, and BFG 9000 spawn projectile actors via
-/// `p_spawn_player_missile`.  Projectile movement and collision are handled per
-/// missile inside `tick_mobj` (vanilla `P_MobjThinker`) during the tick loop.
-///
-/// # Hitscan weapons
-/// Fires `pellets` separate rays via `p_line_attack`.  Each pellet's angle is
-/// spread evenly around the actor's facing direction.
-pub fn fire_weapon(gs: &mut GameState, level: Option<&Level>, handle: MobjHandle) {
-    use doom_types::weapons::WeaponType;
-
-    let weapon = gs.player.weapon;
-    let info = &WEAPON_INFO[weapon as usize];
-
-    // --- Ammo check ---
-    if let Some(ammo_type) = info.ammo_type {
-        let available = gs.player.ammo(ammo_type as usize);
-        if available < info.ammo_use {
-            return;
-        }
-        // We already verified available >= ammo_use above; this cannot fail.
-        gs.player.use_ammo(ammo_type as usize, info.ammo_use);
-    }
-
-    // --- Projectile weapons: spawn a missile actor ---
-    match weapon {
-        WeaponType::RocketLauncher => {
-            p_spawn_player_missile(gs, handle, MobjKind::Rocket, level);
-            return;
-        }
-        WeaponType::PlasmaRifle => {
-            p_spawn_player_missile(gs, handle, MobjKind::PlasmaBall, level);
-            return;
-        }
-        WeaponType::Bfg => {
-            p_spawn_player_missile(gs, handle, MobjKind::BfgBall, level);
-            return;
-        }
-        _ => {} // hitscan weapons fall through
-    }
-
-    // --- Gather source angle (copy out before mutable borrows) ---
-    let Some(mo) = gs.mobjslab.get(handle) else {
-        return;
-    };
-    let base_angle: Bam = mo.angle;
-
-    let pellets = info.pellets;
-    let spread = info.spread;
-    let range = info.range;
-
-    // Deterministic pseudo-random damage using tic_num.
-    let tic = gs.tic_num;
-    let damage_range = (info.damage_hi - info.damage_lo + 1) as u32;
-    let damage_lo = info.damage_lo;
-
-    // --- Hitscan: fire each pellet ---
-    for i in 0..pellets {
-        // Compute per-pellet angle.
-        // For single-pellet weapons spread=0, so this is just base_angle.
-        // For multi-pellet (shotgun): center the spread around base_angle.
-        //   offset = spread * i - spread * (pellets - 1) / 2
-        let shot_angle: Bam = if pellets == 1 || spread == 0 {
-            base_angle
-        } else {
-            // Center the spread: pellet i fires at base_angle + spread*(i) - spread*(pellets-1)/2
-            let positive_offset = spread.wrapping_mul(u32::from(i));
-            let center_offset = spread.wrapping_mul(u32::from(pellets).wrapping_sub(1)) / 2;
-            Bam(base_angle
-                .0
-                .wrapping_add(positive_offset)
-                .wrapping_sub(center_offset))
-        };
-
-        // Deterministic damage: vary by pellet index and tic_num.
-        let damage = damage_lo + ((tic.wrapping_add(u32::from(i))) % damage_range) as i32;
-
-        p_line_attack(gs, handle, shot_angle, range, 0, damage, level);
-    }
-}
-
-/// Returns `true` if the player's current weapon has sufficient ammo to fire.
-///
-/// Always returns `true` for melee weapons (Fist, Chainsaw) regardless of
-/// ammo counts.
+/// Always `true` for weapons whose ammo type is `am_noammo` (fist, chainsaw).
 #[must_use]
 pub fn player_can_fire(gs: &GameState) -> bool {
-    let weapon = gs.player.weapon;
-    let info = &WEAPON_INFO[weapon as usize];
-    info.ammo_type
-        .is_none_or(|ammo_type| gs.player.ammo(ammo_type as usize) >= info.ammo_use)
+    crate::weapon_fire::has_ammo(&gs.player, gs.player.weapon)
 }
 
 // ---------------------------------------------------------------------------
@@ -868,7 +604,7 @@ mod tests {
     use crate::state::GameState;
     use crate::states::ids;
     use doom_types::mobj_kind::MobjKind;
-    use doom_types::weapons::WeaponType;
+    use doom_types::weapons::{AmmoType, WeaponType};
     use doom_types::{Bam, Fixed16_16};
     use doom_types::{TicCmd, bt};
 
@@ -912,154 +648,189 @@ mod tests {
             .count()
     }
 
-    // -----------------------------------------------------------------------
-    // Test 1: pistol consumes one bullet per shot
-    // -----------------------------------------------------------------------
+    fn flash_state(gs: &GameState) -> StateNum {
+        gs.player.psprites[psprite_slots::FLASH].state
+    }
 
     #[test]
-    fn pistol_consumes_one_clip_ammo() {
+    fn a_fire_pistol_uses_one_bullet_and_sets_the_table_flash() {
         let mut gs = make_game_state();
-        // pistol_start gives 50 bullets; weapon defaults to Pistol.
         let before = gs.player.ammo(AmmoType::Bullets as usize);
-        let handle = gs.player.handle;
-        fire_weapon(&mut gs, None, handle);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(
-            after,
-            before - 1,
-            "pistol must consume exactly 1 bullet per shot"
-        );
+        a_fire_pistol(&mut gs, TicCmd::default(), None);
+        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), before - 1);
+        assert_eq!(flash_state(&gs), StateNum(ids::S_PISTOLFLASH));
+        let mobj_state = gs.mobjslab.get(gs.player.handle).map(|mo| mo.state);
+        assert_eq!(mobj_state, Some(StateNum(ids::S_PLAY_ATK2)));
     }
-
-    // -----------------------------------------------------------------------
-    // Test 2: fist never consumes any ammo
-    // -----------------------------------------------------------------------
 
     #[test]
-    fn fist_never_consumes_ammo() {
+    fn fist_and_chainsaw_never_use_ammo() {
         let mut gs = make_game_state();
+        let before = gs.player.ammo(AmmoType::Bullets as usize);
         gs.player.weapon = WeaponType::Fist;
-        let before_bullets = gs.player.ammo(AmmoType::Bullets as usize);
-        let handle = gs.player.handle;
-        fire_weapon(&mut gs, None, handle);
-        let after_bullets = gs.player.ammo(AmmoType::Bullets as usize);
+        a_punch(&mut gs, TicCmd::default(), None);
+        gs.player.weapon = WeaponType::Chainsaw;
+        a_saw(&mut gs, TicCmd::default(), None);
+        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), before);
+    }
+
+    #[test]
+    fn a_fire_shotgun_uses_one_shell_and_ssg_two() {
+        let mut gs = make_game_state();
+        gs.player.give_ammo(AmmoType::Shells as usize, 10);
+        gs.player.weapon = WeaponType::Shotgun;
+        a_fire_shotgun(&mut gs, TicCmd::default(), None);
+        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 9);
+        assert_eq!(flash_state(&gs), StateNum(ids::S_SGUNFLASH1));
+        gs.player.weapon = WeaponType::SuperShotgun;
+        a_fire_shotgun2(&mut gs, TicCmd::default(), None);
+        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 7);
+        assert_eq!(flash_state(&gs), StateNum(ids::S_DSGUNFLASH1));
+    }
+
+    #[test]
+    fn a_fire_bfg_uses_cells_per_shot_and_sets_no_flash() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::Bfg;
+        gs.player.give_ammo(AmmoType::Cells as usize, 100);
+        a_fire_bfg(&mut gs, TicCmd::default(), None);
+        let cells = u32::try_from(crate::tables::misc().bfg_cells_per_shot).unwrap_or(0);
+        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), 100 - cells);
+        assert_eq!(flash_state(&gs), StateNum::NULL, "A_FireBFG sets no flash");
+        assert_eq!(count_mobjs_of_kind(&gs, MobjKind::BfgBall), 1);
+    }
+
+    #[test]
+    fn a_fire_missile_uses_one_rocket_and_sets_no_flash() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::RocketLauncher;
+        gs.player.give_ammo(AmmoType::Rockets as usize, 5);
+        a_fire_missile(&mut gs, TicCmd::default(), None);
+        assert_eq!(gs.player.ammo(AmmoType::Rockets as usize), 4);
+        assert_eq!(flash_state(&gs), StateNum::NULL);
+        assert_eq!(count_mobjs_of_kind(&gs, MobjKind::Rocket), 1);
+    }
+
+    #[test]
+    fn a_gun_flash_sets_the_ready_weapons_flash_state() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::RocketLauncher;
+        a_gun_flash(&mut gs, TicCmd::default(), None);
+        assert_eq!(flash_state(&gs), StateNum(ids::S_MISSILEFLASH1));
+        gs.player.weapon = WeaponType::Bfg;
+        a_gun_flash(&mut gs, TicCmd::default(), None);
+        assert_eq!(flash_state(&gs), StateNum(ids::S_BFGFLASH1));
+    }
+
+    #[test]
+    fn a_fire_plasma_draws_the_flash_random_before_the_missile() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::PlasmaRifle;
+        gs.player.give_ammo(AmmoType::Cells as usize, 10);
+        // The first P_Random byte picks the flash frame, as in vanilla.
+        let mut probe = gs.rng.clone();
+        let first = probe.next_byte();
+        a_fire_plasma(&mut gs, TicCmd::default(), None);
+        let expected = if first & 1 == 0 {
+            ids::S_PLASMAFLASH1
+        } else {
+            ids::S_PLASMAFLASH2
+        };
+        assert_eq!(flash_state(&gs), StateNum(expected));
+        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), 9);
+    }
+
+    #[test]
+    fn a_fire_cgun_flash_follows_the_firing_frame() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::Chaingun;
+        gs.player.psprites[psprite_slots::WEAPON].state = StateNum(ids::S_CHAIN2);
+        a_fire_cgun(&mut gs, TicCmd::default(), None);
+        assert_eq!(flash_state(&gs), StateNum(ids::S_CHAINFLASH2));
+        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 49);
+    }
+
+    #[test]
+    fn a_fire_cgun_with_no_bullets_does_nothing_but_the_sound() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::Chaingun;
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        let rng_before = gs.rng.clone();
+        a_fire_cgun(&mut gs, TicCmd::default(), None);
+        assert_eq!(flash_state(&gs), StateNum::NULL);
+        assert_eq!(format!("{:?}", gs.rng), format!("{rng_before:?}"));
+    }
+
+    #[test]
+    fn trigger_with_too_few_cells_switches_instead_of_firing() {
+        let mut gs = make_game_state();
+        ready_player_psprites(&mut gs);
+        gs.player.weapon = WeaponType::Bfg;
+        gs.player.weapons[WeaponType::Bfg as usize] = true;
+        gs.player.give_ammo(AmmoType::Cells as usize, 5);
+        p_fire_weapon(&mut gs, cmd_with_buttons(bt::BT_ATTACK), None);
+        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), 5);
+        assert_eq!(gs.player.pending_weapon, Some(WeaponType::Pistol));
         assert_eq!(
-            after_bullets, before_bullets,
-            "fist must not consume any ammo"
+            gs.player.psprites[psprite_slots::WEAPON].state,
+            StateNum(ids::S_BFGDOWN)
         );
     }
 
-    // -----------------------------------------------------------------------
-    // Test 3: player_can_fire returns false when clip is empty
-    // -----------------------------------------------------------------------
+    #[test]
+    fn weapon_ready_does_not_lower_an_empty_weapon_until_the_trigger() {
+        // Vanilla `A_WeaponReady` only lowers for a pending change or a dead
+        // player; an empty gun waits for `P_CheckAmmo` at the trigger.
+        let mut gs = make_game_state();
+        ready_player_psprites(&mut gs);
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        tick_psprites(&mut gs, TicCmd::default(), None);
+        assert_eq!(
+            gs.player.psprites[psprite_slots::WEAPON].state,
+            StateNum(ids::S_PISTOL)
+        );
+        assert_eq!(gs.player.pending_weapon, None);
+    }
+
+    #[test]
+    fn lowering_a_dead_players_weapon_clears_it() {
+        let mut gs = make_game_state();
+        ready_player_psprites(&mut gs);
+        gs.player.apply_damage(1000);
+        gs.player.psprites[psprite_slots::WEAPON].sy = WEAPON_BOTTOM;
+        a_lower(&mut gs);
+        assert_eq!(
+            gs.player.psprites[psprite_slots::WEAPON].state,
+            StateNum::NULL
+        );
+        assert_eq!(gs.player.weapon, WeaponType::Pistol);
+    }
+
+    #[test]
+    fn flash_psprite_follows_the_weapon_position() {
+        let mut gs = make_game_state();
+        ready_player_psprites(&mut gs);
+        gs.player.psprites[psprite_slots::WEAPON].sx = 7;
+        tick_psprites(&mut gs, TicCmd::default(), None);
+        let weapon = gs.player.psprites[psprite_slots::WEAPON];
+        let flash = gs.player.psprites[psprite_slots::FLASH];
+        assert_eq!((flash.sx, flash.sy), (weapon.sx, weapon.sy));
+    }
 
     #[test]
     fn player_can_fire_returns_false_when_no_ammo() {
         let mut gs = make_game_state();
         gs.player.weapon = WeaponType::Pistol;
-        // Drain all bullets by firing until empty, or use use_ammo for the known count.
-        // pistol_start gives 50 bullets; drain exactly 50.
-        let drained = gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        assert!(drained, "pre-condition: must drain 50 bullets successfully");
-        assert_eq!(
-            gs.player.ammo(AmmoType::Bullets as usize),
-            0,
-            "pre-condition: bullets must be 0"
-        );
-        assert!(
-            !player_can_fire(&gs),
-            "player_can_fire must return false with 0 bullets and Pistol"
-        );
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        assert!(!player_can_fire(&gs));
     }
-
-    // -----------------------------------------------------------------------
-    // Test 4: player_can_fire always returns true for fist
-    // -----------------------------------------------------------------------
 
     #[test]
     fn player_can_fire_returns_true_for_fist_always() {
         let mut gs = make_game_state();
         gs.player.weapon = WeaponType::Fist;
-        // Drain the bullets the pistol-start gives (50); ignore pools that are already 0.
-        let _ = gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        assert!(
-            player_can_fire(&gs),
-            "fist must always be fireable regardless of ammo"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 5: shotgun consumes one shell per shot
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn shotgun_consumes_one_shell() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Shotgun;
-        // Give the player some shells.
-        gs.player.give_ammo(AmmoType::Shells as usize, 10);
-        let before = gs.player.ammo(AmmoType::Shells as usize);
-        let handle = gs.player.handle;
-        fire_weapon(&mut gs, None, handle);
-        let after = gs.player.ammo(AmmoType::Shells as usize);
-        assert_eq!(
-            after,
-            before - 1,
-            "shotgun must consume exactly 1 shell per shot"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 6: BFG consumes 40 cells per shot
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn bfg_consumes_40_cells() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Bfg;
-        // Give enough cells to fire the BFG.
-        gs.player.give_ammo(AmmoType::Cells as usize, 300);
-        let before = gs.player.ammo(AmmoType::Cells as usize);
-        let handle = gs.player.handle;
-        fire_weapon(&mut gs, None, handle);
-        let after = gs.player.ammo(AmmoType::Cells as usize);
-        assert_eq!(
-            after,
-            before - 40,
-            "BFG must consume exactly 40 cells per shot"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Additional: no-fire when insufficient ammo (ammo check)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn no_fire_when_insufficient_ammo() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Bfg;
-        // Only 5 cells — not enough for BFG (needs 40).
-        gs.player.give_ammo(AmmoType::Cells as usize, 5);
-        let before = gs.player.ammo(AmmoType::Cells as usize);
-        let handle = gs.player.handle;
-        fire_weapon(&mut gs, None, handle);
-        let after = gs.player.ammo(AmmoType::Cells as usize);
-        assert_eq!(after, before, "no ammo must be consumed when insufficient");
-    }
-
-    // -----------------------------------------------------------------------
-    // Additional: chainsaw never consumes ammo
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn chainsaw_never_consumes_ammo() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Chainsaw;
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        let handle = gs.player.handle;
-        fire_weapon(&mut gs, None, handle);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before, "chainsaw must not consume any ammo");
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        assert!(player_can_fire(&gs));
     }
 
     // -----------------------------------------------------------------------
@@ -1118,7 +889,7 @@ mod tests {
             (ids::S_SGUN9, 7, ids::S_SGUN),
         ];
         for (state, tics, next) in expected {
-            let entry = &STATES[state as usize];
+            let entry = &crate::tables::states()[state as usize];
             assert_eq!(entry.tics, tics, "state {state} tics must match info.c");
             assert_eq!(
                 entry.next_state,
@@ -1414,27 +1185,6 @@ mod tests {
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
             StateNum::NULL
-        );
-    }
-
-    #[test]
-    fn tick_psprites_resyncs_after_out_of_band_weapon_change() {
-        let mut gs = make_game_state();
-        setup_psprites(&mut gs.player);
-        for _ in 0..24 {
-            tick_psprites(&mut gs, TicCmd::default(), None);
-        }
-
-        gs.player.weapon = WeaponType::Shotgun;
-        gs.player.weapons[WeaponType::Shotgun as usize] = true;
-        gs.player.give_ammo(AmmoType::Shells as usize, 4);
-
-        tick_psprites(&mut gs, TicCmd::default(), None);
-
-        assert_eq!(
-            STATES[gs.player.psprites[psprite_slots::WEAPON].state.0 as usize].sprite,
-            sprite_names::SPR_SHTG,
-            "psprite ticking must repair stale weapon overlay state after an out-of-band weapon change"
         );
     }
 

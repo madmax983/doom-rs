@@ -54,6 +54,7 @@ pub mod stats;
 #[cfg(feature = "style_meter")]
 pub mod style;
 pub mod switch;
+pub mod tables;
 mod tantoangle;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
@@ -76,9 +77,7 @@ pub use automap::{
 };
 pub use cheats::{CheatBuffer, CheatCode, apply_cheat, cheat_message, check_cheats};
 pub use combat::{MELEERANGE, MISSILERANGE, damage_mobj, p_line_attack, p_radius_attack};
-pub use dehacked::{
-    AmmoPatch, DehError, DehPatch, FramePatch, MiscPatch, TextReplacement, ThingPatch, WeaponPatch,
-};
+pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
 pub use face::{FaceDir, FaceKind, FaceState, face_patch_name, health_tier};
 pub use intermission::{IntermissionStats, par_time};
 pub use linedef_dispatch::{
@@ -129,7 +128,7 @@ pub use specials::{
     tick_ceilings, tick_conveyors, tick_floors, tick_lifts, tick_platforms, tick_scrollers,
     tick_sector_damage, tick_sector_lights, tick_sector_secrets, tick_sector_specials,
 };
-pub use state::{ExitRequest, GameState, LockedDoorColor};
+pub use state::{Edition, ExitRequest, GameState, LockedDoorColor};
 pub use states::STATES;
 pub use states::sprite_names;
 pub use stats::LevelStats;
@@ -147,8 +146,8 @@ pub use tic::{
 };
 pub use trace::{TraceHit, TraceResult, trace_ray};
 pub use weapon_fire::{
-    AMMO_PER_SHOT, fire_current_weapon, p_fire_bfg, p_fire_chaingun, p_fire_chainsaw, p_fire_fist,
-    p_fire_pistol, p_fire_plasma, p_fire_rocket, p_fire_shotgun, p_fire_super_shotgun,
-    select_next_weapon, weapon_ammo_cost,
+    has_ammo, p_fire_bfg, p_fire_chaingun, p_fire_chainsaw, p_fire_fist, p_fire_pistol,
+    p_fire_plasma, p_fire_rocket, p_fire_shotgun, p_fire_super_shotgun, select_next_weapon,
+    shot_cost, weapon_ammo,
 };
-pub use weapons::{fire_weapon, player_can_fire, setup_psprites, tick_psprites};
+pub use weapons::{player_can_fire, setup_psprites, tick_psprites};

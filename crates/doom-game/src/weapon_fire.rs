@@ -1,41 +1,24 @@
-//! Per-weapon fire functions — each weapon gets its own function with
-//! Doom-accurate spread, ammo consumption, and damage parameters.
+//! Per-weapon shots and the vanilla ammo rules (`p_pspr.c`).
 //!
-//! This module provides individual fire functions that match the original
-//! Doom source (`p_pspr.c`) behavior more closely than the table-driven
-//! `fire_weapon` in `weapons.rs`, and adds a `fire_current_weapon`
-//! dispatcher that stages Doom-style pending weapon switches on empty.
+//! The `p_fire_*` functions are the attack halves of vanilla's `A_Fire*`,
+//! `A_Punch` and `A_Saw`: spread, autoaim and damage. The sound, player
+//! attack frame, `DecreaseAmmo` and muzzle flash that come before each shot
+//! live with the psprite state machine in `weapons.rs`, which calls these.
+//! Ammo types and the shot cost come from the live `weaponinfo[]` and Misc
+//! tables, so a `DeHackEd` patch changes them.
 
 use doom_map::Level;
 use doom_types::{Bam, Fixed16_16};
 
 use crate::combat::{MELEERANGE, MISSILERANGE, p_aim_line_attack, p_line_attack};
 use crate::mobj::{MobjHandle, flags};
+use crate::player::PlayerState;
 use crate::player::powers::PW_STRENGTH;
 use crate::projectile::p_spawn_player_missile;
-use crate::state::{GameState, SoundRequest};
+use crate::state::GameState;
 use doom_types::mobj_kind::MobjKind;
 use doom_types::weapons::AmmoType;
 use doom_types::weapons::WeaponType;
-
-// ---------------------------------------------------------------------------
-// Ammo cost table
-// ---------------------------------------------------------------------------
-
-/// Per-weapon ammo cost: `(WeaponType, AmmoType, cost)`.
-///
-/// Melee weapons (Fist, Chainsaw) have cost 0 and `AmmoType::None`.
-pub const AMMO_PER_SHOT: [(WeaponType, AmmoType, u32); 9] = [
-    (WeaponType::Fist, AmmoType::None, 0),
-    (WeaponType::Pistol, AmmoType::Bullets, 1),
-    (WeaponType::Shotgun, AmmoType::Shells, 1),
-    (WeaponType::SuperShotgun, AmmoType::Shells, 2),
-    (WeaponType::Chaingun, AmmoType::Bullets, 1),
-    (WeaponType::RocketLauncher, AmmoType::Rockets, 1),
-    (WeaponType::PlasmaRifle, AmmoType::Cells, 1),
-    (WeaponType::Bfg, AmmoType::Cells, 40),
-    (WeaponType::Chainsaw, AmmoType::None, 0),
-];
 
 /// Autoaim probe range for `P_BulletSlope`: `16*64*FRACUNIT` = 1024 units.
 const BULLET_AUTOAIM_RANGE: Fixed16_16 = Fixed16_16((16 * 64) << 16);
@@ -46,65 +29,42 @@ const BULLET_AUTOAIM_SIDE_PROBE: u32 = 1 << 26;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Return the ammo cost for `weapon` from the `AMMO_PER_SHOT` table.
-///
-/// Returns `(AmmoType, cost)`.  Melee weapons return `(AmmoType::None, 0)`.
+/// Vanilla `am_noammo` as a slot index.
+const AM_NOAMMO: usize = 5;
+
+/// `weaponinfo[weapon].ammo` from the live (`DeHackEd`-patchable) table, as
+/// an index for [`crate::player::PlayerState::ammo_slot`]. `5` is
+/// `am_noammo`; 4 and 6..8 are the overflow slots vanilla reads from
+/// `maxammo[]`.
 #[must_use]
-pub fn weapon_ammo_cost(weapon: WeaponType) -> (AmmoType, u32) {
-    for &(w, a, c) in &AMMO_PER_SHOT {
-        if w == weapon {
-            return (a, c);
-        }
-    }
-    // Fallback (should never happen for valid WeaponType values).
-    (AmmoType::None, 0)
+pub fn weapon_ammo(weapon: WeaponType) -> usize {
+    usize::try_from(crate::tables::weaponinfo()[weapon as usize].ammo).unwrap_or(AM_NOAMMO)
 }
 
-/// Check whether the player has enough ammo for the given weapon.
-/// Melee weapons always return true.
-fn has_ammo(gs: &GameState, weapon: WeaponType) -> bool {
-    let (ammo_type, cost) = weapon_ammo_cost(weapon);
-    if ammo_type == AmmoType::None {
-        return true;
-    }
-    gs.player.ammo(ammo_type as usize) >= cost
-}
-
-#[inline]
-const fn weapon_makes_noise(weapon: WeaponType) -> bool {
-    !matches!(weapon, WeaponType::Fist)
-}
-
-/// Return the minimum number of tics before `weapon` may fire again.
+/// The ammo one shot needs, as vanilla `P_CheckAmmo` counts it: `BFG
+/// cells/shot` from the Misc table for the BFG, 2 for the super shotgun and 1
+/// for everything else.
 #[must_use]
-pub const fn weapon_refire_tics(weapon: WeaponType) -> u8 {
+pub fn shot_cost(weapon: WeaponType) -> u32 {
     match weapon {
-        WeaponType::Fist => 12,
-        WeaponType::Pistol => 14,
-        WeaponType::Shotgun => 20,
-        WeaponType::Chaingun => 4,
-        WeaponType::RocketLauncher => 20,
-        WeaponType::PlasmaRifle => 3,
-        WeaponType::Bfg => 30,
-        WeaponType::Chainsaw => 4,
-        WeaponType::SuperShotgun => 34,
+        WeaponType::Bfg => u32::try_from(crate::tables::misc().bfg_cells_per_shot).unwrap_or(0),
+        WeaponType::SuperShotgun => 2,
+        _ => 1,
     }
+}
+
+/// Vanilla `P_CheckAmmo`'s test: `weapon` is `am_noammo` or the player holds
+/// at least [`shot_cost`] of its ammo.
+#[must_use]
+pub fn has_ammo(player: &PlayerState, weapon: WeaponType) -> bool {
+    let ammo = weapon_ammo(weapon);
+    ammo == AM_NOAMMO || player.ammo_slot(ammo) >= shot_cost(weapon)
 }
 
 /// Doom's launcher weapons require a release before the next shot.
 #[must_use]
 pub const fn weapon_allows_hold_fire(weapon: WeaponType) -> bool {
     !matches!(weapon, WeaponType::RocketLauncher | WeaponType::Bfg)
-}
-
-/// Consume ammo for the given weapon.  Returns `false` if insufficient.
-/// Melee weapons always return `true` without consuming anything.
-fn consume_ammo(gs: &mut GameState, weapon: WeaponType) -> bool {
-    let (ammo_type, cost) = weapon_ammo_cost(weapon);
-    if ammo_type == AmmoType::None || cost == 0 {
-        return true;
-    }
-    gs.player.use_ammo(ammo_type as usize, cost)
 }
 
 /// Calculates the absolute facing angle of the player's actor. Returns `None` if the handle is
@@ -175,38 +135,39 @@ fn face_target_after_melee(gs: &mut GameState, target_handle: MobjHandle) {
     }
 }
 
-/// Select the best available weapon when the current one runs out of ammo.
-///
-/// Doom's priority order (highest to lowest):
-/// `PlasmaRifle` > `SuperShotgun` > Chaingun > Shotgun > Pistol > Fist/Chainsaw
-///
-/// Returns `None` if no weapon switch is needed (current weapon is still
-/// usable).
+/// The weapon vanilla `P_CheckAmmo` switches to when the ready weapon is out
+/// of ammo. The preferences are fixed: plasma rifle (not in shareware), super
+/// shotgun (commercial only, more than 2 shells), chaingun, shotgun, pistol
+/// (any bullets, owned or not), chainsaw, rocket launcher, BFG (not in
+/// shareware, more than 40 cells), and the fist when nothing else qualifies.
 #[must_use]
-pub fn select_next_weapon(gs: &GameState) -> Option<WeaponType> {
-    // Priority order from highest to lowest.
-    const PRIORITY: [WeaponType; 9] = [
-        WeaponType::PlasmaRifle,
-        WeaponType::SuperShotgun,
-        WeaponType::Chaingun,
-        WeaponType::Shotgun,
-        WeaponType::Pistol,
-        WeaponType::Chainsaw,
-        WeaponType::Fist,
-        WeaponType::RocketLauncher,
-        WeaponType::Bfg,
-    ];
-
-    for &w in &PRIORITY {
-        if !gs.player.weapons[w as usize] {
-            continue;
-        }
-        if has_ammo(gs, w) {
-            return Some(w);
-        }
+pub fn select_next_weapon(gs: &GameState) -> WeaponType {
+    let p = &gs.player;
+    let owns = |w: WeaponType| p.weapons[w as usize];
+    let clip = p.ammo(AmmoType::Bullets as usize);
+    let shells = p.ammo(AmmoType::Shells as usize);
+    let cells = p.ammo(AmmoType::Cells as usize);
+    let rockets = p.ammo(AmmoType::Rockets as usize);
+    let edition = gs.edition;
+    if owns(WeaponType::PlasmaRifle) && cells > 0 && !edition.is_shareware() {
+        WeaponType::PlasmaRifle
+    } else if owns(WeaponType::SuperShotgun) && shells > 2 && edition.is_commercial() {
+        WeaponType::SuperShotgun
+    } else if owns(WeaponType::Chaingun) && clip > 0 {
+        WeaponType::Chaingun
+    } else if owns(WeaponType::Shotgun) && shells > 0 {
+        WeaponType::Shotgun
+    } else if clip > 0 {
+        WeaponType::Pistol
+    } else if owns(WeaponType::Chainsaw) {
+        WeaponType::Chainsaw
+    } else if owns(WeaponType::RocketLauncher) && rockets > 0 {
+        WeaponType::RocketLauncher
+    } else if owns(WeaponType::Bfg) && cells > 40 && !edition.is_shareware() {
+        WeaponType::Bfg
+    } else {
+        WeaponType::Fist
     }
-    // Absolute fallback: fist always works.
-    Some(WeaponType::Fist)
 }
 
 // ---------------------------------------------------------------------------
@@ -216,9 +177,6 @@ pub fn select_next_weapon(gs: &GameState) -> Option<WeaponType> {
 /// Fire the pistol (`A_FirePistol`, `p_pspr.c:650`).  One accurate-on-first-
 /// shot hitscan ray at the `P_BulletSlope` autoaim slope.
 pub fn p_fire_pistol(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::Pistol) {
-        return;
-    }
     let handle = gs.player.handle;
     let accurate = gs.player.refire == 0;
     let slope = p_bullet_slope(gs, handle, level);
@@ -228,9 +186,6 @@ pub fn p_fire_pistol(gs: &mut GameState, level: Option<&Level>) {
 /// Fire the shotgun (`A_FireShotgun`, `p_pspr.c:673`).  7 inaccurate pellets
 /// sharing one `P_BulletSlope` autoaim slope.
 pub fn p_fire_shotgun(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::Shotgun) {
-        return;
-    }
     let handle = gs.player.handle;
     let slope = p_bullet_slope(gs, handle, level);
     for _ in 0..7 {
@@ -242,9 +197,6 @@ pub fn p_fire_shotgun(gs: &mut GameState, level: Option<&Level>) {
 /// each with its own `P_SubRandom()<<ANGLETOFINESHIFT` angle spread and a
 /// `bulletslope + (P_SubRandom()<<5)` vertical jitter.
 pub fn p_fire_super_shotgun(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::SuperShotgun) {
-        return;
-    }
     let handle = gs.player.handle;
     let bulletslope = p_bullet_slope(gs, handle, level);
     let Some(base) = player_angle(gs) else {
@@ -262,9 +214,6 @@ pub fn p_fire_super_shotgun(gs: &mut GameState, level: Option<&Level>) {
 /// Fire the chaingun (`A_FireCGun`, `p_pspr.c:735`).  Same single-pellet
 /// hitscan as the pistol; the fast fire rate comes from the psprite states.
 pub fn p_fire_chaingun(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::Chaingun) {
-        return;
-    }
     let handle = gs.player.handle;
     let accurate = gs.player.refire == 0;
     let slope = p_bullet_slope(gs, handle, level);
@@ -366,79 +315,22 @@ pub fn p_fire_chainsaw(gs: &mut GameState, level: Option<&Level>) {
 // Projectile weapons
 // ---------------------------------------------------------------------------
 
-/// Fire the rocket launcher: consume 1 Rocket, spawn `MobjKind::Rocket`.
+/// The rocket launcher shot (`A_FireMissile`): spawn `MobjKind::Rocket`.
 pub fn p_fire_rocket(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::RocketLauncher) {
-        return;
-    }
     let handle = gs.player.handle;
     p_spawn_player_missile(gs, handle, MobjKind::Rocket, level);
 }
 
-/// Fire the plasma rifle: consume 1 Cell, spawn `MobjKind::PlasmaBall`.
+/// The plasma rifle shot (`A_FirePlasma`): spawn `MobjKind::PlasmaBall`.
 pub fn p_fire_plasma(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::PlasmaRifle) {
-        return;
-    }
     let handle = gs.player.handle;
     p_spawn_player_missile(gs, handle, MobjKind::PlasmaBall, level);
 }
 
-/// Fire the BFG 9000: consume 40 Cells, spawn `MobjKind::BfgBall`.
+/// The BFG 9000 shot (`A_FireBFG`): spawn `MobjKind::BfgBall`.
 pub fn p_fire_bfg(gs: &mut GameState, level: Option<&Level>) {
-    if !consume_ammo(gs, WeaponType::Bfg) {
-        return;
-    }
     let handle = gs.player.handle;
     p_spawn_player_missile(gs, handle, MobjKind::BfgBall, level);
-}
-
-// ---------------------------------------------------------------------------
-// Dispatcher
-// ---------------------------------------------------------------------------
-
-/// Fire the player's current weapon, dispatching to the appropriate fire
-/// function.
-///
-/// If the player lacks ammo for the current weapon, stages a switch to the
-/// best available weapon and returns without firing.
-pub fn fire_current_weapon(gs: &mut GameState, level: Option<&Level>) -> bool {
-    let weapon = gs.player.weapon;
-    let player_handle = gs.player.handle;
-
-    // Check ammo first.
-    if !has_ammo(gs, weapon) {
-        // Stage the next best weapon; the psprite state machine performs the
-        // visible lower/raise transition before `player.weapon` changes.
-        if let Some(next) = select_next_weapon(gs) {
-            gs.player.pending_weapon = Some(next);
-        }
-        return false;
-    }
-
-    match weapon {
-        WeaponType::Fist => p_fire_fist(gs, level),
-        WeaponType::Pistol => p_fire_pistol(gs, level),
-        WeaponType::Shotgun => p_fire_shotgun(gs, level),
-        WeaponType::SuperShotgun => p_fire_super_shotgun(gs, level),
-        WeaponType::Chaingun => p_fire_chaingun(gs, level),
-        WeaponType::RocketLauncher => p_fire_rocket(gs, level),
-        WeaponType::PlasmaRifle => p_fire_plasma(gs, level),
-        WeaponType::Bfg => p_fire_bfg(gs, level),
-        WeaponType::Chainsaw => p_fire_chainsaw(gs, level),
-    }
-
-    gs.sound
-        .sound_queue
-        .push(SoundRequest::PlayerWeaponFire(weapon));
-
-    if weapon_makes_noise(weapon) {
-        if let Some(lv) = level {
-            crate::sound::p_noise_alert(gs, lv, player_handle, player_handle);
-        }
-    }
-
-    true
 }
 
 // ---------------------------------------------------------------------------
@@ -451,7 +343,7 @@ mod tests {
     use crate::mobj::{Mobj, flags};
     use crate::player::PlayerState;
     use crate::sound::{get_sound_target, init_sound_state};
-    use crate::state::{GameState, SoundRequest};
+    use crate::state::GameState;
     use doom_map::lumps::{Blockmap, Linedef, Reject, Sector, Seg, Sidedef, Ssector, Vertex};
     use doom_map::{Level, SIDEDEF_NONE};
     use doom_types::mobj_kind::MobjKind;
@@ -610,74 +502,8 @@ mod tests {
     }
 
     // =======================================================================
-    // AMMO_PER_SHOT table tests
-    // =======================================================================
-
-    #[test]
-    fn ammo_per_shot_table_has_9_entries() {
-        assert_eq!(AMMO_PER_SHOT.len(), 9);
-    }
-
-    #[test]
-    fn weapon_ammo_cost_pistol() {
-        let (ammo, cost) = weapon_ammo_cost(WeaponType::Pistol);
-        assert_eq!(ammo, AmmoType::Bullets);
-        assert_eq!(cost, 1);
-    }
-
-    #[test]
-    fn weapon_ammo_cost_bfg() {
-        let (ammo, cost) = weapon_ammo_cost(WeaponType::Bfg);
-        assert_eq!(ammo, AmmoType::Cells);
-        assert_eq!(cost, 40);
-    }
-
-    #[test]
-    fn weapon_ammo_cost_fist_is_free() {
-        let (ammo, cost) = weapon_ammo_cost(WeaponType::Fist);
-        assert_eq!(ammo, AmmoType::None);
-        assert_eq!(cost, 0);
-    }
-
-    #[test]
-    fn weapon_ammo_cost_chainsaw_is_free() {
-        let (ammo, cost) = weapon_ammo_cost(WeaponType::Chainsaw);
-        assert_eq!(ammo, AmmoType::None);
-        assert_eq!(cost, 0);
-    }
-
-    #[test]
-    fn weapon_ammo_cost_ssg() {
-        let (ammo, cost) = weapon_ammo_cost(WeaponType::SuperShotgun);
-        assert_eq!(ammo, AmmoType::Shells);
-        assert_eq!(cost, 2);
-    }
-
-    // =======================================================================
     // Pistol tests
     // =======================================================================
-
-    #[test]
-    fn pistol_consumes_one_bullet() {
-        let mut gs = make_game_state();
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        p_fire_pistol(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before - 1, "pistol must consume exactly 1 bullet");
-    }
-
-    #[test]
-    fn pistol_no_fire_when_no_ammo() {
-        let mut gs = make_game_state();
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 0);
-        p_fire_pistol(&mut gs, None);
-        assert_eq!(
-            gs.player.ammo(AmmoType::Bullets as usize),
-            0,
-            "pistol must not consume ammo when empty"
-        );
-    }
 
     #[test]
     fn pistol_damage_range_is_5_10_or_15() {
@@ -790,75 +616,13 @@ mod tests {
     // Shotgun tests
     // =======================================================================
 
-    #[test]
-    fn shotgun_consumes_one_shell() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        gs.player.weapon = WeaponType::Shotgun;
-        let before = gs.player.ammo(AmmoType::Shells as usize);
-        p_fire_shotgun(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Shells as usize);
-        assert_eq!(after, before - 1, "shotgun must consume exactly 1 shell");
-    }
-
-    #[test]
-    fn shotgun_no_fire_when_no_shells() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Shotgun;
-        // No shells given
-        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 0);
-        p_fire_shotgun(&mut gs, None);
-        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 0);
-    }
-
     // =======================================================================
     // Super Shotgun tests
     // =======================================================================
 
-    #[test]
-    fn ssg_consumes_two_shells() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        gs.player.weapon = WeaponType::SuperShotgun;
-        let before = gs.player.ammo(AmmoType::Shells as usize);
-        p_fire_super_shotgun(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Shells as usize);
-        assert_eq!(after, before - 2, "SSG must consume exactly 2 shells");
-    }
-
-    #[test]
-    fn ssg_no_fire_with_one_shell() {
-        let mut gs = make_game_state();
-        gs.player.give_ammo(AmmoType::Shells as usize, 1);
-        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 1);
-        p_fire_super_shotgun(&mut gs, None);
-        assert_eq!(
-            gs.player.ammo(AmmoType::Shells as usize),
-            1,
-            "SSG must not fire with only 1 shell"
-        );
-    }
-
     // =======================================================================
     // Chaingun tests
     // =======================================================================
-
-    #[test]
-    fn chaingun_consumes_one_bullet() {
-        let mut gs = make_game_state();
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        p_fire_chaingun(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before - 1, "chaingun must consume exactly 1 bullet");
-    }
-
-    #[test]
-    fn chaingun_no_fire_when_no_ammo() {
-        let mut gs = make_game_state();
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        p_fire_chaingun(&mut gs, None);
-        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 0);
-    }
 
     #[test]
     fn chaingun_first_shot_after_release_is_accurate() {
@@ -929,15 +693,6 @@ mod tests {
     // =======================================================================
     // Fist tests
     // =======================================================================
-
-    #[test]
-    fn fist_consumes_no_ammo() {
-        let mut gs = make_game_state();
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        p_fire_fist(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before, "fist must not consume any ammo");
-    }
 
     #[test]
     fn fist_damage_range_is_2_to_20() {
@@ -1035,37 +790,9 @@ mod tests {
     // Chainsaw tests
     // =======================================================================
 
-    #[test]
-    fn chainsaw_consumes_no_ammo() {
-        let mut gs = make_game_state();
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        p_fire_chainsaw(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before, "chainsaw must not consume any ammo");
-    }
-
-    #[test]
-    fn chainsaw_always_fires() {
-        // Even with zero ammo of all types, chainsaw should fire.
-        let mut gs = make_game_state();
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        p_fire_chainsaw(&mut gs, None);
-        // No panic = success.
-    }
-
     // =======================================================================
     // Rocket launcher tests
     // =======================================================================
-
-    #[test]
-    fn rocket_consumes_one_rocket_ammo() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        let before = gs.player.ammo(AmmoType::Rockets as usize);
-        p_fire_rocket(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Rockets as usize);
-        assert_eq!(after, before - 1, "rocket must consume exactly 1 rocket");
-    }
 
     #[test]
     fn rocket_spawns_projectile() {
@@ -1092,33 +819,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rocket_no_fire_when_no_rockets() {
-        let mut gs = make_game_state();
-        // No rockets.
-        assert_eq!(gs.player.ammo(AmmoType::Rockets as usize), 0);
-        let count_before: usize = gs.mobjslab.iter_handles().count();
-        p_fire_rocket(&mut gs, None);
-        let count_after: usize = gs.mobjslab.iter_handles().count();
-        assert_eq!(
-            count_after, count_before,
-            "no projectile when out of rockets"
-        );
-    }
-
     // =======================================================================
     // Plasma rifle tests
     // =======================================================================
-
-    #[test]
-    fn plasma_consumes_one_cell() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        let before = gs.player.ammo(AmmoType::Cells as usize);
-        p_fire_plasma(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Cells as usize);
-        assert_eq!(after, before - 1, "plasma must consume exactly 1 cell");
-    }
 
     #[test]
     fn plasma_spawns_plasmaball() {
@@ -1136,29 +839,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn plasma_no_fire_when_no_cells() {
-        let mut gs = make_game_state();
-        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), 0);
-        let count_before: usize = gs.mobjslab.iter_handles().count();
-        p_fire_plasma(&mut gs, None);
-        let count_after: usize = gs.mobjslab.iter_handles().count();
-        assert_eq!(count_after, count_before, "no projectile when out of cells");
-    }
-
     // =======================================================================
     // BFG tests
     // =======================================================================
-
-    #[test]
-    fn bfg_consumes_40_cells() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        let before = gs.player.ammo(AmmoType::Cells as usize);
-        p_fire_bfg(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Cells as usize);
-        assert_eq!(after, before - 40, "BFG must consume exactly 40 cells");
-    }
 
     #[test]
     fn bfg_spawns_bfgball() {
@@ -1174,292 +857,6 @@ mod tests {
             proj.is_some(),
             "BFG must spawn MobjKind::BfgBall projectile"
         );
-    }
-
-    #[test]
-    fn bfg_no_fire_with_39_cells() {
-        let mut gs = make_game_state();
-        gs.player.give_ammo(AmmoType::Cells as usize, 39);
-        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), 39);
-        let count_before: usize = gs.mobjslab.iter_handles().count();
-        p_fire_bfg(&mut gs, None);
-        let count_after: usize = gs.mobjslab.iter_handles().count();
-        assert_eq!(
-            count_after, count_before,
-            "BFG must not fire with < 40 cells"
-        );
-        assert_eq!(
-            gs.player.ammo(AmmoType::Cells as usize),
-            39,
-            "no cells consumed when insufficient"
-        );
-    }
-
-    #[test]
-    fn bfg_fires_with_exactly_40_cells() {
-        let mut gs = make_game_state();
-        gs.player.give_ammo(AmmoType::Cells as usize, 40);
-        p_fire_bfg(&mut gs, None);
-        assert_eq!(
-            gs.player.ammo(AmmoType::Cells as usize),
-            0,
-            "40 cells must be consumed leaving 0"
-        );
-    }
-
-    // =======================================================================
-    // fire_current_weapon dispatcher tests
-    // =======================================================================
-
-    #[test]
-    fn fire_current_weapon_dispatches_pistol() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Pistol;
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        fire_current_weapon(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before - 1, "dispatcher must fire pistol");
-    }
-
-    #[test]
-    fn fire_current_weapon_queues_player_weapon_sound_when_it_fires() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Pistol;
-
-        let fired = fire_current_weapon(&mut gs, None);
-
-        assert!(fired, "dispatcher should report a successful shot");
-        assert_eq!(
-            gs.sound.sound_queue,
-            vec![SoundRequest::PlayerWeaponFire(WeaponType::Pistol)]
-        );
-    }
-
-    #[test]
-    fn fire_current_weapon_does_not_queue_sound_when_switching_empty_weapon() {
-        let mut gs = make_game_state();
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        gs.player.weapon = WeaponType::Pistol;
-
-        let fired = fire_current_weapon(&mut gs, None);
-
-        assert!(!fired, "switching away from an empty weapon is not a shot");
-        assert!(
-            gs.sound.sound_queue.is_empty(),
-            "no player weapon sound should be queued when nothing fired"
-        );
-    }
-
-    #[test]
-    fn fire_current_weapon_dispatches_fist() {
-        let mut gs = make_game_state();
-        gs.player.weapon = WeaponType::Fist;
-        let before = gs.player.ammo(AmmoType::Bullets as usize);
-        fire_current_weapon(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Bullets as usize);
-        assert_eq!(after, before, "fist must not consume ammo via dispatcher");
-    }
-
-    #[test]
-    fn fire_current_weapon_dispatches_shotgun() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        gs.player.weapon = WeaponType::Shotgun;
-        let before = gs.player.ammo(AmmoType::Shells as usize);
-        fire_current_weapon(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Shells as usize);
-        assert_eq!(after, before - 1, "dispatcher must fire shotgun");
-    }
-
-    #[test]
-    fn fire_current_weapon_dispatches_rocket() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        gs.player.weapon = WeaponType::RocketLauncher;
-        let before = gs.player.ammo(AmmoType::Rockets as usize);
-        fire_current_weapon(&mut gs, None);
-        let after = gs.player.ammo(AmmoType::Rockets as usize);
-        assert_eq!(after, before - 1, "dispatcher must fire rocket");
-    }
-
-    #[test]
-    fn fire_current_weapon_emits_noise_alert_when_level_present() {
-        let mut gs = make_game_state();
-        let level = make_sound_level();
-        init_sound_state(&mut gs, level.sectors.len());
-        gs.player.weapon = WeaponType::Pistol;
-
-        fire_current_weapon(&mut gs, Some(&level));
-
-        assert_eq!(get_sound_target(&gs, 0), Some(gs.player.handle));
-    }
-
-    // =======================================================================
-    // Weapon switching on empty
-    // =======================================================================
-
-    #[test]
-    fn fire_current_weapon_stages_switch_when_empty() {
-        let mut gs = make_game_state();
-        // Player has pistol with 0 bullets.
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        gs.player.weapon = WeaponType::Pistol;
-
-        fire_current_weapon(&mut gs, None);
-
-        assert_ne!(
-            gs.player.pending_weapon,
-            Some(WeaponType::Pistol),
-            "must stage a different pending weapon when the current one is empty"
-        );
-        assert_eq!(
-            gs.player.weapon,
-            WeaponType::Pistol,
-            "empty-weapon fire should not swap `player.weapon` immediately"
-        );
-    }
-
-    #[test]
-    fn fire_current_weapon_sets_pending_weapon_on_switch() {
-        let mut gs = make_game_state();
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        gs.player.weapon = WeaponType::Pistol;
-
-        fire_current_weapon(&mut gs, None);
-
-        assert!(
-            gs.player.pending_weapon.is_some(),
-            "must set pending_weapon when switching"
-        );
-    }
-
-    #[test]
-    fn fire_current_weapon_no_ammo_consumed_on_switch() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        // Drain all cells, set weapon to BFG.
-        gs.player.use_ammo(AmmoType::Cells as usize, 300);
-        gs.player.weapon = WeaponType::Bfg;
-
-        let bullets_before = gs.player.ammo(AmmoType::Bullets as usize);
-        let shells_before = gs.player.ammo(AmmoType::Shells as usize);
-        let rockets_before = gs.player.ammo(AmmoType::Rockets as usize);
-
-        fire_current_weapon(&mut gs, None);
-
-        // No ammo should be consumed — just a weapon switch.
-        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), bullets_before);
-        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), shells_before);
-        assert_eq!(gs.player.ammo(AmmoType::Rockets as usize), rockets_before);
-    }
-
-    // =======================================================================
-    // select_next_weapon tests
-    // =======================================================================
-
-    #[test]
-    fn select_next_weapon_returns_fist_as_fallback() {
-        let mut gs = make_game_state();
-        // Drain all ammo.
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        let next = select_next_weapon(&gs);
-        assert_eq!(
-            next,
-            Some(WeaponType::Fist),
-            "fist must be the fallback weapon"
-        );
-    }
-
-    #[test]
-    fn select_next_weapon_prefers_plasma_when_available() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        let next = select_next_weapon(&gs);
-        assert_eq!(
-            next,
-            Some(WeaponType::PlasmaRifle),
-            "plasma rifle is highest priority when ammo is available"
-        );
-    }
-
-    #[test]
-    fn select_next_weapon_skips_weapons_without_ammo() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        // Drain cells (no plasma/BFG), drain shells (no shotgun/SSG).
-        gs.player.use_ammo(AmmoType::Cells as usize, 300);
-        gs.player.use_ammo(AmmoType::Shells as usize, 50);
-        let next = select_next_weapon(&gs);
-        assert_eq!(
-            next,
-            Some(WeaponType::Chaingun),
-            "chaingun should be next when cells and shells are empty"
-        );
-    }
-
-    // =======================================================================
-    // has_ammo helper tests
-    // =======================================================================
-
-    #[test]
-    fn has_ammo_returns_true_for_melee() {
-        let gs = make_game_state();
-        assert!(has_ammo(&gs, WeaponType::Fist));
-        assert!(has_ammo(&gs, WeaponType::Chainsaw));
-    }
-
-    #[test]
-    fn has_ammo_returns_false_when_empty() {
-        let mut gs = make_game_state();
-        gs.player.use_ammo(AmmoType::Bullets as usize, 50);
-        assert!(!has_ammo(&gs, WeaponType::Pistol));
-        assert!(!has_ammo(&gs, WeaponType::Chaingun));
-    }
-
-    #[test]
-    fn has_ammo_bfg_requires_40_cells() {
-        let mut gs = make_game_state();
-        gs.player.give_ammo(AmmoType::Cells as usize, 39);
-        assert!(
-            !has_ammo(&gs, WeaponType::Bfg),
-            "39 cells not enough for BFG"
-        );
-        gs.player.give_ammo(AmmoType::Cells as usize, 1);
-        assert!(has_ammo(&gs, WeaponType::Bfg), "40 cells enough for BFG");
-    }
-
-    // =======================================================================
-    // Multiple shots drain ammo correctly
-    // =======================================================================
-
-    #[test]
-    fn multiple_pistol_shots_drain_ammo() {
-        let mut gs = make_game_state();
-        for _ in 0..50 {
-            p_fire_pistol(&mut gs, None);
-        }
-        assert_eq!(
-            gs.player.ammo(AmmoType::Bullets as usize),
-            0,
-            "50 pistol shots from 50 bullets must leave 0"
-        );
-        // 51st shot should not fire.
-        p_fire_pistol(&mut gs, None);
-        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 0);
-    }
-
-    #[test]
-    fn multiple_ssg_shots_drain_shells() {
-        let mut gs = make_game_state();
-        give_all_weapons_and_ammo(&mut gs);
-        // 50 shells / 2 per shot = 25 shots.
-        for _ in 0..25 {
-            p_fire_super_shotgun(&mut gs, None);
-        }
-        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 0);
-        // 26th should not fire.
-        p_fire_super_shotgun(&mut gs, None);
-        assert_eq!(gs.player.ammo(AmmoType::Shells as usize), 0);
     }
 
     // =======================================================================
@@ -1480,6 +877,143 @@ mod tests {
             count_before + 5,
             "5 plasma shots must spawn 5 projectiles"
         );
+    }
+
+    #[test]
+    fn trigger_pull_alerts_monsters() {
+        // Vanilla `P_FireWeapon` calls `P_NoiseAlert` when the trigger is
+        // pulled, before the shot itself.
+        let mut gs = make_game_state();
+        let level = make_sound_level();
+        init_sound_state(&mut gs, level.sectors.len());
+        crate::weapons::setup_psprites(&mut gs.player);
+        let cmd = doom_types::TicCmd {
+            buttons: doom_types::bt::BT_ATTACK,
+            ..Default::default()
+        };
+        crate::weapons::p_fire_weapon(&mut gs, cmd, Some(&level));
+        assert_eq!(get_sound_target(&gs, 0), Some(gs.player.handle));
+    }
+
+    // =======================================================================
+    // Vanilla ammo rules (live weaponinfo / Misc tables)
+    // =======================================================================
+
+    #[test]
+    fn weapon_ammo_follows_vanilla_weaponinfo() {
+        assert_eq!(weapon_ammo(WeaponType::Fist), AM_NOAMMO);
+        assert_eq!(weapon_ammo(WeaponType::Chainsaw), AM_NOAMMO);
+        assert_eq!(weapon_ammo(WeaponType::Pistol), AmmoType::Bullets as usize);
+        assert_eq!(
+            weapon_ammo(WeaponType::Chaingun),
+            AmmoType::Bullets as usize
+        );
+        assert_eq!(weapon_ammo(WeaponType::Shotgun), AmmoType::Shells as usize);
+        assert_eq!(
+            weapon_ammo(WeaponType::SuperShotgun),
+            AmmoType::Shells as usize
+        );
+        assert_eq!(
+            weapon_ammo(WeaponType::RocketLauncher),
+            AmmoType::Rockets as usize
+        );
+        assert_eq!(
+            weapon_ammo(WeaponType::PlasmaRifle),
+            AmmoType::Cells as usize
+        );
+        assert_eq!(weapon_ammo(WeaponType::Bfg), AmmoType::Cells as usize);
+    }
+
+    #[test]
+    fn shot_cost_is_bfg_cells_two_for_ssg_else_one() {
+        assert_eq!(shot_cost(WeaponType::Bfg), 40);
+        assert_eq!(shot_cost(WeaponType::SuperShotgun), 2);
+        assert_eq!(shot_cost(WeaponType::Pistol), 1);
+        assert_eq!(shot_cost(WeaponType::PlasmaRifle), 1);
+    }
+
+    #[test]
+    fn has_ammo_matches_p_check_ammo() {
+        let mut gs = make_game_state();
+        assert!(has_ammo(&gs.player, WeaponType::Fist));
+        assert!(has_ammo(&gs.player, WeaponType::Chainsaw));
+        assert!(has_ammo(&gs.player, WeaponType::Pistol));
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        assert!(!has_ammo(&gs.player, WeaponType::Pistol));
+        gs.player.set_ammo(AmmoType::Cells as usize, 39);
+        assert!(!has_ammo(&gs.player, WeaponType::Bfg));
+        gs.player.set_ammo(AmmoType::Cells as usize, 40);
+        assert!(has_ammo(&gs.player, WeaponType::Bfg));
+        gs.player.set_ammo(AmmoType::Shells as usize, 1);
+        assert!(!has_ammo(&gs.player, WeaponType::SuperShotgun));
+        assert!(has_ammo(&gs.player, WeaponType::Shotgun));
+    }
+
+    #[test]
+    fn ammo_slots_past_four_read_and_drain_max_ammo() {
+        // Vanilla's missing bounds check, emulated by Chocolate Doom.
+        let mut p = PlayerState::default();
+        assert_eq!(p.ammo_slot(4), p.max_ammo[0]);
+        assert_eq!(p.ammo_slot(5), p.max_ammo[1]);
+        p.decrease_ammo_slot(5, 10);
+        assert_eq!(p.max_ammo[1], 40);
+        p.decrease_ammo_slot(0, 60);
+        assert_eq!(p.ammo(0), 0, "drains saturate at zero");
+        assert_eq!(p.ammo_slot(9), 0);
+    }
+
+    #[test]
+    fn select_next_weapon_falls_back_to_fist() {
+        let mut gs = make_game_state();
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        assert_eq!(select_next_weapon(&gs), WeaponType::Fist);
+    }
+
+    #[test]
+    fn select_next_weapon_prefers_plasma_outside_shareware() {
+        let mut gs = make_game_state();
+        give_all_weapons_and_ammo(&mut gs);
+        assert_eq!(select_next_weapon(&gs), WeaponType::PlasmaRifle);
+        gs.edition = crate::state::Edition::Shareware;
+        assert_eq!(select_next_weapon(&gs), WeaponType::Chaingun);
+    }
+
+    #[test]
+    fn select_next_weapon_offers_ssg_only_in_commercial_with_three_shells() {
+        let mut gs = make_game_state();
+        give_all_weapons_and_ammo(&mut gs);
+        gs.player.set_ammo(AmmoType::Cells as usize, 0);
+        assert_eq!(select_next_weapon(&gs), WeaponType::Chaingun);
+        gs.edition = crate::state::Edition::Commercial;
+        assert_eq!(select_next_weapon(&gs), WeaponType::SuperShotgun);
+        gs.player.set_ammo(AmmoType::Shells as usize, 2);
+        assert_eq!(select_next_weapon(&gs), WeaponType::Chaingun);
+    }
+
+    #[test]
+    fn select_next_weapon_follows_the_vanilla_order_down_to_bfg() {
+        let mut gs = make_game_state();
+        give_all_weapons_and_ammo(&mut gs);
+        gs.player.set_ammo(AmmoType::Bullets as usize, 0);
+        gs.player.set_ammo(AmmoType::Shells as usize, 0);
+        gs.player.set_ammo(AmmoType::Cells as usize, 0);
+        // Chainsaw outranks the rocket launcher.
+        assert_eq!(select_next_weapon(&gs), WeaponType::Chainsaw);
+        gs.player.weapons[WeaponType::Chainsaw as usize] = false;
+        assert_eq!(select_next_weapon(&gs), WeaponType::RocketLauncher);
+        gs.player.set_ammo(AmmoType::Rockets as usize, 0);
+        gs.player.weapons[WeaponType::PlasmaRifle as usize] = false;
+        gs.player.set_ammo(AmmoType::Cells as usize, 40);
+        assert_eq!(select_next_weapon(&gs), WeaponType::Fist, "BFG needs > 40");
+        gs.player.set_ammo(AmmoType::Cells as usize, 41);
+        assert_eq!(select_next_weapon(&gs), WeaponType::Bfg);
+    }
+
+    #[test]
+    fn select_next_weapon_picks_the_pistol_without_owning_it() {
+        let mut gs = make_game_state();
+        gs.player.weapons[WeaponType::Pistol as usize] = false;
+        assert_eq!(select_next_weapon(&gs), WeaponType::Pistol);
     }
 
     // =======================================================================
