@@ -266,9 +266,19 @@ pub const fn entity_glyph(kind: MobjKind, health: i32) -> TileGlyph {
         | MobjKind::SpawnFire
         | MobjKind::BossSpit
         | MobjKind::BossTarget
-        | MobjKind::VileFire => TileGlyph {
+        | MobjKind::VileFire
+        | MobjKind::TeleportFog
+        | MobjKind::ItemFog
+        | MobjKind::TeleportDest => TileGlyph {
             glyph: '.',
             fg: (60, 60, 60),
+            bg: (0, 0, 0),
+        },
+
+        // -- Decorations (columns, torches, corpses, gore, trees) --
+        _ => TileGlyph {
+            glyph: '\'',
+            fg: (120, 100, 80),
             bg: (0, 0, 0),
         },
     }

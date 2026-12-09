@@ -585,7 +585,7 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
     };
     let spd = mobjinfo::MOBJINFO
         .get(mo.kind as usize)
-        .map_or(Fixed16_16::ZERO, |i| i.speed);
+        .map_or(Fixed16_16::ZERO, mobjinfo::MobjInfo::monster_speed);
     let (mo_x, mo_y, dir, speed) = (mo.x, mo.y, mo.movedir, spd);
 
     if dir == DI_NODIR || dir > 8 {

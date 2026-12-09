@@ -30,7 +30,10 @@ pub use vec2::Vec2Fixed;
 
 // Verus spine proofs (only processed by verus, not rustc).
 pub mod mobj_kind;
+
 #[allow(unexpected_cfgs)]
 #[cfg(verus_keep_ghost)]
 mod proofs;
+/// Vanilla sound effect numbers (`sfxenum_t`).
+pub mod sfx;
 pub mod weapons;

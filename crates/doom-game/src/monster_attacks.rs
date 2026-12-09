@@ -562,7 +562,7 @@ pub(crate) fn a_vile_chase(gs: &mut GameState, handle: MobjHandle, level: Option
     };
     let movedir = usize::from(mo.movedir);
     if movedir < 8 {
-        let speed = MOBJINFO[mo.kind as usize].speed.raw();
+        let speed = MOBJINFO[mo.kind as usize].speed;
         let tryx = mo.x.raw().wrapping_add(speed.wrapping_mul(XSPEED[movedir]));
         let tryy = mo.y.raw().wrapping_add(speed.wrapping_mul(YSPEED[movedir]));
         if let Some(corpse) = find_vile_corpse(gs, tryx, tryy, level) {

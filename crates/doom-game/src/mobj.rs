@@ -45,7 +45,10 @@ impl MobjHandle {
 // Mobj flags (MF_* constants)
 // ---------------------------------------------------------------------------
 
-/// Mobj behavior flags — combine with `|`.
+/// Mobj behavior flags, combined with `|`.
+///
+/// Values are vanilla `mobjflag_t` bits (`p_mobj.h`), so `mobjinfo` flags and
+/// `DeHackEd` `Bits` values mean the same thing here as in vanilla.
 pub mod flags {
     /// Can be picked up as a bonus item.
     pub const MF_SPECIAL: u32 = 0x0000_0001;
@@ -73,32 +76,40 @@ pub mod flags {
     pub const MF_PICKUP: u32 = 0x0000_0800;
     /// No clipping — passes through walls/actors.
     pub const MF_NOCLIP: u32 = 0x0000_1000;
+    /// Slides along walls (player). Vanilla sets it but never reads it.
+    pub const MF_SLIDE: u32 = 0x0000_2000;
     /// Float-target altitude adjustment in progress.
-    pub const MF_FLOAT: u32 = 0x0000_2000;
+    pub const MF_FLOAT: u32 = 0x0000_4000;
     /// Teleporting; bypass collision this tic.
-    pub const MF_TELEPORT: u32 = 0x0000_4000;
+    pub const MF_TELEPORT: u32 = 0x0000_8000;
     /// Is a missile projectile; explodes on contact.
-    pub const MF_MISSILE: u32 = 0x0000_8000;
+    pub const MF_MISSILE: u32 = 0x0001_0000;
     /// Dropped by a dying enemy (counts differently for item %).
-    pub const MF_DROPPED: u32 = 0x0001_0000;
+    pub const MF_DROPPED: u32 = 0x0002_0000;
     /// Partial invisibility (spectre blur effect).
-    pub const MF_SHADOW: u32 = 0x0002_0000;
+    pub const MF_SHADOW: u32 = 0x0004_0000;
     /// No blood splat on hit.
-    pub const MF_NOBLOOD: u32 = 0x0004_0000;
+    pub const MF_NOBLOOD: u32 = 0x0008_0000;
     /// Lying dead as a corpse.
-    pub const MF_CORPSE: u32 = 0x0008_0000;
+    pub const MF_CORPSE: u32 = 0x0010_0000;
     /// Altitude-adjusting float in progress.
-    pub const MF_INFLOAT: u32 = 0x0010_0000;
+    pub const MF_INFLOAT: u32 = 0x0020_0000;
     /// Counts toward kill percentage.
-    pub const MF_COUNTKILL: u32 = 0x0020_0000;
+    pub const MF_COUNTKILL: u32 = 0x0040_0000;
     /// Counts toward item percentage.
-    pub const MF_COUNTITEM: u32 = 0x0040_0000;
+    pub const MF_COUNTITEM: u32 = 0x0080_0000;
     /// Lost soul flying skull attack.
-    pub const MF_SKULLFLY: u32 = 0x0080_0000;
+    pub const MF_SKULLFLY: u32 = 0x0100_0000;
     /// Not placed in deathmatch games.
-    pub const MF_NOTDMATCH: u32 = 0x0100_0000;
-    /// Death scream has fired (set by `A_Scream` so audio layer can react).
-    pub const MF_SCREAMED: u32 = 0x0200_0000;
+    pub const MF_NOTDMATCH: u32 = 0x0200_0000;
+    /// Player color translation (two bits, `MF_TRANSSHIFT` = 26).
+    pub const MF_TRANSLATION: u32 = 0x0C00_0000;
+    /// Shift of [`MF_TRANSLATION`].
+    pub const MF_TRANSSHIFT: u32 = 26;
+    /// Death scream has fired (set by `A_Scream` so the audio layer can
+    /// react). doom-rs only: it sits above every vanilla bit so it never
+    /// collides with a `DeHackEd` `Bits` value.
+    pub const MF_SCREAMED: u32 = 0x8000_0000;
 }
 
 // ---------------------------------------------------------------------------
