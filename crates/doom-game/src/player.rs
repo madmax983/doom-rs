@@ -7,7 +7,7 @@
 //! - `health ≤ MAX_HEALTH (100)` at all times
 //! - `ammo[i] ≤ MAX_AMMO[i]` for all i
 
-use doom_types::limits::{MAX_AMMO, MAX_ARMOR, MAX_HEALTH, NUM_AMMO, NUM_WEAPONS};
+use doom_types::limits::{MAX_ARMOR, MAX_HEALTH, NUM_AMMO, NUM_WEAPONS};
 pub use doom_types::limits::{NUM_POWERS, NUM_PSPRITES};
 use doom_types::weapons::{AmmoType, WEAPON_AMMO, WeaponType};
 
@@ -113,8 +113,12 @@ pub struct PlayerState {
 
     // --- Ammo (invariant: ammo[i] ≤ max_ammo[i]) ---
     ammo: [u32; NUM_AMMO],
-    /// Per-player maximum ammo (starts as `MAX_AMMO`, doubled by Backpack).
+    /// Per-player maximum ammo (starts as the live `maxammo[]` table,
+    /// doubled once by the backpack).
     pub max_ammo: [u32; NUM_AMMO],
+    /// Vanilla `player_t::backpack`: set by the first backpack, so later ones
+    /// do not double `max_ammo` again.
+    pub backpack: bool,
 
     // --- Weapons ---
     /// `true` for each weapon slot the player currently owns.
@@ -179,27 +183,33 @@ pub struct PlayerState {
 }
 
 impl PlayerState {
-    /// Create a pistol-start player state (standard Doom start conditions).
+    /// Create a pistol-start player state (vanilla `G_PlayerReborn`).
     ///
-    /// - Health: 100
+    /// - Health: `initial_health` from the live Misc table (100)
     /// - Armor: 0
     /// - Weapons: fist + pistol
-    /// - Ammo: 50 bullets
+    /// - Ammo: `initial_bullets` bullets (50), `max_ammo` from `maxammo[]`
     #[must_use]
     pub fn pistol_start(handle: MobjHandle) -> Self {
+        let misc = crate::tables::misc();
         let mut weapons = [false; NUM_WEAPONS];
         weapons[WeaponType::Fist as usize] = true;
         weapons[WeaponType::Pistol as usize] = true;
         let mut ammo = [0u32; NUM_AMMO];
-        ammo[AmmoType::Bullets as usize] = 50;
+        ammo[AmmoType::Bullets as usize] = u32::try_from(misc.initial_bullets).unwrap_or(0);
+        let mut max_ammo = [0u32; NUM_AMMO];
+        for (slot, &max) in max_ammo.iter_mut().zip(crate::tables::max_ammo()) {
+            *slot = u32::try_from(max).unwrap_or(0);
+        }
 
         Self {
             handle,
-            health: MAX_HEALTH,
+            health: misc.initial_health,
             armor: 0,
             armor_type: 0,
             ammo,
-            max_ammo: MAX_AMMO,
+            max_ammo,
+            backpack: false,
             weapons,
             weapon: WeaponType::Pistol,
             pending_weapon: None,
@@ -236,14 +246,16 @@ impl PlayerState {
 
     /// Apply `amount` points of damage (positive = hurt).
     ///
-    /// Health is clamped to `[0, MAX_HEALTH]` after the operation, matching
-    /// vanilla `P_DamageMobj` (`player->health -= damage; if (player->health <
-    /// 0) player->health = 0;` — p_inter.c:884-886). The *mobj* health is a
+    /// Health is floored at 0 after the operation, matching vanilla
+    /// `P_DamageMobj` (`player->health -= damage; if (player->health < 0)
+    /// player->health = 0;` — p_inter.c:884-886). There is no upper clamp: an
+    /// overhealed player (soulsphere, health bonuses) keeps the excess when
+    /// hit. The *mobj* health is a
     /// separate value that is allowed to go negative so the kill path can pick
     /// the gib (xdeath) chain; only the player-state health is floored at 0.
     /// Note: negative `amount` heals, but `heal()` is the preferred API.
     pub fn apply_damage(&mut self, amount: i32) {
-        self.health = self.health.saturating_sub(amount).clamp(0, MAX_HEALTH);
+        self.health = self.health.saturating_sub(amount).max(0);
     }
 
     /// Heal the player by `amount`, capped at `MAX_HEALTH`.
@@ -298,6 +310,14 @@ impl PlayerState {
         }
     }
 
+    /// Set armor points and class directly, with no cap (vanilla
+    /// `P_GiveArmor` and the armor bonus write `armorpoints` this way, so a
+    /// `DeHackEd` armor class of 3 gives 300 points).
+    pub const fn set_armor(&mut self, points: i32, armor_type: u8) {
+        self.armor = points;
+        self.armor_type = armor_type;
+    }
+
     /// Deduct `amount` from armor; clears `armor_type` when armor reaches 0.
     pub fn deduct_armor(&mut self, amount: i32) {
         self.armor = (self.armor - amount).max(0);
@@ -342,11 +362,15 @@ impl PlayerState {
             return false;
         };
         let max = self.max_ammo.get(ammo_type).copied().unwrap_or(0);
-        if *cur >= max {
+        // Vanilla `P_GiveAmmo` refuses only at exactly the maximum
+        // (`ammo == maxammo`); above it (possible once a DeHackEd weapon has
+        // drained `maxammo` through `DecreaseAmmo`) the give still happens and
+        // the clamp then pulls the count down to the maximum.
+        if *cur == max {
             return false;
         }
         let oldammo = *cur;
-        *cur = (*cur + amount).min(max);
+        *cur = cur.saturating_add(amount).min(max);
 
         // Vanilla `P_GiveAmmo` (p_inter.c): if the player was down to zero of
         // this ammo, auto-switch to the best weapon that uses it (unless they
@@ -400,6 +424,42 @@ impl PlayerState {
             }
         }
         false
+    }
+
+    /// Vanilla `player->ammo[index]` with the original's missing bounds
+    /// check: `player_t` lays `maxammo[]` straight after `ammo[]`, so an index
+    /// of 4..8 (reachable through a `DeHackEd` weapon's `Ammo type`) reads
+    /// `maxammo[index - 4]`. Anything past that reads 0.
+    #[must_use]
+    pub fn ammo_slot(&self, index: usize) -> u32 {
+        if index < NUM_AMMO {
+            self.ammo[index]
+        } else {
+            self.max_ammo.get(index - NUM_AMMO).copied().unwrap_or(0)
+        }
+    }
+
+    /// Vanilla `DecreaseAmmo` (Chocolate Doom `p_pspr.c`): subtract `amount`
+    /// from `player->ammo[index]`, where an index of 4..8 lands in
+    /// `maxammo[index - 4]` exactly as [`Self::ammo_slot`] reads it. Counts
+    /// saturate at 0 rather than going negative.
+    pub fn decrease_ammo_slot(&mut self, index: usize, amount: u32) {
+        let slot = if index < NUM_AMMO {
+            self.ammo.get_mut(index)
+        } else {
+            self.max_ammo.get_mut(index - NUM_AMMO)
+        };
+        if let Some(slot) = slot {
+            *slot = slot.saturating_sub(amount);
+        }
+    }
+
+    /// Set `ammo[ammo_type]` to exactly `amount`, with no clamp and no weapon
+    /// switch. Used to restore a saved game.
+    pub fn set_ammo(&mut self, ammo_type: usize, amount: u32) {
+        if let Some(slot) = self.ammo.get_mut(ammo_type) {
+            *slot = amount;
+        }
     }
 
     /// Returns `true` if the player has at least 1 unit of ammo for `weapon`.
@@ -657,11 +717,21 @@ mod tests {
     }
 
     #[test]
-    fn damage_never_exceeds_max_health() {
-        // Negative damage (healing) must not push past cap.
+    fn negative_damage_heals_without_a_cap() {
+        // Vanilla `player->health -= damage` only floors at 0.
         let mut p = PlayerState::pistol_start(MobjHandle::NULL);
         p.apply_damage(-1000); // "negative damage" = massive heal
-        assert_eq!(p.health(), MAX_HEALTH);
+        assert_eq!(p.health(), 1100);
+    }
+
+    #[test]
+    fn damage_keeps_overheal() {
+        // A soulsphere-boosted player keeps the excess when hit (the old top
+        // clamp threw everything over 100 away on the first hit).
+        let mut p = PlayerState::pistol_start(MobjHandle::NULL);
+        p.heal_overheal(100, 200);
+        p.apply_damage(10);
+        assert_eq!(p.health(), 190);
     }
 
     #[test]
@@ -711,15 +781,20 @@ mod tests {
     fn havoc_apply_damage_underflow_panic() {
         // Havoc 👺: test arithmetic overflow!
         let mut p = PlayerState::pistol_start(MobjHandle::NULL);
+        // Negative damage heals with no upper clamp, saturating rather than
+        // overflowing.
         p.apply_damage(i32::MIN);
-        assert_eq!(p.health(), MAX_HEALTH);
+        assert_eq!(p.health(), i32::MAX);
     }
 
     #[test]
     fn ammo_capped_at_max() {
         let mut p = PlayerState::pistol_start(MobjHandle::NULL);
         p.give_ammo(AmmoType::Bullets as usize, 100_000);
-        assert_eq!(p.ammo(AmmoType::Bullets as usize), MAX_AMMO[0]);
+        assert_eq!(
+            p.ammo(AmmoType::Bullets as usize),
+            doom_types::limits::MAX_AMMO[0]
+        );
     }
 
     #[test]

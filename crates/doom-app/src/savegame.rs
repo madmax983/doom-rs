@@ -248,7 +248,11 @@ pub fn load_game_with_format(
 pub fn apply_save(gs: &mut GameState, payload: &SaveGame) -> Result<(), SaveError> {
     // Completely overwrite the current game state with the deserialized one.
     // This is valid because `GameState` implements `Clone` and owns all its data.
+    // The IWAD-derived rules are not in the save: keep the running session's.
+    let (ultimate_boss_rules, edition) = (gs.ultimate_boss_rules, gs.edition);
     *gs = payload.state.clone();
+    gs.ultimate_boss_rules = ultimate_boss_rules;
+    gs.edition = edition;
     Ok(())
 }
 

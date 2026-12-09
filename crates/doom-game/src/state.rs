@@ -120,6 +120,13 @@ pub struct GameState {
     /// game mode; it defaults to `false` (the Doom 1.9 rules).
     pub ultimate_boss_rules: bool,
 
+    /// Vanilla `gamemode` as far as the playsim reads it: which release the
+    /// IWAD is. `P_CheckAmmo` skips the plasma rifle and BFG in shareware and
+    /// only offers the super shotgun in commercial games, and the megasphere
+    /// can only be picked up in commercial games. The app sets this from the
+    /// detected IWAD; it defaults to [`Edition::Registered`].
+    pub edition: Edition,
+
     // --- Boss Brain (Icon of Sin) ---
     /// Vanilla `braintargets[]`: every `MT_BOSSTARGET` in thinker order,
     /// collected by `A_BrainAwake`.
@@ -145,6 +152,35 @@ pub struct GameState {
     pub pending_monster_crossings: Vec<(usize, MobjHandle)>,
 }
 
+/// The release an IWAD belongs to, as vanilla `gamemode` (`doomdef.h`)
+/// distinguishes it for gameplay purposes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Edition {
+    /// Doom 1 shareware (episode 1 only).
+    Shareware,
+    /// Doom 1 registered (episodes 1-3). The default.
+    #[default]
+    Registered,
+    /// The Ultimate Doom (episodes 1-4).
+    Retail,
+    /// Doom II and Final Doom (`MAPxx` maps).
+    Commercial,
+}
+
+impl Edition {
+    /// Vanilla `gamemode == shareware`.
+    #[must_use]
+    pub const fn is_shareware(self) -> bool {
+        matches!(self, Self::Shareware)
+    }
+
+    /// Vanilla `gamemode == commercial`.
+    #[must_use]
+    pub const fn is_commercial(self) -> bool {
+        matches!(self, Self::Commercial)
+    }
+}
+
 impl GameState {
     /// Create a fresh game state for a pistol-start entry on `level_name`.
     ///
@@ -168,6 +204,7 @@ impl GameState {
             skill: Skill::Medium,
             thinker_setup_boundary: u32::MAX,
             ultimate_boss_rules: false,
+            edition: Edition::Registered,
             brain_targets: Vec::new(),
             brain_target_on: 0,
             brain_spit_easy: false,

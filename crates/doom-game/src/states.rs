@@ -1254,6 +1254,8 @@ macro_rules! st {
             tics: $t,
             action: $act,
             next_state: StateNum($nxt),
+            misc1: 0,
+            misc2: 0,
         }
     };
 }

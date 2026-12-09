@@ -16,8 +16,6 @@
 //! | LevelWarp  | `idclev`     | Level warp (caller reads digits)   |
 //! | MusicChange| `idmus`      | Change music (caller reads digits) |
 
-use doom_types::limits::MAX_AMMO;
-
 use crate::player::powers;
 use crate::state::GameState;
 
@@ -41,11 +39,6 @@ pub const CHEAT_BEHOLD_PREFIX: &[u8] = b"idbehold";
 pub const CHEAT_LEVELWARP: &[u8] = b"idclev";
 /// Music change prefix: IDMUS (followed by 2 digits)
 pub const CHEAT_MUSIC: &[u8] = b"idmus";
-
-/// Duration for timed power-ups: 60 seconds at 35 tics/sec.
-const POWER_DURATION_60S: u32 = 60 * 35;
-/// Duration for light amplification: 120 seconds at 35 tics/sec.
-const POWER_DURATION_120S: u32 = 120 * 35;
 
 // ---------------------------------------------------------------------------
 // CheatCode enum
@@ -228,62 +221,24 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
         CheatCode::GodMode => {
             gs.player.god_mode = !gs.player.god_mode;
             if gs.player.god_mode {
-                gs.set_player_health_capped(100, 100);
+                restore_god_mode_health(gs);
             }
         }
 
-        CheatCode::AllWeaponsAmmoKeys => {
-            give_all_weapons_and_ammo(gs);
-            // All 6 keys.
-            gs.player.keys = 0x3F;
-        }
+        CheatCode::AllWeaponsAmmoKeys => give_idkfa(gs),
 
-        CheatCode::AllWeaponsAmmo => {
-            give_all_weapons_and_ammo(gs);
-            // Explicitly do NOT give keys.
-        }
+        CheatCode::AllWeaponsAmmo => give_idfa(gs),
 
         CheatCode::NoClip => {
             gs.player.noclip = !gs.player.noclip;
         }
 
-        CheatCode::Invulnerability => {
-            toggle_power(
-                &mut gs.player.powers[powers::PW_INVULNERABILITY],
-                POWER_DURATION_60S,
-            );
-        }
-
-        CheatCode::Strength => {
-            // Berserk is permanent (tics = 1 means "active indefinitely").
-            toggle_power(&mut gs.player.powers[powers::PW_STRENGTH], 1);
-        }
-
-        CheatCode::Invisibility => {
-            toggle_power(
-                &mut gs.player.powers[powers::PW_INVISIBILITY],
-                POWER_DURATION_60S,
-            );
-        }
-
-        CheatCode::RadSuit => {
-            toggle_power(
-                &mut gs.player.powers[powers::PW_IRONFEET],
-                POWER_DURATION_60S,
-            );
-        }
-
-        CheatCode::AllMap => {
-            // AllMap is permanent (tics = 1 means "active indefinitely").
-            toggle_power(&mut gs.player.powers[powers::PW_ALLMAP], 1);
-        }
-
-        CheatCode::LightAmp => {
-            toggle_power(
-                &mut gs.player.powers[powers::PW_INFRARED],
-                POWER_DURATION_120S,
-            );
-        }
+        CheatCode::Invulnerability => behold(gs, powers::PW_INVULNERABILITY),
+        CheatCode::Strength => behold(gs, powers::PW_STRENGTH),
+        CheatCode::Invisibility => behold(gs, powers::PW_INVISIBILITY),
+        CheatCode::RadSuit => behold(gs, powers::PW_IRONFEET),
+        CheatCode::AllMap => behold(gs, powers::PW_ALLMAP),
+        CheatCode::LightAmp => behold(gs, powers::PW_INFRARED),
 
         CheatCode::LevelWarp | CheatCode::MusicChange => {
             // Caller handles the actual warp / music switch using trailing digits.
@@ -292,23 +247,59 @@ pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
     true
 }
 
-/// Give the player all weapons and set all ammo to maximum.
-fn give_all_weapons_and_ammo(gs: &mut GameState) {
-    // All weapons.
-    gs.player.weapons.fill(true);
-    // Max ammo.
-    for (i, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
-        gs.player.max_ammo[i] = max_ammo;
-        gs.player.give_ammo(i, max_ammo);
+/// The health half of vanilla IDDQD (`st_stuff.c`): the player mobj gets
+/// 100 and the player `God mode health` from the live Misc table.
+pub fn restore_god_mode_health(gs: &mut GameState) {
+    let health = crate::tables::misc().god_mode_health;
+    gs.player.set_health_capped(health, health);
+    if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
+        mo.health = 100;
     }
 }
 
-/// Toggle a power-up: if currently active set to 0, otherwise set to `duration`.
-const fn toggle_power(power: &mut u32, duration: u32) {
-    if *power != 0 {
-        *power = 0;
+/// Vanilla IDFA: `IDFA Armor` points of `IDFA Armor Class` from the live
+/// Misc table, every weapon, and every ammo count filled to the player's
+/// current maximum (so a backpack's doubling is kept).
+pub fn give_idfa(gs: &mut GameState) {
+    let misc = crate::tables::misc();
+    gs.player.set_armor(
+        misc.idfa_armor,
+        u8::try_from(misc.idfa_armor_class).unwrap_or(u8::MAX),
+    );
+    give_all_weapons_and_ammo(gs);
+}
+
+/// Vanilla IDKFA: `IDKFA Armor` points of `IDKFA Armor Class` from the live
+/// Misc table, every weapon, full ammo and all six keys.
+pub fn give_idkfa(gs: &mut GameState) {
+    let misc = crate::tables::misc();
+    gs.player.set_armor(
+        misc.idkfa_armor,
+        u8::try_from(misc.idkfa_armor_class).unwrap_or(u8::MAX),
+    );
+    give_all_weapons_and_ammo(gs);
+    gs.player.keys = 0x3F;
+}
+
+/// Give the player every weapon and fill each ammo count to its maximum.
+fn give_all_weapons_and_ammo(gs: &mut GameState) {
+    gs.player.weapons.fill(true);
+    for i in 0..gs.player.max_ammo.len() {
+        let max = gs.player.max_ammo[i];
+        gs.player.set_ammo(i, max);
+    }
+}
+
+/// Vanilla IDBEHOLD (`st_stuff.c`): an inactive power is given exactly as
+/// its pickup would (`P_GivePower`); an active one is set to 1 so it runs
+/// out next tic, except berserk, which is switched straight off.
+fn behold(gs: &mut GameState, power: usize) {
+    if gs.player.powers[power] == 0 {
+        crate::pickups::give_power(gs, power);
+    } else if power == powers::PW_STRENGTH {
+        gs.player.powers[power] = 0;
     } else {
-        *power = duration;
+        gs.player.powers[power] = 1;
     }
 }
 
@@ -599,9 +590,10 @@ mod tests {
         let mut gs = GameState::new("E1M1");
         assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 0);
         apply_cheat(&mut gs, CheatCode::Invulnerability);
-        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 60 * 35);
+        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 30 * 35);
         apply_cheat(&mut gs, CheatCode::Invulnerability);
-        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 0);
+        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
+        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 1);
     }
 
     #[test]
@@ -611,7 +603,7 @@ mod tests {
         apply_cheat(&mut gs, CheatCode::AllMap);
         assert_eq!(gs.player.powers[powers::PW_ALLMAP], 1);
         apply_cheat(&mut gs, CheatCode::AllMap);
-        assert_eq!(gs.player.powers[powers::PW_ALLMAP], 0);
+        assert_eq!(gs.player.powers[powers::PW_ALLMAP], 1);
     }
 
     // -----------------------------------------------------------------------
@@ -678,7 +670,8 @@ mod tests {
         apply_cheat(&mut gs, CheatCode::Invisibility);
         assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 60 * 35);
         apply_cheat(&mut gs, CheatCode::Invisibility);
-        assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 0);
+        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
+        assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 1);
     }
 
     #[test]
@@ -688,7 +681,8 @@ mod tests {
         apply_cheat(&mut gs, CheatCode::RadSuit);
         assert_eq!(gs.player.powers[powers::PW_IRONFEET], 60 * 35);
         apply_cheat(&mut gs, CheatCode::RadSuit);
-        assert_eq!(gs.player.powers[powers::PW_IRONFEET], 0);
+        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
+        assert_eq!(gs.player.powers[powers::PW_IRONFEET], 1);
     }
 
     #[test]
@@ -698,7 +692,8 @@ mod tests {
         apply_cheat(&mut gs, CheatCode::LightAmp);
         assert_eq!(gs.player.powers[powers::PW_INFRARED], 120 * 35);
         apply_cheat(&mut gs, CheatCode::LightAmp);
-        assert_eq!(gs.player.powers[powers::PW_INFRARED], 0);
+        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
+        assert_eq!(gs.player.powers[powers::PW_INFRARED], 1);
     }
 
     #[test]

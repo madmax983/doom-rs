@@ -9,7 +9,6 @@
 use doom_game::finale::{
     ArtScreen, Finale, FinaleStage, art_screen, bunny_end_stage, bunny_scrolled,
 };
-use doom_game::states::STATES;
 use doom_game::states::sprite_names::SPRITE_NAMES;
 use doom_wad::WadStack;
 
@@ -187,7 +186,7 @@ fn draw_cast(fb: &mut Framebuffer, assets: &mut FinaleAssets<'_>, finale: &Final
     let cast = finale.cast();
     draw_cast_name(fb, assets.font, cast.member().name);
 
-    let Some(state) = STATES.get(usize::from(cast.state)) else {
+    let Some(state) = doom_game::tables::states().get(usize::from(cast.state)) else {
         return;
     };
     let Some(sprite) = SPRITE_NAMES.get(usize::from(state.sprite)) else {

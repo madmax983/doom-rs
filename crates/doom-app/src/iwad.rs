@@ -65,6 +65,19 @@ impl GameMode {
     pub const fn uses_ultimate_boss_rules(self) -> bool {
         matches!(self, Self::Retail)
     }
+
+    /// The playsim's view of this release (`doom_game::Edition`), which
+    /// steers `P_CheckAmmo`'s weapon preferences and the megasphere pickup.
+    /// An unidentified IWAD plays by the registered rules.
+    #[must_use]
+    pub const fn edition(self) -> doom_game::Edition {
+        match self {
+            Self::Shareware => doom_game::Edition::Shareware,
+            Self::Registered | Self::Indetermined => doom_game::Edition::Registered,
+            Self::Retail => doom_game::Edition::Retail,
+            Self::Commercial => doom_game::Edition::Commercial,
+        }
+    }
 }
 
 /// Does a lump with this exact name exist anywhere in the stack?
@@ -182,6 +195,24 @@ mod tests {
         assert_eq!(GameMode::Retail.max_episode(), Some(4));
         assert_eq!(GameMode::Commercial.max_episode(), None);
         assert_eq!(GameMode::Indetermined.max_episode(), None);
+    }
+
+    #[test]
+    fn edition_matches_game_mode() {
+        assert_eq!(GameMode::Shareware.edition(), doom_game::Edition::Shareware);
+        assert_eq!(
+            GameMode::Registered.edition(),
+            doom_game::Edition::Registered
+        );
+        assert_eq!(GameMode::Retail.edition(), doom_game::Edition::Retail);
+        assert_eq!(
+            GameMode::Commercial.edition(),
+            doom_game::Edition::Commercial
+        );
+        assert_eq!(
+            GameMode::Indetermined.edition(),
+            doom_game::Edition::Registered
+        );
     }
 
     #[test]
