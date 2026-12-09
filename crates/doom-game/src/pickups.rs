@@ -9,7 +9,10 @@
 
 use crate::mobj::{MobjHandle, flags};
 use crate::player::{self, powers};
+use crate::sound_prop::PickupClass;
+use crate::spawn::Skill;
 use crate::state::GameState;
+use doom_types::limits::NUM_AMMO;
 use doom_types::mobj_kind::MobjKind;
 use doom_types::weapons::AmmoType;
 use doom_types::weapons::WeaponType;
@@ -18,20 +21,27 @@ use doom_types::weapons::WeaponType;
 // Power-up duration constants (in tics, 35 tics = 1 second)
 // ---------------------------------------------------------------------------
 
-/// Duration for Invulnerability (30 seconds).
+/// Vanilla `INVULNTICS` (30 seconds).
 const INVULN_TICS: u32 = 30 * 35;
 
-/// Duration for Partial Invisibility (60 seconds).
+/// Vanilla `INVISTICS` (60 seconds).
 const INVIS_TICS: u32 = 60 * 35;
 
-/// Duration for Radiation Suit (60 seconds).
+/// Vanilla `IRONTICS` (60 seconds).
 const IRONFEET_TICS: u32 = 60 * 35;
 
-/// Duration for Infrared / Light Amplification Visor (120 seconds).
+/// Vanilla `INFRATICS` (120 seconds).
 const INFRARED_TICS: u32 = 120 * 35;
 
-/// Berserk strength power lasts until the end of the level (huge value).
-const STRENGTH_TICS: u32 = u32::MAX;
+/// Vanilla `BONUSADD`: palette flash tics added per pickup.
+const BONUS_ADD: u32 = 6;
+
+/// Vanilla `MAXHEALTH`: the cap for stimpacks, medikits and berserk. Unlike
+/// the health bonus cap this one is not `DeHackEd`-patchable.
+const MAXHEALTH: i32 = 100;
+
+/// Vanilla `am_noammo`.
+const AM_NOAMMO: usize = 5;
 
 // ---------------------------------------------------------------------------
 // DoomEd type -> MobjKind mapping
@@ -138,21 +148,29 @@ pub fn p_check_pickups(gs: &mut GameState) {
     }
 }
 
-/// Called when the player overlaps an item (`MF_SPECIAL` flag set).
+/// Vanilla `P_TouchSpecialThing` (`p_inter.c`): called when the player
+/// overlaps an `MF_SPECIAL` item.
+///
+/// The item is identified by the sprite of its current state, exactly as
+/// vanilla does, so a `DeHackEd` patch that gives a thing another item's
+/// sprite also gives it that item's pickup. Amounts come from the live
+/// `clipammo[]`, `maxammo[]`, `weaponinfo[]` and Misc tables.
 ///
 /// Returns `true` if the item was picked up (caller should remove it).
 /// Returns `false` if the item cannot be picked up right now (e.g. health
 /// when already at max) -- the item stays in the world.
 pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> bool {
+    use crate::states::sprite_names as spr;
+
     let Some(mo) = gs.mobjslab.get(item_handle) else {
         return false;
     };
-    let kind = mo.kind;
     let special_z = mo.z;
-    // Vanilla `P_TouchSpecialThing` passes `special->flags & MF_DROPPED` to
-    // `P_GiveWeapon`: a weapon dropped by a slain monster yields one clip of
-    // ammo instead of the two a spawned weapon gives (see `give_weapon`).
-    let dropped = mo.flags & flags::MF_DROPPED != 0;
+    let special_flags = mo.flags;
+    let sprite = crate::tables::states()
+        .get(mo.state.0 as usize)
+        .map_or(u16::MAX, |st| st.sprite);
+    let dropped = special_flags & flags::MF_DROPPED != 0;
 
     // Vanilla `P_TouchSpecialThing` begins with a Z-reach gate:
     //   delta = special->z - toucher->z;
@@ -167,293 +185,262 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
         if delta > toucher.height || delta < doom_types::Fixed16_16::from_int(-8) {
             return false;
         }
+        // "Dead thing touching. Can happen with a sliding player corpse."
+        if toucher.health <= 0 {
+            return false;
+        }
     }
 
-    let picked_up = match kind {
-        // ---- Health ----
-        MobjKind::HealthBonus => {
-            // Always picked up. +1 health, cap at 200 (overheal).
-            gs.heal_player_overheal(1, 200);
+    let misc = *crate::tables::misc();
+    let mut class = PickupClass::Item;
+    let picked_up = match sprite {
+        // ---- Armor ----
+        spr::SPR_ARM1 => give_armor(gs, misc.green_armor_class),
+        spr::SPR_ARM2 => give_armor(gs, misc.blue_armor_class),
+
+        // ---- Bonus items ----
+        spr::SPR_BON1 => {
+            // Can go over 100%, up to `Max Health`.
+            let health = gs.player.health().saturating_add(1);
+            gs.set_player_health_capped(health, misc.max_health);
             true
         }
-        MobjKind::Stimpack => {
-            // Skip if health >= 100.
-            if gs.player.health() >= 100 {
+        spr::SPR_BON2 => {
+            // Can go over 100%, up to `Max Armor`. The helmet always gives
+            // class 1 when the player has none.
+            let armor = gs.player.armor().saturating_add(1).min(misc.max_armor);
+            let armor_type = gs.player.armor_type.max(1);
+            gs.player.set_armor(armor, armor_type);
+            true
+        }
+        spr::SPR_SOUL => {
+            let health = gs.player.health().saturating_add(misc.soulsphere_health);
+            gs.set_player_health_capped(health, misc.max_soulsphere);
+            class = PickupClass::Powerup;
+            true
+        }
+        spr::SPR_MEGA => {
+            if !gs.edition.is_commercial() {
                 return false;
             }
-            gs.heal_player(10);
-            true
-        }
-        MobjKind::Medikit => {
-            // Skip if health >= 100.
-            if gs.player.health() >= 100 {
-                return false;
-            }
-            gs.heal_player(25);
-            true
-        }
-        MobjKind::Soulsphere => {
-            // Always picked up. Overheal up to 200 hp, gives 100 hp.
-            gs.heal_player_overheal(100, 200);
-            true
-        }
-        MobjKind::Megasphere => {
-            // Always picked up. Set health to 200, give 200 blue armor.
-            gs.set_player_health_capped(200, 200);
-            gs.player.give_armor(200, 2);
+            gs.set_player_health_capped(misc.megasphere_health, misc.megasphere_health);
+            // Always armor class 2: DeHackEd only changes the MegaArmor.
+            give_armor(gs, 2);
+            class = PickupClass::Powerup;
             true
         }
 
-        // ---- Armor ----
-        MobjKind::ArmorBonus => {
-            // Always picked up. +1 armor (cap at 200). If no armor type, set to green.
-            let new_armor = (gs.player.armor() + 1).min(200);
-            let new_type = gs.player.armor_type.max(1);
-            // give_armor only upgrades if new > current, so we call it directly.
-            gs.player.give_armor(new_armor, new_type);
-            true
+        // ---- Keys ----
+        spr::SPR_BKEY => give_card(gs, player::KEY_BLUE_CARD),
+        spr::SPR_YKEY => give_card(gs, player::KEY_YELLOW_CARD),
+        spr::SPR_RKEY => give_card(gs, player::KEY_RED_CARD),
+        spr::SPR_BSKU => give_card(gs, player::KEY_BLUE_SKULL),
+        spr::SPR_YSKU => give_card(gs, player::KEY_YELLOW_SKULL),
+        spr::SPR_RSKU => give_card(gs, player::KEY_RED_SKULL),
+
+        // ---- Medikits, heals ----
+        spr::SPR_STIM => give_body(gs, 10),
+        spr::SPR_MEDI => give_body(gs, 25),
+
+        // ---- Power-ups ----
+        spr::SPR_PINV | spr::SPR_PINS | spr::SPR_SUIT | spr::SPR_PMAP | spr::SPR_PVIS => {
+            let power = match sprite {
+                spr::SPR_PINV => powers::PW_INVULNERABILITY,
+                spr::SPR_PINS => powers::PW_INVISIBILITY,
+                spr::SPR_SUIT => powers::PW_IRONFEET,
+                spr::SPR_PMAP => powers::PW_ALLMAP,
+                _ => powers::PW_INFRARED,
+            };
+            class = PickupClass::Powerup;
+            give_power(gs, power)
         }
-        MobjKind::GreenArmor => {
-            // Skip if current armor >= 100 (green is not an upgrade).
-            if gs.player.armor() >= 100 {
-                return false;
+        spr::SPR_PSTR => {
+            give_power(gs, powers::PW_STRENGTH);
+            if gs.player.weapon != WeaponType::Fist {
+                gs.player.pending_weapon = Some(WeaponType::Fist);
             }
-            gs.player.give_armor(100, 1);
-            true
-        }
-        MobjKind::BlueArmor => {
-            // Skip if current armor >= 200.
-            if gs.player.armor() >= 200 {
-                return false;
-            }
-            gs.player.give_armor(200, 2);
+            class = PickupClass::Powerup;
             true
         }
 
         // ---- Ammo ----
-        MobjKind::Clip => gs.player.give_ammo(AmmoType::Bullets as usize, 10),
-        MobjKind::ClipBox => gs.player.give_ammo(AmmoType::Bullets as usize, 50),
-        MobjKind::Shell => gs.player.give_ammo(AmmoType::Shells as usize, 4),
-        MobjKind::ShellBox => gs.player.give_ammo(AmmoType::Shells as usize, 20),
-        MobjKind::RocketAmmo => gs.player.give_ammo(AmmoType::Rockets as usize, 1),
-        MobjKind::RocketBox => gs.player.give_ammo(AmmoType::Rockets as usize, 5),
-        MobjKind::Cell => gs.player.give_ammo(AmmoType::Cells as usize, 20),
-        MobjKind::CellPack => gs.player.give_ammo(AmmoType::Cells as usize, 100),
+        spr::SPR_CLIP => give_ammo(gs, AmmoType::Bullets as usize, i32::from(!dropped)),
+        spr::SPR_AMMO => give_ammo(gs, AmmoType::Bullets as usize, 5),
+        spr::SPR_ROCK => give_ammo(gs, AmmoType::Rockets as usize, 1),
+        spr::SPR_BROK => give_ammo(gs, AmmoType::Rockets as usize, 5),
+        spr::SPR_CELL => give_ammo(gs, AmmoType::Cells as usize, 1),
+        spr::SPR_CELP => give_ammo(gs, AmmoType::Cells as usize, 5),
+        spr::SPR_SHEL => give_ammo(gs, AmmoType::Shells as usize, 1),
+        spr::SPR_SBOX => give_ammo(gs, AmmoType::Shells as usize, 5),
+        spr::SPR_BPAK => {
+            if !gs.player.backpack {
+                for max in &mut gs.player.max_ammo {
+                    *max = max.saturating_mul(2);
+                }
+                gs.player.backpack = true;
+            }
+            for ammo in 0..NUM_AMMO {
+                give_ammo(gs, ammo, 1);
+            }
+            true
+        }
 
         // ---- Weapons ----
-        MobjKind::Shotgun => give_weapon(
-            &mut gs.player,
-            WeaponType::Shotgun,
-            AmmoType::Shells as usize,
-            8,
-            dropped,
-        ),
-        MobjKind::SuperShotgun => give_weapon(
-            &mut gs.player,
-            WeaponType::SuperShotgun,
-            AmmoType::Shells as usize,
-            8,
-            dropped,
-        ),
-        MobjKind::Chaingun => give_weapon(
-            &mut gs.player,
-            WeaponType::Chaingun,
-            AmmoType::Bullets as usize,
-            20,
-            dropped,
-        ),
-        MobjKind::RocketLauncher => give_weapon(
-            &mut gs.player,
-            WeaponType::RocketLauncher,
-            AmmoType::Rockets as usize,
-            2,
-            dropped,
-        ),
-        MobjKind::PlasmaRifle => give_weapon(
-            &mut gs.player,
-            WeaponType::PlasmaRifle,
-            AmmoType::Cells as usize,
-            40,
-            dropped,
-        ),
-        MobjKind::BfgPickup => give_weapon(
-            &mut gs.player,
-            WeaponType::Bfg,
-            AmmoType::Cells as usize,
-            40,
-            dropped,
-        ),
-        MobjKind::Chainsaw => {
-            let had = gs.player.weapons[WeaponType::Chainsaw as usize];
-            gs.player.weapons[WeaponType::Chainsaw as usize] = true;
-            if !had {
-                gs.player.pending_weapon = Some(WeaponType::Chainsaw);
-            }
-            true // Chainsaw is always picked up
+        spr::SPR_BFUG
+        | spr::SPR_MGUN
+        | spr::SPR_CSAW
+        | spr::SPR_LAUN
+        | spr::SPR_PLAS
+        | spr::SPR_SHOT
+        | spr::SPR_SGN2 => {
+            let (weapon, honours_dropped) = match sprite {
+                spr::SPR_BFUG => (WeaponType::Bfg, false),
+                spr::SPR_MGUN => (WeaponType::Chaingun, true),
+                spr::SPR_CSAW => (WeaponType::Chainsaw, false),
+                spr::SPR_LAUN => (WeaponType::RocketLauncher, false),
+                spr::SPR_PLAS => (WeaponType::PlasmaRifle, false),
+                spr::SPR_SHOT => (WeaponType::Shotgun, true),
+                _ => (WeaponType::SuperShotgun, true),
+            };
+            class = PickupClass::Weapon;
+            give_weapon(gs, weapon, honours_dropped && dropped)
         }
 
-        // ---- Keys ----
-        MobjKind::BlueCard => {
-            gs.player.give_key(player::KEY_BLUE_CARD);
-            true // Keys are always picked up
-        }
-        MobjKind::YellowCard => {
-            gs.player.give_key(player::KEY_YELLOW_CARD);
-            true
-        }
-        MobjKind::RedCard => {
-            gs.player.give_key(player::KEY_RED_CARD);
-            true
-        }
-        MobjKind::BlueSkull => {
-            gs.player.give_key(player::KEY_BLUE_SKULL);
-            true
-        }
-        MobjKind::YellowSkull => {
-            gs.player.give_key(player::KEY_YELLOW_SKULL);
-            true
-        }
-        MobjKind::RedSkull => {
-            gs.player.give_key(player::KEY_RED_SKULL);
-            true
-        }
-
-        // ---- Power-ups ----
-        MobjKind::Berserk => {
-            // Set health to max(100, current), give PW_STRENGTH, auto-switch to fist.
-            if gs.player.health() < 100 {
-                gs.set_player_health_capped(100, 200);
-            }
-            gs.player.powers[powers::PW_STRENGTH] = STRENGTH_TICS;
-            gs.player.weapons[WeaponType::Fist as usize] = true;
-            gs.player.pending_weapon = Some(WeaponType::Fist);
-            true
-        }
-        MobjKind::InvulnerabilitySphere => {
-            gs.player.powers[powers::PW_INVULNERABILITY] = INVULN_TICS;
-            true
-        }
-        MobjKind::BlurSphere => {
-            gs.player.powers[powers::PW_INVISIBILITY] = INVIS_TICS;
-            true
-        }
-        MobjKind::RadSuit => {
-            gs.player.powers[powers::PW_IRONFEET] = IRONFEET_TICS;
-            true
-        }
-        MobjKind::Allmap => {
-            gs.player.powers[powers::PW_ALLMAP] = 1; // Allmap is permanent (just nonzero)
-            true
-        }
-        MobjKind::Infrared => {
-            gs.player.powers[powers::PW_INFRARED] = INFRARED_TICS;
-            true
-        }
-        MobjKind::Backpack => {
-            // Double all max_ammo values (only once -- cap at 2x original).
-            // The original Doom doubles max_ammo unconditionally but since
-            // we track per-player max_ammo, we cap at 2x the base.
-            use doom_types::limits::MAX_AMMO;
-            for (i, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
-                let doubled = max_ammo * 2;
-                if gs.player.max_ammo[i] < doubled {
-                    gs.player.max_ammo[i] = doubled;
-                }
-            }
-            // Give some ammo of each type.
-            gs.player.give_ammo(AmmoType::Bullets as usize, 10);
-            gs.player.give_ammo(AmmoType::Shells as usize, 4);
-            gs.player.give_ammo(AmmoType::Cells as usize, 20);
-            gs.player.give_ammo(AmmoType::Rockets as usize, 1);
-            true // Backpack is always picked up
-        }
-
-        // Everything else: decorations, monsters, projectiles -- not pickups.
+        // Vanilla stops with "P_SpecialThing: Unknown gettable thing"; here the
+        // item simply stays put.
         _ => false,
     };
 
-    // Increment item count for items with MF_COUNTITEM flag.
+    if !picked_up {
+        return false;
+    }
+
     // Vanilla `P_TouchSpecialThing` does `player->itemcount++` for MF_COUNTITEM
     // pickups, so the collected total lives on the player (matching `kill_count`
     // and `secret_count`, and what the intermission / verify log read).
-    if picked_up {
-        if let Some(mo) = gs.mobjslab.get(item_handle) {
-            if mo.flags & flags::MF_COUNTITEM != 0 {
-                gs.player.item_count += 1;
-            }
-            #[cfg(feature = "telemetry")]
-            {
-                let name = format!("{kind:?}");
-                gs.telemetry.record(
-                    gs.tic_num,
-                    mo.x.to_int(),
-                    mo.y.to_int(),
-                    crate::telemetry::TelemetryKind::ItemPickup(name),
-                );
-            }
-        }
-        gs.player.bonus_count = 6; // HUD flash for 6 tics
+    if special_flags & flags::MF_COUNTITEM != 0 {
+        gs.player.item_count += 1;
+    }
+    #[cfg(feature = "telemetry")]
+    if let Some(mo) = gs.mobjslab.get(item_handle) {
+        let name = format!("{:?}", mo.kind);
+        gs.telemetry.record(
+            gs.tic_num,
+            mo.x.to_int(),
+            mo.y.to_int(),
+            crate::telemetry::TelemetryKind::ItemPickup(name),
+        );
+    }
+    gs.player.bonus_count = gs.player.bonus_count.saturating_add(BONUS_ADD);
 
-        // Pickup jingle, classed the way vanilla's P_TouchSpecialThing picks
-        // sfx_itemup / sfx_wpnup / sfx_getpow.
-        if let Some(mo) = gs.mobjslab.get(item_handle) {
-            use crate::sound_prop::PickupClass;
-            let class = match kind {
-                MobjKind::Shotgun
-                | MobjKind::SuperShotgun
-                | MobjKind::Chaingun
-                | MobjKind::RocketLauncher
-                | MobjKind::PlasmaRifle
-                | MobjKind::BfgPickup
-                | MobjKind::Chainsaw => PickupClass::Weapon,
-                MobjKind::Soulsphere
-                | MobjKind::Megasphere
-                | MobjKind::Berserk
-                | MobjKind::BlurSphere
-                | MobjKind::RadSuit
-                | MobjKind::Allmap
-                | MobjKind::Infrared
-                | MobjKind::InvulnerabilitySphere => PickupClass::Powerup,
-                _ => PickupClass::Item,
-            };
-            let (ix, iy) = (mo.x, mo.y);
-            gs.sound
-                .sound_queue
-                .push(crate::state::SoundRequest::ItemPickup(class, ix, iy));
-        }
+    // Pickup jingle: sfx_itemup, sfx_wpnup or sfx_getpow, as vanilla picks it.
+    if let Some(mo) = gs.mobjslab.get(item_handle) {
+        let (ix, iy) = (mo.x, mo.y);
+        gs.sound
+            .sound_queue
+            .push(crate::state::SoundRequest::ItemPickup(class, ix, iy));
     }
 
-    picked_up
+    true
 }
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Helpers (vanilla P_Give*)
 // ---------------------------------------------------------------------------
 
-/// Give a weapon and bonus ammo.  Returns `true` if the pickup should be
-/// consumed (always true -- weapons are always picked up for their ammo).
-fn give_weapon(
-    player: &mut crate::player::PlayerState,
-    weapon: WeaponType,
-    ammo_type: usize,
-    ammo_amount: u32,
-    dropped: bool,
-) -> bool {
-    let had_weapon = player.weapons[weapon as usize];
-    player.weapons[weapon as usize] = true;
-    // Vanilla `P_GiveWeapon`: a spawned weapon gives two clips of ammo, a
-    // dropped one (from a slain monster) gives a single clip. `ammo_amount` is
-    // the two-clip amount, so a dropped pickup gives exactly half.
-    let amount = if dropped {
-        ammo_amount / 2
-    } else {
-        ammo_amount
-    };
-    player.give_ammo(ammo_type, amount);
-    if !had_weapon {
-        player.pending_weapon = Some(weapon);
+/// Vanilla `P_GiveAmmo`: `num` is a count of clips from the live
+/// `clipammo[]` table (0 means half a clip), doubled on I'm Too Young To Die
+/// and Nightmare. Returns `false` when the ammo can't be picked up at all.
+fn give_ammo(gs: &mut GameState, ammo: usize, num: i32) -> bool {
+    // Vanilla treats am_noammo as "nothing to give" and stops with an error for
+    // the other out-of-range types a DeHackEd weapon can carry.
+    if ammo == AM_NOAMMO || ammo >= NUM_AMMO {
+        return false;
     }
-    true // always consume weapon pickups (they at least give ammo)
+    let clip = crate::tables::clip_ammo()[ammo];
+    let mut amount = if num == 0 {
+        clip / 2
+    } else {
+        num.saturating_mul(clip)
+    };
+    if matches!(gs.skill, Skill::Baby | Skill::Nightmare) {
+        amount = amount.saturating_mul(2);
+    }
+    gs.player
+        .give_ammo(ammo, u32::try_from(amount).unwrap_or(0))
+}
+
+/// Vanilla `P_GiveWeapon` (single player): one clip of the weapon's live
+/// `weaponinfo[]` ammo for a dropped weapon, two for a placed one; the
+/// weapon itself if not yet owned. Picked up if either was given.
+fn give_weapon(gs: &mut GameState, weapon: WeaponType, dropped: bool) -> bool {
+    let ammo = crate::weapon_fire::weapon_ammo(weapon);
+    let gave_ammo = ammo != AM_NOAMMO && give_ammo(gs, ammo, if dropped { 1 } else { 2 });
+    let gave_weapon = !gs.player.weapons[weapon as usize];
+    if gave_weapon {
+        gs.player.weapons[weapon as usize] = true;
+        gs.player.pending_weapon = Some(weapon);
+    }
+    gave_weapon || gave_ammo
+}
+
+/// Vanilla `P_GiveBody`: heal by `num` up to `MAXHEALTH` (100); refused at
+/// or above it.
+fn give_body(gs: &mut GameState, num: i32) -> bool {
+    if gs.player.health() >= MAXHEALTH {
+        return false;
+    }
+    let health = gs.player.health().saturating_add(num).min(MAXHEALTH);
+    gs.set_player_health_capped(health, MAXHEALTH);
+    true
+}
+
+/// Vanilla `P_GiveArmor`: `class * 100` points, refused when the player
+/// already has at least that many.
+fn give_armor(gs: &mut GameState, class: i32) -> bool {
+    let hits = class.saturating_mul(100);
+    if gs.player.armor() >= hits {
+        return false;
+    }
+    gs.player
+        .set_armor(hits, u8::try_from(class).unwrap_or(u8::MAX));
+    true
+}
+
+/// Vanilla `P_GiveCard`. Keys are always picked up in single player.
+const fn give_card(gs: &mut GameState, key_bit: u8) -> bool {
+    if !gs.player.has_key(key_bit) {
+        gs.player.bonus_count = BONUS_ADD;
+        gs.player.give_key(key_bit);
+    }
+    true
+}
+
+/// Vanilla `P_GivePower`. Returns `false` only for the computer map when
+/// the player already has it.
+pub(crate) fn give_power(gs: &mut GameState, power: usize) -> bool {
+    match power {
+        powers::PW_INVULNERABILITY => gs.player.powers[power] = INVULN_TICS,
+        powers::PW_INVISIBILITY => {
+            gs.player.powers[power] = INVIS_TICS;
+            if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
+                mo.flags |= flags::MF_SHADOW;
+            }
+        }
+        powers::PW_INFRARED => gs.player.powers[power] = INFRARED_TICS,
+        powers::PW_IRONFEET => gs.player.powers[power] = IRONFEET_TICS,
+        powers::PW_STRENGTH => {
+            give_body(gs, 100);
+            gs.player.powers[power] = 1;
+        }
+        _ => {
+            if gs.player.powers[power] != 0 {
+                return false; // already got it
+            }
+            gs.player.powers[power] = 1;
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -495,6 +482,8 @@ mod tests {
         );
         mo.flags = flags::MF_SPECIAL;
         mo.radius = Fixed16_16::from_int(20);
+        // Pickups are identified by the sprite of the current state.
+        mo.state = crate::tables::mobjinfo()[kind as usize].spawn_state;
         gs.mobjslab.alloc(mo)
     }
 
@@ -598,11 +587,133 @@ mod tests {
     #[test]
     fn pickup_megasphere_full_health_and_armor() {
         let mut gs = make_game_state();
+        gs.edition = crate::state::Edition::Commercial;
         let item = spawn_item(&mut gs, MobjKind::Megasphere, 0, 0);
         assert!(p_touch_special_thing(&mut gs, item));
         assert_eq!(gs.player.health(), 200);
         assert_eq!(gs.player.armor(), 200);
         assert_eq!(gs.player.armor_type, 2);
+    }
+
+    #[test]
+    fn pickup_megasphere_is_left_alone_outside_commercial() {
+        let mut gs = make_game_state();
+        let item = spawn_item(&mut gs, MobjKind::Megasphere, 0, 0);
+        assert!(!p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.health(), 100);
+    }
+
+    #[test]
+    fn ammo_is_doubled_on_baby_and_nightmare() {
+        for (skill, expected) in [
+            (Skill::Baby, 70),
+            (Skill::Medium, 60),
+            (Skill::Nightmare, 70),
+        ] {
+            let mut gs = make_game_state();
+            gs.skill = skill;
+            let item = spawn_item(&mut gs, MobjKind::Clip, 0, 0);
+            assert!(p_touch_special_thing(&mut gs, item));
+            assert_eq!(
+                gs.player.ammo(AmmoType::Bullets as usize),
+                expected,
+                "{skill:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dropped_clip_gives_half_a_clip() {
+        let mut gs = make_game_state();
+        let item = spawn_item(&mut gs, MobjKind::Clip, 0, 0);
+        if let Some(mo) = gs.mobjslab.get_mut(item) {
+            mo.flags |= flags::MF_DROPPED;
+        }
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 55);
+    }
+
+    #[test]
+    fn owned_weapon_with_full_ammo_is_left_alone() {
+        let mut gs = make_game_state();
+        gs.player.weapons[WeaponType::Shotgun as usize] = true;
+        gs.player.set_ammo(AmmoType::Shells as usize, 50);
+        let item = spawn_item(&mut gs, MobjKind::Shotgun, 0, 0);
+        assert!(
+            !p_touch_special_thing(&mut gs, item),
+            "P_GiveWeapon gave nothing"
+        );
+    }
+
+    #[test]
+    fn chainsaw_pickup_is_refused_once_owned() {
+        let mut gs = make_game_state();
+        gs.player.weapons[WeaponType::Chainsaw as usize] = true;
+        let item = spawn_item(&mut gs, MobjKind::Chainsaw, 0, 0);
+        assert!(!p_touch_special_thing(&mut gs, item));
+    }
+
+    #[test]
+    fn invisibility_makes_the_player_a_shadow() {
+        let mut gs = make_game_state();
+        let item = spawn_item(&mut gs, MobjKind::BlurSphere, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        let shadow = gs
+            .mobjslab
+            .get(gs.player.handle)
+            .is_some_and(|mo| mo.flags & flags::MF_SHADOW != 0);
+        assert!(shadow);
+    }
+
+    #[test]
+    fn allmap_is_refused_when_already_held() {
+        let mut gs = make_game_state();
+        gs.player.powers[powers::PW_ALLMAP] = 1;
+        let item = spawn_item(&mut gs, MobjKind::Allmap, 0, 0);
+        assert!(!p_touch_special_thing(&mut gs, item));
+    }
+
+    #[test]
+    fn berserk_heals_only_up_to_100() {
+        let mut gs = make_game_state();
+        gs.heal_player_overheal(50, 200);
+        let item = spawn_item(&mut gs, MobjKind::Berserk, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.health(), 150, "P_GiveBody leaves overheal alone");
+        assert_eq!(gs.player.pending_weapon, Some(WeaponType::Fist));
+    }
+
+    #[test]
+    fn pickups_add_to_the_bonus_flash() {
+        let mut gs = make_game_state();
+        gs.player.bonus_count = 3;
+        let item = spawn_item(&mut gs, MobjKind::HealthBonus, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.bonus_count, 9);
+    }
+
+    #[test]
+    fn dead_toucher_picks_up_nothing() {
+        let mut gs = make_game_state();
+        if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
+            mo.health = 0;
+        }
+        let item = spawn_item(&mut gs, MobjKind::HealthBonus, 0, 0);
+        assert!(!p_touch_special_thing(&mut gs, item));
+    }
+
+    #[test]
+    fn items_are_identified_by_sprite_not_kind() {
+        // A clip whose state shows the stimpack sprite heals like a stimpack.
+        let mut gs = make_game_state();
+        gs.player.apply_damage(50);
+        let item = spawn_item(&mut gs, MobjKind::Clip, 0, 0);
+        if let Some(mo) = gs.mobjslab.get_mut(item) {
+            mo.state = crate::tables::mobjinfo()[MobjKind::Stimpack as usize].spawn_state;
+        }
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.health(), 60);
+        assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 50);
     }
 
     // =======================================================================

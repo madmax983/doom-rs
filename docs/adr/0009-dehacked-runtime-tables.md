@@ -50,10 +50,18 @@ three things kept patches from ever taking effect:
    and sections are warnings, and bad headers are errors, as in Chocolate
    Doom. BEX `[CODEPTR]` and `[STRINGS]` are understood as well.
 
-4. **Sections without a table are reported, not dropped.** Weapon, Ammo,
-   Misc, Text, Cheat and `[STRINGS]` are parsed into ops. Until their tables
-   exist, `apply` counts them in `ApplyReport::not_applied`, and the app
-   prints one line per section saying so.
+4. **Sections without a table are reported, not dropped.** Text, Cheat and
+   `[STRINGS]` are parsed into ops. Until their tables exist, `apply` counts
+   them in `ApplyReport::not_applied`, and the app prints one line per
+   section saying so. (Weapon, Ammo and Misc were in this group until M12d
+   added `weaponinfo[]`, `maxammo[]`, `clipammo[]` and the Misc values to
+   `InfoTables`.)
+
+5. **Overflow is emulated, not rejected, where vanilla relies on it.** A
+   weapon's `Ammo type` may be 0..8: vanilla indexes `player->ammo[]` without
+   a bounds check, so 4..8 land in `maxammo[]`, and Chocolate Doom emulates
+   that in `DecreaseAmmo`. `PlayerState::ammo_slot` and `decrease_ammo_slot`
+   do the same. Counts saturate at 0 instead of going negative.
 
 ## Consequences
 
@@ -63,6 +71,8 @@ three things kept patches from ever taking effect:
 - `-deh` takes several files, and vanilla's single-dash form works.
 - Missile stats (`projectile_info`) now come from the live `mobjinfo[]`
   instead of a separate hand-written table.
-- Follow-ups: weapon, ammo and misc tables (so those sections apply), a
-  string table with sprite and sound name replacement (so `Text` applies),
+- M12d: the weapon, ammo and Misc tables are live, and the code that reads
+  them (psprites, `P_CheckAmmo`, `P_TouchSpecialThing`, cheats, player
+  start) was ported from vanilla in the same change.
+- Follow-ups: a string table with sprite and sound name replacement (so `Text` applies),
   and monster sounds read from `mobjinfo` sound fields.

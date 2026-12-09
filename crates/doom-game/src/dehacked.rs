@@ -191,9 +191,9 @@ pub enum FrameField {
     Duration,
     /// `Next frame`: next state number.
     NextFrame,
-    /// `Unknown 1`: `misc1`, unused by vanilla Doom.
+    /// `Unknown 1`: `misc1`, a psprite x offset for weapon states.
     Unknown1,
-    /// `Unknown 2`: `misc2`, unused by vanilla Doom.
+    /// `Unknown 2`: `misc2`, a psprite y offset for weapon states.
     Unknown2,
 }
 
@@ -260,6 +260,15 @@ impl WeaponField {
             .find(|(k, _)| k.eq_ignore_ascii_case(key))
             .map(|(_, f)| *f)
     }
+
+    /// The vanilla key for this field, such as `"Firing frame"`.
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(_, f)| *f == self)
+            .map_or("", |(k, _)| k)
+    }
 }
 
 /// An `Ammo` section field (`deh_ammo.c`).
@@ -269,6 +278,17 @@ pub enum AmmoField {
     MaxAmmo,
     /// `Per ammo`: `clipammo[]`.
     PerAmmo,
+}
+
+impl AmmoField {
+    /// The vanilla key for this field.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::MaxAmmo => "Max ammo",
+            Self::PerAmmo => "Per ammo",
+        }
+    }
 }
 
 /// A `Misc` section field (`deh_misc.c`).
@@ -489,9 +509,9 @@ pub struct ApplyReport {
 const MAX_TEXT_LEN: usize = 1024 * 1024;
 
 /// Number of vanilla weapons (`NUMWEAPONS`).
-const NUM_WEAPONS: i64 = 9;
+const NUM_WEAPONS: i64 = crate::tables::NUM_WEAPONS as i64;
 /// Number of vanilla ammo types (`NUMAMMO`).
-const NUM_AMMO: i64 = 4;
+const NUM_AMMO: i64 = crate::tables::NUM_AMMO as i64;
 
 /// C `atoi`: optional whitespace and sign, then digits; stops at the first
 /// non-digit, and saturates instead of overflowing.
@@ -942,6 +962,26 @@ impl DehPatch {
                         .ok_or_else(|| bad("[CODEPTR]", frame, "FRAME", frame))?;
                     st.action = action as u8;
                 }
+                DehOp::Weapon {
+                    index,
+                    field,
+                    value,
+                } => apply_weapon(tables, index, field, value)?,
+                DehOp::Ammo {
+                    index,
+                    field,
+                    value,
+                } => {
+                    let table = match field {
+                        AmmoField::MaxAmmo => &mut tables.max_ammo,
+                        AmmoField::PerAmmo => &mut tables.clip_ammo,
+                    };
+                    let slot = table
+                        .get_mut(index)
+                        .ok_or_else(|| bad("Ammo", index, field.key(), value))?;
+                    *slot = value;
+                }
+                DehOp::Misc { field, value } => apply_misc(&mut tables.misc, field, value),
                 _ => {
                     let name = op.section();
                     match report.not_applied.iter_mut().find(|(n, _)| *n == name) {
@@ -1086,6 +1126,72 @@ fn apply_thing(
     Ok(())
 }
 
+fn apply_weapon(
+    tables: &mut InfoTables,
+    index: usize,
+    field: WeaponField,
+    value: i32,
+) -> Result<(), DehError> {
+    let err = || bad("Weapon", index, field.key(), value);
+    let state = || {
+        u16::try_from(value)
+            .ok()
+            .filter(|v| usize::from(*v) < STATES.len())
+            .map(StateNum)
+            .ok_or_else(err)
+    };
+    let w = tables.weapons.get_mut(index).ok_or_else(err)?;
+    match field {
+        // 0..4 index `ammo[]`, 5 is `am_noammo`, and vanilla reads 4..8 out of
+        // `maxammo[]` (emulated by the fire code). Anything else would read
+        // arbitrary memory in vanilla.
+        WeaponField::AmmoType => {
+            if !(0..8).contains(&value) {
+                return Err(err());
+            }
+            w.ammo = value;
+        }
+        WeaponField::DeselectFrame => w.upstate = state()?,
+        WeaponField::SelectFrame => w.downstate = state()?,
+        WeaponField::BobbingFrame => w.readystate = state()?,
+        WeaponField::ShootingFrame => w.atkstate = state()?,
+        WeaponField::FiringFrame => w.flashstate = state()?,
+    }
+    Ok(())
+}
+
+/// `deh_misc.c`: every value is a plain assignment except
+/// `Monsters Infight`, where 202 turns species infighting on and 221 off;
+/// Chocolate Doom ignores any other value, and so do we.
+const fn apply_misc(misc: &mut crate::tables::MiscInfo, field: MiscField, value: i32) {
+    let slot = match field {
+        MiscField::InitialHealth => &mut misc.initial_health,
+        MiscField::InitialBullets => &mut misc.initial_bullets,
+        MiscField::MaxHealth => &mut misc.max_health,
+        MiscField::MaxArmor => &mut misc.max_armor,
+        MiscField::GreenArmorClass => &mut misc.green_armor_class,
+        MiscField::BlueArmorClass => &mut misc.blue_armor_class,
+        MiscField::MaxSoulsphere => &mut misc.max_soulsphere,
+        MiscField::SoulsphereHealth => &mut misc.soulsphere_health,
+        MiscField::MegasphereHealth => &mut misc.megasphere_health,
+        MiscField::GodModeHealth => &mut misc.god_mode_health,
+        MiscField::IdfaArmor => &mut misc.idfa_armor,
+        MiscField::IdfaArmorClass => &mut misc.idfa_armor_class,
+        MiscField::IdkfaArmor => &mut misc.idkfa_armor,
+        MiscField::IdkfaArmorClass => &mut misc.idkfa_armor_class,
+        MiscField::BfgCellsPerShot => &mut misc.bfg_cells_per_shot,
+        MiscField::MonstersInfight => {
+            match value {
+                202 => misc.species_infighting = true,
+                221 => misc.species_infighting = false,
+                _ => {}
+            }
+            return;
+        }
+    };
+    *slot = value;
+}
+
 fn apply_frame(
     st: &mut MobjStateEntry,
     index: usize,
@@ -1121,8 +1227,10 @@ fn apply_frame(
                 .map(StateNum)
                 .ok_or_else(err)?;
         }
-        // `misc1`/`misc2` are never read by vanilla Doom's playsim.
-        FrameField::Unknown1 | FrameField::Unknown2 => {}
+        // Vanilla `P_SetPsprite` moves a psprite to (misc1, misc2) when misc1
+        // is set; mobj states ignore them.
+        FrameField::Unknown1 => st.misc1 = value,
+        FrameField::Unknown2 => st.misc2 = value,
     }
     Ok(())
 }

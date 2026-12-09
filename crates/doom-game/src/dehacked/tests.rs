@@ -331,7 +331,7 @@ fn comments_are_skipped() {
 }
 
 #[test]
-fn other_sections_parse_and_are_reported_not_applied() {
+fn weapon_ammo_misc_apply_and_text_sections_are_reported_not_applied() {
     let p = parse(
         "Weapon 1 (Pistol)\n\
          Ammo type = 0\n\
@@ -391,18 +391,22 @@ fn other_sections_parse_and_are_reported_not_applied() {
 
     let mut t = InfoTables::vanilla();
     let report = p.apply(&mut t).expect("apply");
-    assert_eq!(report.applied, 0);
-    assert_eq!(
-        report.not_applied,
-        vec![
-            ("Weapon", 6),
-            ("Ammo", 2),
-            ("Misc", 3),
-            ("Cheat", 1),
-            ("[STRINGS]", 2)
-        ]
-    );
-    assert_eq!(t, InfoTables::vanilla());
+    assert_eq!(report.applied, 11);
+    assert_eq!(report.not_applied, vec![("Cheat", 1), ("[STRINGS]", 2)]);
+    // Chocolate Doom's (famously swapped) names: "Deselect frame" is the
+    // up state and "Select frame" the down state.
+    let w = t.weapons[1];
+    assert_eq!(w.ammo, 0);
+    assert_eq!(w.upstate, StateNum(10));
+    assert_eq!(w.downstate, StateNum(11));
+    assert_eq!(w.readystate, StateNum(12));
+    assert_eq!(w.atkstate, StateNum(13));
+    assert_eq!(w.flashstate, StateNum(14));
+    assert_eq!(t.max_ammo[0], 400);
+    assert_eq!(t.clip_ammo[0], 20);
+    assert_eq!(t.misc.initial_health, 150);
+    assert_eq!(t.misc.bfg_cells_per_shot, 30);
+    assert!(t.misc.species_infighting);
 }
 
 #[test]
@@ -450,4 +454,103 @@ fn field_and_section_names() {
 fn patched_tables_still_validate() {
     let t = applied("Thing 1\nInitial frame = 966\n\nFrame 966\nNext frame = 1\n");
     assert_eq!(t.validate(), Ok(()));
+}
+
+#[test]
+fn weapon_ammo_type_must_be_a_vanilla_reachable_slot() {
+    let mut t = InfoTables::vanilla();
+    let ok = parse("Weapon 2 (Shotgun)\nAmmo type = 7\n");
+    ok.apply(&mut t).expect("7 reads maxammo[3] in vanilla");
+    assert_eq!(t.weapons[2].ammo, 7);
+    for bad in ["Ammo type = 8", "Ammo type = -1"] {
+        let p = parse(&format!("Weapon 2 (Shotgun)\n{bad}\n"));
+        assert!(
+            matches!(
+                p.apply(&mut InfoTables::vanilla()),
+                Err(DehError::BadValue { what: "Weapon", .. })
+            ),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn weapon_frames_must_name_a_state() {
+    let p = parse("Weapon 0 (Fist)\nFiring frame = 967\n");
+    assert!(matches!(
+        p.apply(&mut InfoTables::vanilla()),
+        Err(DehError::BadValue {
+            what: "Weapon",
+            field: "Firing frame",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn ammo_section_sets_max_and_clip() {
+    let mut t = InfoTables::vanilla();
+    parse("Ammo 3 (Rockets)\nMax ammo = 99\nPer ammo = 3\n")
+        .apply(&mut t)
+        .expect("apply");
+    assert_eq!(t.max_ammo[3], 99);
+    assert_eq!(t.clip_ammo[3], 3);
+}
+
+#[test]
+fn monsters_infight_only_understands_202_and_221() {
+    let mut t = InfoTables::vanilla();
+    parse("Misc 0\nMonsters Infight = 202\n")
+        .apply(&mut t)
+        .expect("on");
+    assert!(t.misc.species_infighting);
+    parse("Misc 0\nMonsters Infight = 5\n")
+        .apply(&mut t)
+        .expect("ignored");
+    assert!(t.misc.species_infighting);
+    parse("Misc 0\nMonsters Infight = 221\n")
+        .apply(&mut t)
+        .expect("off");
+    assert!(!t.misc.species_infighting);
+}
+
+#[test]
+fn misc_values_are_plain_assignments() {
+    let mut t = InfoTables::vanilla();
+    parse(
+        "Misc 0\nMax Health = 300\nMax Armor = 250\nGreen Armor Class = 3\n\
+         Blue Armor Class = 4\nMax Soulsphere = 333\nSoulsphere Health = 50\n\
+         Megasphere Health = 222\nGod Mode Health = 999\nIDFA Armor = 123\n\
+         IDFA Armor Class = 1\nIDKFA Armor = 321\nIDKFA Armor Class = 1\n\
+         Initial Bullets = 0\n",
+    )
+    .apply(&mut t)
+    .expect("apply");
+    let m = t.misc;
+    assert_eq!(
+        (
+            m.max_health,
+            m.max_armor,
+            m.green_armor_class,
+            m.blue_armor_class
+        ),
+        (300, 250, 3, 4)
+    );
+    assert_eq!(
+        (m.max_soulsphere, m.soulsphere_health, m.megasphere_health),
+        (333, 50, 222)
+    );
+    assert_eq!(m.god_mode_health, 999);
+    assert_eq!((m.idfa_armor, m.idfa_armor_class), (123, 1));
+    assert_eq!((m.idkfa_armor, m.idkfa_armor_class), (321, 1));
+    assert_eq!(m.initial_bullets, 0);
+}
+
+#[test]
+fn frame_unknown_fields_set_misc1_and_misc2() {
+    let mut t = InfoTables::vanilla();
+    parse("Frame 10\nUnknown 1 = 5\nUnknown 2 = -40\n")
+        .apply(&mut t)
+        .expect("apply");
+    assert_eq!((t.states[10].misc1, t.states[10].misc2), (5, -40));
 }
