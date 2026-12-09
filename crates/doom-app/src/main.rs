@@ -40,7 +40,6 @@ use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
 use doom_game::FaceState;
-use doom_game::LockedDoorColor;
 use doom_game::STATES;
 use doom_game::cheats as game_cheats;
 use doom_game::dehacked::DehPatch;
@@ -914,11 +913,21 @@ impl DoomGame {
             doom_game::menu::MenuResult::MessagesToggled(on) => {
                 // `M_ChangeMessages`: MSGON/MSGOFF shows even when turning
                 // messages off.
-                self.show_forced_hud_message(if on { "Messages ON" } else { "Messages OFF" });
+                let note = if on {
+                    doom_game::strings::MSGON
+                } else {
+                    doom_game::strings::MSGOFF
+                };
+                self.show_forced_hud_message(doom_game::tables::deh_string(note));
             }
             doom_game::menu::MenuResult::DetailToggled(low) => {
                 // `M_ChangeDetail` (DETAILLO/DETAILHI).
-                self.show_forced_hud_message(if low { "Low detail" } else { "High detail" });
+                let note = if low {
+                    doom_game::strings::DETAILLO
+                } else {
+                    doom_game::strings::DETAILHI
+                };
+                self.show_forced_hud_message(doom_game::tables::deh_string(note));
             }
             // Kept in the menu's settings and saved to `default.cfg`.
             doom_game::menu::MenuResult::ScreenSizeChanged(_)
@@ -984,10 +993,11 @@ impl DoomGame {
 
     /// Play a menu sound (no origin, full volume) by lump name.
     fn play_ui_sound(&self, lump: &str) {
+        let lump = doom_game::tables::deh_lump_name("DS", lump);
         if let (Some(audio), Some(&id)) = (
             &self.audio,
             self.sfx_lookup
-                .get(&doom_wad::lump::LumpName::from_str(lump)),
+                .get(&doom_wad::lump::LumpName::from_str(&lump)),
         ) {
             audio.play_sfx(id, SfxPriority::High, 1.0, 0.0, None);
         }
@@ -1248,16 +1258,17 @@ impl DoomGame {
 }
 
 impl DoomGame {
-    fn handle_sound_events(&mut self, events: impl IntoIterator<Item = doom_game::SoundRequest>) {
-        use doom_game::SoundRequest;
+    /// Vanilla `HU_Ticker`: move `player->message` onto the HUD for
+    /// `HU_MSGTIMEOUT` (4 seconds) and clear it.
+    fn show_player_message(&mut self) {
+        const HU_MSGTIMEOUT: u32 = 4 * 35;
+        if let Some(msg) = self.gs.player.message.take() {
+            self.hud_messages.push(msg.to_owned(), HU_MSGTIMEOUT);
+        }
+    }
 
+    fn handle_sound_events(&mut self, events: impl IntoIterator<Item = doom_game::SoundRequest>) {
         let Some(ref audio) = self.audio else {
-            for ev in events {
-                if let SoundRequest::PlayerUseLockedDoor(color) = ev {
-                    self.hud_messages
-                        .push(locked_door_message(color).to_string(), 105);
-                }
-            }
             return;
         };
 
@@ -1270,10 +1281,6 @@ impl DoomGame {
         let player_origin = Some(self.gs.player.handle);
 
         for ev in events {
-            if let SoundRequest::PlayerUseLockedDoor(color) = ev {
-                self.hud_messages
-                    .push(locked_door_message(color).to_string(), 105);
-            }
             let Some((lump, priority)) = sound_request_sfx(ev) else {
                 continue;
             };
@@ -1285,9 +1292,10 @@ impl DoomGame {
                 continue;
             }
 
+            let lump = doom_game::tables::deh_lump_name("DS", lump);
             if let Some(&id) = self
                 .sfx_lookup
-                .get(&doom_wad::lump::LumpName::from_str(lump))
+                .get(&doom_wad::lump::LumpName::from_str(&lump))
             {
                 if let Some((emitter_x, emitter_y)) = emitter {
                     let spatial = compute_spatial(
@@ -1721,6 +1729,7 @@ impl DoomApp for DoomGame {
             self.tick_weapon_anim();
             self.phase_controller.tick(&mut self.gs);
         }
+        self.show_player_message();
         self.update_intermission_renderer();
         if let Some(map_id) = self.phase_controller.should_load_map() {
             self.load_map_after_intermission(map_id, PlayerStateCarry::Carry);
@@ -2290,14 +2299,6 @@ fn draw_cheat_message_overlay(fb: &mut Framebuffer, msgs: &doom_renderer::HudMes
     }
 }
 
-const fn locked_door_message(color: LockedDoorColor) -> &'static str {
-    match color {
-        LockedDoorColor::Blue => "You need a blue key to open this door",
-        LockedDoorColor::Red => "You need a red key to open this door",
-        LockedDoorColor::Yellow => "You need a yellow key to open this door",
-    }
-}
-
 /// Return a 4-wide, 6-tall bitmap for an ASCII character.
 ///
 /// Each entry is a row; bits 3..0 map to columns left-to-right.
@@ -2374,15 +2375,18 @@ fn psprite_patch_name(state: doom_game::StateNum) -> Option<[u8; 8]> {
         return None;
     }
 
-    let sprite_index = entry.sprite as usize;
-    let sprite_name = *doom_game::sprite_names::SPRITE_NAMES.get(sprite_index)?;
+    let sprite_name = doom_game::tables::sprite_name(entry.sprite)?;
     let frame_index = entry.frame & 0x7f;
     if frame_index >= 26 {
         return None;
     }
 
+    // Sprite lumps are matched on the first four characters only, and a
+    // `DeHackEd` rename may be shorter or longer than four.
     let mut lump = [0u8; 8];
-    lump[..4].copy_from_slice(sprite_name.as_bytes());
+    for (dst, src) in lump[..4].iter_mut().zip(sprite_name.bytes()) {
+        *dst = src.to_ascii_uppercase();
+    }
     lump[4] = b'A' + frame_index;
     lump[5] = b'0';
     Some(lump)
@@ -2414,6 +2418,10 @@ fn psprite_transition(weapon: WeaponType, state: doom_game::StateNum) -> WeaponT
 
 // ---------------------------------------------------------------------------
 // Input conversion
+
+/// Load every music lump a game can start, keyed by its vanilla name
+/// (`D_E1M1`). The data comes from the lump a `DeHackEd` `Text` patch renamed
+/// it to, so install the info tables first.
 fn load_music_library(
     wad: &WadStack,
 ) -> std::collections::HashMap<doom_wad::lump::LumpName, std::sync::Arc<[u8]>> {
@@ -2425,7 +2433,9 @@ fn load_music_library(
             let Some(music_lump) = music_lump_for_map(&map_name) else {
                 continue;
             };
-            if let Some(mus_data) = wad.lump_data(&music_lump) {
+            if let Some(mus_data) =
+                wad.lump_data(&doom_game::tables::deh_lump_name("D_", &music_lump))
+            {
                 music_library.insert(
                     doom_wad::lump::LumpName::from_str(&music_lump),
                     std::sync::Arc::<[u8]>::from(mus_data),
@@ -2439,7 +2449,8 @@ fn load_music_library(
         let Some(music_lump) = music_lump_for_map(&map_name) else {
             continue;
         };
-        if let Some(mus_data) = wad.lump_data(&music_lump) {
+        if let Some(mus_data) = wad.lump_data(&doom_game::tables::deh_lump_name("D_", &music_lump))
+        {
             music_library.insert(
                 doom_wad::lump::LumpName::from_str(&music_lump),
                 std::sync::Arc::<[u8]>::from(mus_data),
@@ -2447,8 +2458,12 @@ fn load_music_library(
         }
     }
 
-    for lump in ["D_INTER", "D_DM2INT", "D_INTRO", "D_INTROA"] {
-        if let Some(mus_data) = wad.lump_data(lump) {
+    // Intermission, title and finale tunes (`F_StartFinale`, the cast call
+    // and the bunny scroll).
+    for lump in [
+        "D_INTER", "D_DM2INT", "D_INTRO", "D_INTROA", "D_VICTOR", "D_READ_M", "D_BUNNY", "D_EVIL",
+    ] {
+        if let Some(mus_data) = wad.lump_data(&doom_game::tables::deh_lump_name("D_", lump)) {
             music_library.insert(
                 doom_wad::lump::LumpName::from_str(lump),
                 std::sync::Arc::<[u8]>::from(mus_data),
@@ -6239,12 +6254,12 @@ mod tests {
     }
 
     #[test]
-    fn locked_door_feedback_sets_overlay_message() {
+    fn player_message_moves_onto_the_hud_once() {
         let mut game = make_doom_game();
 
-        game.handle_sound_events([doom_game::SoundRequest::PlayerUseLockedDoor(
-            doom_game::LockedDoorColor::Blue,
-        )]);
+        game.gs.player.message = Some(doom_game::strings::PD_BLUEK);
+        game.show_player_message();
+        game.show_player_message();
 
         assert_eq!(
             game.hud_messages
@@ -6254,6 +6269,8 @@ mod tests {
             Some("You need a blue key to open this door"),
             "locked door feedback should surface the classic Doom HUD message"
         );
+        assert_eq!(game.hud_messages.active_messages().len(), 1);
+        assert_eq!(game.gs.player.message, None);
     }
 
     #[test]
@@ -6354,6 +6371,8 @@ mod tests {
             vec![
                 (*b"D_INTER\0", vec![1, 2, 3, 4]),
                 (*b"D_DM2INT", vec![5, 6, 7, 8]),
+                (*b"D_VICTOR", vec![9]),
+                (*b"D_BUNNY\0", vec![10]),
             ],
             Vec::new(),
         );
@@ -6367,6 +6386,15 @@ mod tests {
         assert_eq!(
             library.get(&doom_wad::lump::LumpName::from_str("D_DM2INT")),
             Some(&std::sync::Arc::<[u8]>::from(vec![5, 6, 7, 8]))
+        );
+        // The finale tunes too, so `F_StartFinale` and the bunny scroll play.
+        assert_eq!(
+            library.get(&doom_wad::lump::LumpName::from_str("D_VICTOR")),
+            Some(&std::sync::Arc::<[u8]>::from(vec![9]))
+        );
+        assert_eq!(
+            library.get(&doom_wad::lump::LumpName::from_str("D_BUNNY")),
+            Some(&std::sync::Arc::<[u8]>::from(vec![10]))
         );
     }
 

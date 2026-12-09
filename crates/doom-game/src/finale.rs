@@ -218,7 +218,7 @@ pub fn bunny_end_stage(count: u32) -> Option<u32> {
 /// One cast-call entry (`castinfo_t` plus the `mobjinfo` fields it reads).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CastMember {
-    /// Name printed under the sprite (`CC_*`).
+    /// Name printed under the sprite (`CC_*`), before `DEH_String`.
     pub name: &'static str,
     /// Thing type.
     pub kind: MobjKind,
@@ -265,7 +265,7 @@ const fn member(
 /// Vanilla `castorder[]` with each type's `info.c` states and sounds.
 pub const CAST_ORDER: [CastMember; 17] = [
     member(
-        "ZOMBIEMAN",
+        crate::strings::CC_ZOMBIE,
         MobjKind::Trooper,
         ids::S_POSS_RUN1,
         ids::S_NULL,
@@ -275,7 +275,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSPODTH1"),
     ),
     member(
-        "SHOTGUN GUY",
+        crate::strings::CC_SHOTGUN,
         MobjKind::Sergeant,
         ids::S_SPOS_RUN1,
         ids::S_NULL,
@@ -285,7 +285,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSPODTH2"),
     ),
     member(
-        "HEAVY WEAPON DUDE",
+        crate::strings::CC_HEAVY,
         MobjKind::Chaingunner,
         ids::S_CPOS_RUN1,
         ids::S_NULL,
@@ -295,7 +295,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSPODTH2"),
     ),
     member(
-        "IMP",
+        crate::strings::CC_IMP,
         MobjKind::Imp,
         ids::S_TROO_RUN1,
         ids::S_TROO_ATK1,
@@ -305,7 +305,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSBGDTH1"),
     ),
     member(
-        "DEMON",
+        crate::strings::CC_DEMON,
         MobjKind::Demon,
         ids::S_SARG_RUN1,
         ids::S_SARG_ATK1,
@@ -315,7 +315,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSSGTDTH"),
     ),
     member(
-        "LOST SOUL",
+        crate::strings::CC_LOST,
         MobjKind::LostSoul,
         ids::S_SKULL_RUN1,
         ids::S_NULL,
@@ -325,7 +325,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSFIRXPL"),
     ),
     member(
-        "CACODEMON",
+        crate::strings::CC_CACO,
         MobjKind::Cacodemon,
         ids::S_HEAD_RUN1,
         ids::S_NULL,
@@ -335,7 +335,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSCACDTH"),
     ),
     member(
-        "HELL KNIGHT",
+        crate::strings::CC_HELL,
         MobjKind::HellKnight,
         ids::S_BOS2_RUN1,
         ids::S_BOS2_ATK1,
@@ -345,7 +345,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSKNTDTH"),
     ),
     member(
-        "BARON OF HELL",
+        crate::strings::CC_BARON,
         MobjKind::BaronOfHell,
         ids::S_BOSS_RUN1,
         ids::S_BOSS_ATK1,
@@ -355,7 +355,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSBRSDTH"),
     ),
     member(
-        "ARACHNOTRON",
+        crate::strings::CC_ARACH,
         MobjKind::Arachnotron,
         ids::S_BSPI_SIGHT,
         ids::S_NULL,
@@ -365,7 +365,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSBSPDTH"),
     ),
     member(
-        "PAIN ELEMENTAL",
+        crate::strings::CC_PAIN,
         MobjKind::PainElemental,
         ids::S_PAIN_RUN1,
         ids::S_NULL,
@@ -375,7 +375,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSPEDTH"),
     ),
     member(
-        "REVENANT",
+        crate::strings::CC_REVEN,
         MobjKind::Revenant,
         ids::S_SKEL_RUN1,
         ids::S_SKEL_FIST1,
@@ -385,7 +385,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSSKEDTH"),
     ),
     member(
-        "MANCUBUS",
+        crate::strings::CC_MANCU,
         MobjKind::Mancubus,
         ids::S_FATT_RUN1,
         ids::S_NULL,
@@ -395,7 +395,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSMANDTH"),
     ),
     member(
-        "ARCH-VILE",
+        crate::strings::CC_ARCH,
         MobjKind::ArchVile,
         ids::S_VILE_RUN1,
         ids::S_NULL,
@@ -405,7 +405,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSVILDTH"),
     ),
     member(
-        "THE SPIDER MASTERMIND",
+        crate::strings::CC_SPIDER,
         MobjKind::SpiderMastermind,
         ids::S_SPID_RUN1,
         ids::S_NULL,
@@ -415,7 +415,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSSPIDTH"),
     ),
     member(
-        "THE CYBERDEMON",
+        crate::strings::CC_CYBER,
         MobjKind::Cyberdemon,
         ids::S_CYBER_RUN1,
         ids::S_NULL,
@@ -425,7 +425,7 @@ pub const CAST_ORDER: [CastMember; 17] = [
         Some("DSCYBDTH"),
     ),
     member(
-        "OUR HERO",
+        crate::strings::CC_HERO,
         MobjKind::Player,
         ids::S_PLAY_RUN1,
         ids::S_NULL,
@@ -567,8 +567,13 @@ impl Finale {
         } else {
             MUSIC_VICTORY
         };
-        let (text, flat) =
-            text_screen(mission, episode, map).map_or(("", ""), |s| (s.text, s.background));
+        // Vanilla `F_StartFinale` runs both through `DEH_String`.
+        let (text, flat) = text_screen(mission, episode, map).map_or(("", ""), |s| {
+            (
+                crate::tables::deh_string(s.text),
+                crate::tables::deh_string(s.background),
+            )
+        });
         Self {
             mission,
             episode,

@@ -16,7 +16,11 @@
 //!   is whatever vanilla stores (map units for monsters, fixed-point for
 //!   missiles), and `Sprite subnumber` carries `FF_FULLBRIGHT` as `0x8000`.
 //! - `Text X Y` is followed by exactly `X + Y` characters (newlines count):
-//!   the old string, then its replacement.
+//!   the old string, then its replacement. The replacement may be no longer
+//!   than the original rounded up to its 4-byte slot in doom.exe, unless a
+//!   `*allow-long-strings*` comment came first. Replacements land in
+//!   [`InfoTables::strings`] and are read back through
+//!   [`crate::tables::deh_string`].
 //!
 //! The BEX extensions `[CODEPTR]` (`FRAME n = A_Name`) and `[STRINGS]`
 //! (`MNEMONIC = text`, `\` continues a line) are understood too.
@@ -29,6 +33,7 @@ use crate::actions::Action;
 use crate::mobj::{MobjStateEntry, StateNum, flags};
 use crate::mobjinfo::MobjInfo;
 use crate::states::STATES;
+use crate::strings::BEX_STRINGS;
 use crate::tables::InfoTables;
 use doom_types::Fixed16_16;
 use doom_types::sfx::SfxId;
@@ -445,17 +450,10 @@ pub enum DehOp {
 
 impl DehOp {
     /// Whether [`DehPatch::apply`] applies this op to the info tables today.
-    /// The rest (weapons, ammo, misc, text, cheats, strings) are parsed but
-    /// need tables doom-rs does not have yet.
+    /// Only `Cheat` is parsed but not applied yet.
     #[must_use]
     pub const fn applies_to_info_tables(&self) -> bool {
-        matches!(
-            self,
-            Self::Thing { .. }
-                | Self::Frame { .. }
-                | Self::Pointer { .. }
-                | Self::CodePointer { .. }
-        )
+        !matches!(self, Self::Cheat { .. })
     }
 
     /// The section name this op came from, for reports.
@@ -488,6 +486,10 @@ pub struct DehPatch {
     /// Lines that were skipped, as `line N: reason`. Chocolate Doom prints
     /// these as warnings and carries on, and so do we.
     pub warnings: Vec<String>,
+    /// A `*allow-long-strings*` comment came before the `Text` sections that
+    /// need it, lifting doom.exe's replacement length limit (Chocolate Doom's
+    /// Chex Quest escape hatch).
+    pub allow_long_strings: bool,
 }
 
 /// What [`DehPatch::apply`] did.
@@ -655,6 +657,9 @@ impl DehPatch {
 
             let trimmed = line.trim();
             if trimmed.starts_with('#') {
+                if trimmed.contains("*allow-long-strings*") {
+                    patch.allow_long_strings = true;
+                }
                 continue;
             }
             if trimmed.is_empty() {
@@ -677,6 +682,12 @@ impl DehPatch {
             }
             if let Some(text_args) = strip_prefix_ci(trimmed, "Text") {
                 let (from_len, to_len) = text_lengths(text_args, line_no)?;
+                if !patch.allow_long_strings && to_len > max_replacement_len(from_len) {
+                    return Err(DehError::BadText {
+                        line: line_no,
+                        reason: "replacement string is longer than doom.exe allows",
+                    });
+                }
                 let (from, to, consumed) = read_text(rest, from_len, to_len, line_no)?;
                 line_no += consumed[..].matches('\n').count();
                 rest = &rest[consumed.len()..];
@@ -908,8 +919,9 @@ impl DehPatch {
 
     /// Replay the patch over `tables`, in file order.
     ///
-    /// Thing, Frame, Pointer and `[CODEPTR]` ops change the tables. The other
-    /// sections are counted in [`ApplyReport::not_applied`].
+    /// Every op changes the tables except `Cheat` and a `[STRINGS]` line whose
+    /// mnemonic is not in [`BEX_STRINGS`]; those are counted in
+    /// [`ApplyReport::not_applied`].
     ///
     /// # Errors
     ///
@@ -982,6 +994,19 @@ impl DehPatch {
                     *slot = value;
                 }
                 DehOp::Misc { field, value } => apply_misc(&mut tables.misc, field, value),
+                DehOp::Text { ref from, ref to } => {
+                    tables.strings.insert(from.clone(), to.clone());
+                }
+                // Chocolate Doom matches the mnemonic case-sensitively and
+                // ignores one it does not know.
+                DehOp::BexString {
+                    ref mnemonic,
+                    ref value,
+                } if BEX_STRINGS.iter().any(|(m, _)| m == mnemonic) => {
+                    for (_, original) in BEX_STRINGS.iter().filter(|(m, _)| m == mnemonic) {
+                        tables.strings.insert((*original).to_owned(), value.clone());
+                    }
+                }
                 _ => {
                     let name = op.section();
                     match report.not_applied.iter_mut().find(|(n, _)| *n == name) {
@@ -1027,6 +1052,13 @@ fn text_lengths(args: &str, line: usize) -> Result<(usize, usize), DehError> {
         });
     }
     Ok((from, to))
+}
+
+/// Chocolate Doom's `TXT_MaxStringLength`: doom.exe keeps its strings on
+/// 4-byte boundaries, so a replacement may use the padding after the
+/// original's NUL terminator, and no more.
+const fn max_replacement_len(len: usize) -> usize {
+    (len + 1).next_multiple_of(4) - 1
 }
 
 /// Read the `from_len + to_len` characters after a `Text` header. Returns

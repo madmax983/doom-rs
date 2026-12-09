@@ -816,7 +816,7 @@ impl GameMenu {
 
         match item.action {
             MenuAction::GoTo(MenuPage::Save) if !self.usergame => {
-                self.start_message(message::SAVE_DEAD_MESSAGE, None);
+                self.start_message(crate::tables::deh_string(message::SAVE_DEAD_MESSAGE), None);
                 Some(MenuResult::MessageShown)
             }
             MenuAction::GoTo(MenuPage::Save) if !self.in_level => None,
@@ -826,7 +826,7 @@ impl GameMenu {
                 Some(MenuResult::PageChange)
             }
             MenuAction::SelectEpisode(ep) if ep > self.episodes_playable => {
-                self.start_message(SHAREWARE_EPISODE_MESSAGE, None);
+                self.start_message(crate::tables::deh_string(SHAREWARE_EPISODE_MESSAGE), None);
                 Some(MenuResult::MessageShown)
             }
             MenuAction::SelectEpisode(ep) => {
@@ -838,7 +838,7 @@ impl GameMenu {
             MenuAction::SelectSkill(4) => {
                 let episode = self.selected_episode;
                 self.start_message(
-                    message::NIGHTMARE_MESSAGE,
+                    crate::tables::deh_string(message::NIGHTMARE_MESSAGE),
                     Some(MessageRoutine::Nightmare { episode }),
                 );
                 Some(MenuResult::MessageShown)
@@ -856,7 +856,10 @@ impl GameMenu {
             }
             MenuAction::EndGame if !self.usergame => Some(MenuResult::Refused),
             MenuAction::EndGame => {
-                self.start_message(message::END_GAME_MESSAGE, Some(MessageRoutine::EndGame));
+                self.start_message(
+                    crate::tables::deh_string(message::END_GAME_MESSAGE),
+                    Some(MessageRoutine::EndGame),
+                );
                 Some(MenuResult::MessageShown)
             }
             // Enter on a slider moves it right, as in vanilla `M_Responder`.

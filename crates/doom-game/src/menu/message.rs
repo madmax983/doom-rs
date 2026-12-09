@@ -14,14 +14,13 @@ pub const PRESS_YN: &str = "press y or n.";
 pub const DOSY: &str = "(press y to quit to dos.)";
 
 /// `SWSTRING`: a shareware player picked episode 2 or 3.
-pub const SHAREWARE_EPISODE_MESSAGE: &str = "this is the shareware version of doom.\n\nyou need to order the entire trilogy.\n\npress a key.";
+pub const SHAREWARE_EPISODE_MESSAGE: &str = crate::strings::SWSTRING;
 /// `NIGHTMARE`: confirmation before starting on Nightmare.
-pub const NIGHTMARE_MESSAGE: &str =
-    "are you sure? this skill level\nisn't even remotely fair.\n\npress y or n.";
+pub const NIGHTMARE_MESSAGE: &str = crate::strings::NIGHTMARE;
 /// `ENDGAME`: confirmation before ending the game.
-pub const END_GAME_MESSAGE: &str = "are you sure you want to end the game?\n\npress y or n.";
+pub const END_GAME_MESSAGE: &str = crate::strings::ENDGAME;
 /// `SAVEDEAD`: Save Game picked without a game in progress.
-pub const SAVE_DEAD_MESSAGE: &str = "you can't save if you aren't playing!\n\npress a key.";
+pub const SAVE_DEAD_MESSAGE: &str = crate::strings::SAVEDEAD;
 
 /// `doom1_endmsg`: quit messages for Doom 1.
 pub const QUIT_MESSAGES_DOOM1: [&str; 8] = [
@@ -68,6 +67,8 @@ pub const MESSAGE_DISMISS_SOUND: &str = "DSSWTCHX";
 pub const REFUSED_SOUND: &str = "DSOOF";
 
 /// `M_QuitDOOM`: the quit message for this tic, with the `DOSY` line.
+/// Vanilla runs both the message and the `"%s\n\n" DOSY` format through
+/// `DEH_String`, so a `DeHackEd` `Text` patch can replace either.
 #[must_use]
 pub fn quit_message(doom2: bool, gametic: u32) -> String {
     let messages = if doom2 {
@@ -75,8 +76,12 @@ pub fn quit_message(doom2: bool, gametic: u32) -> String {
     } else {
         &QUIT_MESSAGES_DOOM1
     };
-    format!("{}\n\n{DOSY}", messages[gametic as usize % messages.len()])
+    let message = crate::tables::deh_string(messages[gametic as usize % messages.len()]);
+    crate::tables::deh_string(QUIT_FORMAT).replacen("%s", message, 1)
 }
+
+/// The `DEH_snprintf` format `M_QuitDOOM` builds the quit box from.
+const QUIT_FORMAT: &str = "%s\n\n(press y to quit to dos.)";
 
 /// `M_QuitResponse`: the quit sound for this tic, `(gametic >> 2) & 7`.
 #[must_use]

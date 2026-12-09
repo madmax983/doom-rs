@@ -180,6 +180,11 @@ pub struct PlayerState {
     pub item_count: u32,
     /// Number of secret sectors discovered by this player.
     pub secret_count: u32,
+
+    /// Vanilla `player_t::message`: the last pickup (or other) message, set
+    /// by the game and taken by the HUD, which shows it and clears it. Text
+    /// comes through [`crate::tables::deh_string`].
+    pub message: Option<&'static str>,
 }
 
 impl PlayerState {
@@ -230,6 +235,7 @@ impl PlayerState {
             kill_count: 0,
             item_count: 0,
             secret_count: 0,
+            message: None,
         }
     }
 

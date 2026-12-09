@@ -51,6 +51,7 @@ pub mod state;
 pub mod states;
 /// Level statistics tracking (kills, items, secrets, etc).
 pub mod stats;
+pub mod strings;
 #[cfg(feature = "style_meter")]
 pub mod style;
 pub mod switch;

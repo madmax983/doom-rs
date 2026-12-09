@@ -331,7 +331,7 @@ fn comments_are_skipped() {
 }
 
 #[test]
-fn weapon_ammo_misc_apply_and_text_sections_are_reported_not_applied() {
+fn weapon_ammo_misc_and_strings_apply_and_cheats_are_reported_not_applied() {
     let p = parse(
         "Weapon 1 (Pistol)\n\
          Ammo type = 0\n\
@@ -391,8 +391,16 @@ fn weapon_ammo_misc_apply_and_text_sections_are_reported_not_applied() {
 
     let mut t = InfoTables::vanilla();
     let report = p.apply(&mut t).expect("apply");
-    assert_eq!(report.applied, 11);
-    assert_eq!(report.not_applied, vec![("Cheat", 1), ("[STRINGS]", 2)]);
+    assert_eq!(report.applied, 13);
+    assert_eq!(report.not_applied, vec![("Cheat", 1)]);
+    assert_eq!(
+        t.strings.get(crate::strings::GOTARMOR).map(String::as_str),
+        Some("You got the armor!")
+    );
+    assert_eq!(
+        t.strings.get("E1M1: Hangar").map(String::as_str),
+        Some("E1M1: Start\n")
+    );
     // Chocolate Doom's (famously swapped) names: "Deselect frame" is the
     // up state and "Select frame" the down state.
     let w = t.weapons[1];
@@ -440,7 +448,12 @@ fn field_and_section_names() {
         to: String::new(),
     };
     assert_eq!(op.section(), "Text");
-    assert!(!op.applies_to_info_tables());
+    assert!(op.applies_to_info_tables());
+    let cheat = DehOp::Cheat {
+        name: String::new(),
+        value: String::new(),
+    };
+    assert!(!cheat.applies_to_info_tables());
     assert!(
         DehOp::Pointer {
             frame: 1,
@@ -553,4 +566,75 @@ fn frame_unknown_fields_set_misc1_and_misc2() {
         .apply(&mut t)
         .expect("apply");
     assert_eq!((t.states[10].misc1, t.states[10].misc2), (5, -40));
+}
+
+#[test]
+fn text_replacements_fill_the_string_table_and_the_last_one_wins() {
+    let mut t = InfoTables::vanilla();
+    let report = parse("Text 4 4\nTROOBOSS\nText 6 6\npistolshotgn\nText 4 4\nTROOSARG\n")
+        .apply(&mut t)
+        .expect("apply");
+    assert_eq!(report.applied, 3);
+    assert_eq!(t.strings.get("TROO").map(String::as_str), Some("SARG"));
+    assert_eq!(t.strings.get("pistol").map(String::as_str), Some("shotgn"));
+    assert_eq!(t.strings.len(), 2);
+}
+
+#[test]
+fn text_replacements_obey_the_doom_exe_length_limit() {
+    // "TROO" sits in an 8-byte slot: up to 7 characters fit, 8 do not.
+    assert_eq!(parse("Text 4 7\nTROOABCDEFG\n").ops.len(), 1);
+    assert!(matches!(
+        DehPatch::parse("Text 4 8\nTROOABCDEFGH\n"),
+        Err(DehError::BadText { line: 1, .. })
+    ));
+    // A 3-character string has a 4-byte slot: no room to grow.
+    assert_eq!(parse("Text 3 3\nabcxyz\n").ops.len(), 1);
+    assert!(matches!(
+        DehPatch::parse("Text 3 4\nabcwxyz\n"),
+        Err(DehError::BadText { .. })
+    ));
+}
+
+#[test]
+fn allow_long_strings_comment_lifts_the_limit_for_later_text() {
+    // Too late: the comment must come first, as Chocolate reads in order.
+    assert!(DehPatch::parse("Text 4 8\nTROOABCDEFGH\n# *allow-long-strings*\n").is_err());
+    let p = parse("# *allow-long-strings*\nText 4 8\nTROOABCDEFGH\n");
+    assert!(p.allow_long_strings);
+    assert_eq!(
+        p.ops,
+        vec![DehOp::Text {
+            from: "TROO".into(),
+            to: "ABCDEFGH".into()
+        }]
+    );
+}
+
+#[test]
+fn bex_mnemonics_are_case_sensitive_and_unknown_ones_are_skipped() {
+    let mut t = InfoTables::vanilla();
+    let report = parse("[STRINGS]\ngotarmor = lower\nNOSUCHTHING = x\nGOTMEGA = Mega!\n")
+        .apply(&mut t)
+        .expect("apply");
+    assert_eq!(report.applied, 1);
+    assert_eq!(report.not_applied, vec![("[STRINGS]", 2)]);
+    assert_eq!(
+        t.strings.get(crate::strings::GOTMEGA).map(String::as_str),
+        Some("Mega!")
+    );
+    assert!(!t.strings.contains_key(crate::strings::GOTARMOR));
+}
+
+#[test]
+fn bex_string_table_matches_chocolate_doom() {
+    use crate::strings::BEX_STRINGS;
+    assert_eq!(BEX_STRINGS.len(), 290);
+    assert_eq!(BEX_STRINGS[0], ("D_DEVSTR", "Development mode ON.\n"));
+    assert!(BEX_STRINGS.contains(&("HUSTR_E1M1", "E1M1: Hangar")));
+    assert!(BEX_STRINGS.contains(&("BGFLATE1", "FLOOR4_8")));
+    let mut names: Vec<_> = BEX_STRINGS.iter().map(|(m, _)| *m).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), BEX_STRINGS.len(), "mnemonics are unique");
 }

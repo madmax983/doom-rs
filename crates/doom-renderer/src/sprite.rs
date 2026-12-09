@@ -999,15 +999,16 @@ pub fn render_actors_in_view<'a, I, T>(
                 continue;
             }
         };
-        let sprite_idx = actor.sprite as usize;
-        let is_null_sprite =
-            actor.sprite == sprite_names::SPR_NONE || sprite_idx >= sprite_names::SPRITE_COUNT;
+        let live_name = if actor.sprite == sprite_names::SPR_NONE {
+            None
+        } else {
+            doom_game::tables::sprite_name(actor.sprite)
+        };
 
         // Build a 4-byte sprite prefix.
         // State-driven path: use the sprite index from STATES.
         // Fallback path: use the pre-computed prefix for items with S_NULL spawn state.
-        let (prefix, frame_idx) = if !is_null_sprite {
-            let sprite_name_str = sprite_names::SPRITE_NAMES[sprite_idx];
+        let (prefix, frame_idx) = if let Some(sprite_name_str) = live_name {
             let mut p = [0u8; 4];
             for (i, b) in sprite_name_str.bytes().take(4).enumerate() {
                 p[i] = b.to_ascii_uppercase();

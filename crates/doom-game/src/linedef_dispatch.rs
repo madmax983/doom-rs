@@ -522,6 +522,8 @@ fn dispatch_doors(
 
 fn check_locked_door_keys(
     gs: &mut GameState,
+    level: &Level,
+    linedef_index: usize,
     activator: MobjHandle,
     color: LockedDoorColor,
 ) -> bool {
@@ -540,7 +542,14 @@ fn check_locked_door_keys(
         }
     };
     if !has_key {
-        queue_locked_door_feedback(gs, activator, color);
+        // Vanilla `P_VerticalDoor` (the manual doors 26-28 and 32-34) says
+        // "open this door"; `EV_DoLockedDoor` (the switched ones) says
+        // "activate this object".
+        let manual = level
+            .linedefs
+            .get(linedef_index)
+            .is_some_and(|ld| matches!(ld.special, 26..=28 | 32..=34));
+        queue_locked_door_feedback(gs, activator, color, manual);
     }
     has_key
 }
@@ -556,7 +565,7 @@ fn dispatch_locked_doors(
     use LinedefEffect::*;
     match effect {
         DoorLockedBlue => {
-            if !check_locked_door_keys(gs, activator, LockedDoorColor::Blue) {
+            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Blue) {
                 return false;
             }
             door_by_tag_or_back(
@@ -570,7 +579,7 @@ fn dispatch_locked_doors(
             true
         }
         DoorLockedRed => {
-            if !check_locked_door_keys(gs, activator, LockedDoorColor::Red) {
+            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Red) {
                 return false;
             }
             door_by_tag_or_back(
@@ -584,7 +593,8 @@ fn dispatch_locked_doors(
             true
         }
         DoorLockedYellow => {
-            if !check_locked_door_keys(gs, activator, LockedDoorColor::Yellow) {
+            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Yellow)
+            {
                 return false;
             }
             door_by_tag_or_back(
@@ -598,7 +608,7 @@ fn dispatch_locked_doors(
             true
         }
         DoorLockedBlueOpen => {
-            if !check_locked_door_keys(gs, activator, LockedDoorColor::Blue) {
+            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Blue) {
                 return false;
             }
             door_by_tag_or_back(
@@ -612,7 +622,7 @@ fn dispatch_locked_doors(
             true
         }
         DoorLockedRedOpen => {
-            if !check_locked_door_keys(gs, activator, LockedDoorColor::Red) {
+            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Red) {
                 return false;
             }
             door_by_tag_or_back(
@@ -626,7 +636,8 @@ fn dispatch_locked_doors(
             true
         }
         DoorLockedYellowOpen => {
-            if !check_locked_door_keys(gs, activator, LockedDoorColor::Yellow) {
+            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Yellow)
+            {
                 return false;
             }
             door_by_tag_or_back(
@@ -913,8 +924,23 @@ fn dispatch_specials(
     }
 }
 
-fn queue_locked_door_feedback(gs: &mut GameState, activator: MobjHandle, color: LockedDoorColor) {
+fn queue_locked_door_feedback(
+    gs: &mut GameState,
+    activator: MobjHandle,
+    color: LockedDoorColor,
+    manual: bool,
+) {
     if activator == gs.player.handle {
+        use crate::strings as s;
+        let msg = match (color, manual) {
+            (LockedDoorColor::Blue, true) => s::PD_BLUEK,
+            (LockedDoorColor::Red, true) => s::PD_REDK,
+            (LockedDoorColor::Yellow, true) => s::PD_YELLOWK,
+            (LockedDoorColor::Blue, false) => s::PD_BLUEO,
+            (LockedDoorColor::Red, false) => s::PD_REDO,
+            (LockedDoorColor::Yellow, false) => s::PD_YELLOWO,
+        };
+        gs.player.message = Some(crate::tables::deh_string(msg));
         gs.sound
             .sound_queue
             .push(SoundRequest::PlayerUseLockedDoor(color));
@@ -2096,6 +2122,39 @@ mod tests {
             )],
             "player should get Doom-style keyed-door feedback"
         );
+    }
+
+    #[test]
+    fn locked_door_messages_match_vanilla_door_kind() {
+        // Manual door (P_VerticalDoor): "open this door".
+        let (mut gs, handle) = make_gs_with_player();
+        let mut level = make_test_level_with_tag(0);
+        level.linedefs[0].special = 28;
+        dispatch_linedef(
+            &mut gs,
+            &mut level,
+            0,
+            28,
+            TriggerType::SwitchRepeat,
+            handle,
+            0,
+        );
+        assert_eq!(gs.player.message, Some(crate::strings::PD_REDK));
+
+        // Switched blaze door (EV_DoLockedDoor): "activate this object".
+        let (mut gs, handle) = make_gs_with_player();
+        let mut level = make_test_level_with_tag(0);
+        level.linedefs[0].special = 136;
+        dispatch_linedef(
+            &mut gs,
+            &mut level,
+            0,
+            136,
+            TriggerType::SwitchRepeat,
+            handle,
+            0,
+        );
+        assert_eq!(gs.player.message, Some(crate::strings::PD_YELLOWO));
     }
 
     #[test]

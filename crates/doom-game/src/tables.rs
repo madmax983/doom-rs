@@ -1,5 +1,6 @@
 //! Runtime info tables: the live `states[]`, `mobjinfo[]`, `weaponinfo[]`,
-//! `maxammo[]`, `clipammo[]` and the `DeHackEd` misc values.
+//! `maxammo[]`, `clipammo[]`, the `DeHackEd` misc values and the text
+//! replacements.
 //!
 //! Vanilla Doom keeps these tables in writable globals, and
 //! `DeHackEd` patches them in place at startup before any level loads. doom-rs
@@ -7,9 +8,11 @@
 //! (vanilla defaults, optionally patched by [`crate::dehacked`]), installs it
 //! with [`install`] before the first tic, and from then on every reader goes
 //! through [`states`], [`mobjinfo`], [`weaponinfo`], [`max_ammo`],
-//! [`clip_ammo`] and [`misc`]. Without an install they return the vanilla
-//! tables unchanged.
+//! [`clip_ammo`], [`misc`] and [`deh_string`]. Without an install they return
+//! the vanilla tables unchanged.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use crate::mobj::{MobjStateEntry, StateNum};
@@ -208,6 +211,9 @@ pub struct InfoTables {
     pub clip_ammo: [i32; NUM_AMMO],
     /// The `Misc` values.
     pub misc: MiscInfo,
+    /// Text replacements from `Text` and `[STRINGS]`, keyed by the original
+    /// string. Chocolate Doom's `DEH_String` table.
+    pub strings: BTreeMap<String, String>,
 }
 
 impl InfoTables {
@@ -221,6 +227,7 @@ impl InfoTables {
             max_ammo: MAXAMMO,
             clip_ammo: CLIPAMMO,
             misc: MISC,
+            strings: BTreeMap::new(),
         }
     }
 
@@ -399,6 +406,57 @@ pub fn clip_ammo() -> &'static [i32; NUM_AMMO] {
 #[inline]
 pub fn misc() -> &'static MiscInfo {
     INSTALLED.get().map_or(&MISC, |t| &t.misc)
+}
+
+/// Chocolate Doom's `DEH_String`: the replacement a `DeHackEd` patch gave
+/// for `original`, or `original` itself.
+#[must_use]
+pub fn deh_string(original: &str) -> &str {
+    INSTALLED
+        .get()
+        .and_then(|t| t.strings.get(original))
+        .map_or(original, String::as_str)
+}
+
+/// The live lump name for a sound (`prefix` `"DS"`) or music (`prefix`
+/// `"D_"`) lump, after any `DeHackEd` `Text` rename.
+///
+/// Vanilla keeps the bare lowercase name (`"pistol"`, `"e1m1"`) and builds
+/// the lump name as `"ds%s"` or `"d_%s"` from `DEH_String(name)`, so a patch
+/// renames the part after the prefix. A `lump` without `prefix` comes back
+/// unchanged.
+#[must_use]
+pub fn deh_lump_name<'a>(prefix: &str, lump: &'a str) -> Cow<'a, str> {
+    let Some(strings) = INSTALLED.get().map(|t| &t.strings) else {
+        return Cow::Borrowed(lump);
+    };
+    let split = (lump.get(..prefix.len()), lump.get(prefix.len()..));
+    let (Some(head), Some(bare)) = split else {
+        return Cow::Borrowed(lump);
+    };
+    if strings.is_empty() || !head.eq_ignore_ascii_case(prefix) {
+        return Cow::Borrowed(lump);
+    }
+    strings
+        .get(bare.to_ascii_lowercase().as_str())
+        .map_or(Cow::Borrowed(lump), |live| {
+            Cow::Owned(format!("{prefix}{}", live.to_ascii_uppercase()))
+        })
+}
+
+/// The live name of sprite number `sprite`, such as `"TROO"`, after any
+/// `DeHackEd` `Text` rename (vanilla `R_InitSprites` runs each `sprnames[]`
+/// entry through `DEH_String`). `None` for `SPR_NONE` or an index past
+/// `sprnames[]`. Vanilla matches sprite lumps on four characters only, so a
+/// longer replacement is cut to its first four.
+#[must_use]
+pub fn sprite_name(sprite: u16) -> Option<&'static str> {
+    crate::states::sprite_names::SPRITE_NAMES
+        .get(usize::from(sprite))
+        .map(|name| {
+            let live = deh_string(name);
+            live.get(..4).unwrap_or(live)
+        })
 }
 
 /// The live `mobjinfo[]`: the installed tables, or vanilla [`MOBJINFO`].
