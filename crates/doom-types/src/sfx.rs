@@ -152,11 +152,37 @@ impl SfxId {
     /// The `DS*` lump that plays this sound, such as `"DSPISTOL"`, or `None`
     /// for [`SfxId::NONE`] and numbers past `NUMSFX`.
     #[must_use]
-    pub fn lump(self) -> Option<String> {
+    pub fn lump(self) -> Option<SfxLump> {
         if self == Self::NONE {
             return None;
         }
-        self.name().map(|n| format!("DS{}", n.to_ascii_uppercase()))
+        let name = self.name()?;
+        let mut bytes = [0u8; 8];
+        bytes[0] = b'D';
+        bytes[1] = b'S';
+        let mut len = 2;
+        for (dst, src) in bytes[2..].iter_mut().zip(name.bytes()) {
+            *dst = src.to_ascii_uppercase();
+            len += 1;
+        }
+        Some(SfxLump { bytes, len })
+    }
+}
+
+/// A `DS*` sound lump name, at most 8 ASCII characters (no allocation, so
+/// the crate stays `no_std`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SfxLump {
+    bytes: [u8; 8],
+    len: usize,
+}
+
+impl SfxLump {
+    /// The lump name, such as `"DSPISTOL"`.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        // Built from ASCII sound names, so always valid UTF-8.
+        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
     }
 }
 
@@ -175,7 +201,16 @@ mod tests {
 
     #[test]
     fn lump_names() {
-        assert_eq!(SfxId::PISTOL.lump().as_deref(), Some("DSPISTOL"));
+        assert_eq!(
+            SfxId::PISTOL.lump().map(|l| l.as_str() == "DSPISTOL"),
+            Some(true)
+        );
+        // Every vanilla name fits in an 8-character lump name.
+        for i in 1..SfxId::COUNT {
+            let id = SfxId(u16::try_from(i).unwrap_or(0));
+            let lump = id.lump().expect("real sound");
+            assert!(lump.as_str().starts_with("DS") && lump.as_str().len() <= 8);
+        }
         assert_eq!(SfxId::NONE.lump(), None);
         assert_eq!(SfxId(500).lump(), None);
         assert_eq!(SfxId(500).name(), None);
