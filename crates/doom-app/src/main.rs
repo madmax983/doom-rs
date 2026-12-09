@@ -33,6 +33,7 @@ mod console;
 mod demo_mode;
 mod iwad;
 mod net_mode;
+mod options_config;
 mod savegame;
 
 use anyhow::{Context, Result};
@@ -53,13 +54,12 @@ use doom_renderer::{
     IntermissionRenderer, PLAYER_HEIGHT, PaletteFlash, PaletteLut, PatchCache, RenderOut,
     SpriteCache, SpriteClip, TextureCache, WadFont, WeaponAnimState, WeaponTransition,
     draw_automap_ex, draw_finale, draw_intermission, draw_intermission_wad, draw_menu_message,
-    draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad, draw_weapon_animated_with_override,
-    render_actors_with_masked_and_fixed_colormap_ex, render_flag_from_state,
-    render_level_with_view_height_and_extra_light_and_fixed_colormap,
+    draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad, draw_weapon_in_view,
+    render_actors_in_view, render_flag_from_state, render_level_in_view,
 };
 use doom_tui::{DoomApp, DoomEventLoop, RendererMode, TicInput};
 use doom_types::weapons::WeaponType;
-use doom_types::{Bam, CompatibilityProfile, Fixed16_16};
+use doom_types::{Bam, CompatibilityProfile, Detail, Fixed16_16, ViewWindow};
 use doom_wad::WadFile;
 use doom_wad::WadStack;
 
@@ -132,6 +132,11 @@ struct Args {
     /// explicitly; persisted back to the config file on exit.
     #[arg(long, default_value = "9")]
     screenblocks: u8,
+
+    /// Graphic detail (vanilla `detaillevel`): 0 = high, 1 = low (every other
+    /// column, doubled). Overrides the config value when set explicitly.
+    #[arg(long, default_value = "0", value_parser = clap::value_parser!(u8).range(0..=1))]
+    detaillevel: u8,
 
     /// Compatibility profile for vanilla strictness versus extended behavior.
     #[arg(long, default_value = "extended", value_parser = parse_compatibility_profile)]
@@ -392,6 +397,11 @@ pub(crate) struct DoomGame {
     bitmap_font: BitmapFont,
     /// WAD patch cache for menu/HUD graphics.
     patch_cache: PatchCache,
+    /// Scratch frame the 3D view renders into, in view-local coordinates,
+    /// before [`doom_renderer::blit_view`] copies it into the view window.
+    /// `Option` only so `render` can take it out while `self` is borrowed;
+    /// it is always `Some` between frames.
+    view_fb: Option<Framebuffer>,
     /// WAD-based HU font (STCFN patches). `None` until WAD is attached.
     wad_font: Option<WadFont>,
     /// WAD stack for patch lookups and stacked map loads.
@@ -426,6 +436,9 @@ pub(crate) struct DoomGame {
     quit_countdown: Option<u32>,
     /// Set once the quit countdown runs out; the event loop then exits.
     quit_requested: bool,
+    /// A Messages ON/OFF or detail note is showing even though messages
+    /// are off (vanilla `message_dontfuckwithme`).
+    hud_message_forced: bool,
 }
 
 const DEAD_PLAYER_VIEW_HEIGHT: i32 = 6;
@@ -598,6 +611,7 @@ impl DoomGame {
             menu,
             bitmap_font: BitmapFont::new(),
             patch_cache: PatchCache::new(),
+            view_fb: Some(Framebuffer::new()),
             wad_font: None,
             wad_stack: WadStack::new(),
             face_state: FaceState::new(),
@@ -614,6 +628,7 @@ impl DoomGame {
             finale_ultimate: false,
             quit_countdown: None,
             quit_requested: false,
+            hud_message_forced: false,
         };
 
         game.reset_weapon_anim();
@@ -895,8 +910,74 @@ impl DoomGame {
                     audio.set_music_volume(v);
                 }
             }
-            doom_game::menu::MenuResult::PageChange | doom_game::menu::MenuResult::MessageShown => {
+            doom_game::menu::MenuResult::MessagesToggled(on) => {
+                // `M_ChangeMessages`: MSGON/MSGOFF shows even when turning
+                // messages off.
+                self.show_forced_hud_message(if on { "Messages ON" } else { "Messages OFF" });
             }
+            doom_game::menu::MenuResult::DetailToggled(low) => {
+                // `M_ChangeDetail` (DETAILLO/DETAILHI).
+                self.show_forced_hud_message(if low { "Low detail" } else { "High detail" });
+            }
+            // Kept in the menu's settings and saved to `default.cfg`.
+            doom_game::menu::MenuResult::ScreenSizeChanged(_)
+            | doom_game::menu::MenuResult::MouseSensitivityChanged(_)
+            | doom_game::menu::MenuResult::PageChange
+            | doom_game::menu::MenuResult::MessageShown => {}
+        }
+    }
+
+    /// The 3D view window for the current Options settings (vanilla
+    /// `R_SetViewSize(screenblocks, detailLevel)`, applied every frame).
+    const fn view_window(&self) -> ViewWindow {
+        let options = self.menu.options();
+        ViewWindow::new(options.screenblocks, Detail::from_low(options.low_detail))
+    }
+
+    /// `R_FillBackScreen`: border flat and bevel around a small view window.
+    fn draw_view_border(&mut self, fb: &mut Framebuffer, view: &ViewWindow) {
+        let flat_name = doom_renderer::border_flat_name(self.menu.is_doom2());
+        let mut flat_key = [0u8; 8];
+        flat_key[..flat_name.len()].copy_from_slice(flat_name.as_bytes());
+        let flat = self
+            .flat_cache
+            .as_ref()
+            .map(|c| c.get(&flat_key).as_slice());
+        for name in doom_renderer::BORDER_PATCHES {
+            let _ = self.patch_cache.get(name, &self.wad_stack);
+        }
+        let cache = &self.patch_cache;
+        let patch = |i: usize| cache.peek(doom_renderer::BORDER_PATCHES[i]);
+        let border = doom_renderer::ViewBorder {
+            flat,
+            edges: [patch(0), patch(1), patch(2), patch(3)],
+            corners: [patch(4), patch(5), patch(6), patch(7)],
+        };
+        doom_renderer::draw_view_border(fb, view, &border);
+    }
+
+    /// Show a menu note on the HUD even when messages are off.
+    fn show_forced_hud_message(&mut self, text: &str) {
+        self.hud_messages.clear();
+        self.hud_messages.push(text.to_string(), 105);
+        self.hud_message_forced = true;
+    }
+
+    /// Whether HUD messages are drawn this frame: messages on, or a forced
+    /// menu note is up.
+    const fn hud_messages_visible(&self) -> bool {
+        self.menu.options().show_messages || self.hud_message_forced
+    }
+
+    /// Tick HUD messages. With messages off, everything but a forced note
+    /// is dropped, so nothing pops up later.
+    fn tick_hud_messages(&mut self) {
+        self.hud_messages.tick();
+        if self.hud_messages.is_empty() {
+            self.hud_message_forced = false;
+        }
+        if !self.hud_messages_visible() {
+            self.hud_messages.clear();
         }
     }
 
@@ -1557,6 +1638,20 @@ impl DoomApp for DoomGame {
             self.automap.toggle();
         }
 
+        // `M_Responder`: `-` / `=` shrink / grow the view outside the automap
+        // (where they zoom instead), with the `sfx_stnmov` click.
+        if !self.automap.active {
+            let delta = match input.chatchar {
+                b'-' => -1,
+                b'=' => 1,
+                _ => 0,
+            };
+            if delta != 0 {
+                let _ = self.menu.size_display(delta);
+                self.play_ui_sound("DSSTNMOV");
+            }
+        }
+
         // Feed typed characters from chatchar to the ring-buffer cheat detector.
         // This is the classic Doom cheat entry path: typed characters during
         // gameplay are matched against known sequences (iddqd, idkfa, etc.).
@@ -1570,8 +1665,8 @@ impl DoomApp for DoomGame {
             }
         }
 
-        // Tick down cheat message timer.
-        self.hud_messages.tick();
+        // Tick down HUD messages (and drop them while messages are off).
+        self.tick_hud_messages();
 
         // Quick save (F5).
         if input.f5_save {
@@ -1782,6 +1877,15 @@ impl DoomApp for DoomGame {
                 (mo.x.to_int(), mo.y.to_int(), mo.angle)
             });
 
+        // `R_ExecuteSetViewSize`: the window for the Options settings. The
+        // frame is drawn view-local into `view_fb`, then copied into the
+        // window (columns doubled in low detail).
+        let view = self.view_window();
+        if !self.automap.active && view.has_border() {
+            self.draw_view_border(fb, &view);
+        }
+        let mut view_fb = self.view_fb.take().unwrap_or_default();
+
         let palette = PaletteLut::grayscale();
         let colormap_cache = self.colormap_cache.as_ref();
         let fixed_colormap = self.current_fixed_colormap();
@@ -1792,29 +1896,17 @@ impl DoomApp for DoomGame {
             // IDDT) is wired for future use; the current automap
             // implementation already shows all linedefs.
             draw_automap_ex(fb, &self.level, &self.automap, px, py, angle);
-
-            // Draw status bar over the bottom of the automap.
-            {
-                let data = doom_renderer::StatusBarData::from_player(&self.gs.player);
-                draw_status_bar_wad(
-                    fb,
-                    &mut self.patch_cache,
-                    &self.wad_stack,
-                    &data,
-                    &self.face_state,
-                );
-            }
         } else {
             // Draw the first-person 3D view.
             // We pass a grayscale palette; render_level currently ignores it
             // (wall colors are derived from light levels only).
-            let render_out = render_level_with_view_height_and_extra_light_and_fixed_colormap(
+            let render_out = render_level_in_view(
                 &self.level,
                 px,
                 py,
                 angle,
                 self.player_view_height,
-                fb,
+                &mut view_fb,
                 &palette,
                 self.flat_cache.as_ref(),
                 self.tex_cache.as_ref(),
@@ -1823,6 +1915,7 @@ impl DoomApp for DoomGame {
                 false,
                 fixed_colormap,
                 self.gs.player.extra_light,
+                &view,
             );
 
             let RenderOut {
@@ -1874,13 +1967,13 @@ impl DoomApp for DoomGame {
                             fallback_prefix: None,
                         })
                     });
-                render_actors_with_masked_and_fixed_colormap_ex(
+                render_actors_in_view(
                     actors_iter,
                     &self.level,
                     Fixed16_16::from_int(px),
                     Fixed16_16::from_int(py),
                     angle,
-                    fb,
+                    &mut view_fb,
                     cache,
                     Some(&z_buf),
                     colormap_cache,
@@ -1894,6 +1987,7 @@ impl DoomApp for DoomGame {
                     }),
                     Some(&masked_columns),
                     fixed_colormap,
+                    &view,
                 );
             }
 
@@ -1901,18 +1995,22 @@ impl DoomApp for DoomGame {
             if let Some(ref cache) = self.sprite_cache
                 && !self.gs.player.is_dead()
             {
-                draw_weapon_animated_with_override(
-                    fb,
+                draw_weapon_in_view(
+                    &mut view_fb,
                     &self.weapon_anim,
                     cache,
                     &IDENTITY_COLORMAP,
                     fixed_colormap,
+                    &view,
                 );
             }
 
-            // Draw HUD status bar over the bottom 32 rows.
+            doom_renderer::blit_view(fb, &view_fb, &view);
         }
-        {
+        self.view_fb = Some(view_fb);
+        // `ST_Drawer`: the status bar is off only for a full-screen view
+        // (`screenblocks` 11) outside the automap.
+        if self.automap.active || view.has_status_bar() {
             let data = doom_renderer::StatusBarData::from_player(&self.gs.player);
             draw_status_bar_wad(
                 fb,
@@ -1924,7 +2022,7 @@ impl DoomApp for DoomGame {
         }
 
         // Draw cheat message overlay at the top of the screen (if active).
-        if !self.hud_messages.is_empty() {
+        if !self.hud_messages.is_empty() && self.hud_messages_visible() {
             draw_cheat_message_overlay(fb, &self.hud_messages);
         }
 
@@ -3766,6 +3864,11 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     );
     app.attach_wad_for_transitions(skill, wad_stack);
     app.set_game_identity(game_mode, game_mission);
+    // Headless runs (capture, timedemo, demo verify) read no config, so an
+    // explicit `--screenblocks` / `--detaillevel` picks their view window.
+    // Interactive runs resolve the same flags against `default.cfg` below.
+    app.menu
+        .set_options(view_options_from_cli(app.menu.options(), &args, overrides));
 
     // Timedemo mode: play back a demo as fast as possible, then print FPS and exit.
     if let Some(ref timedemo_path) = args.timedemo {
@@ -3987,6 +4090,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         let mut app = app;
         let (sfx_volume, music_volume) = config_volumes(&cfg);
         app.apply_volumes(sfx_volume, music_volume);
+        app.menu.set_options(options_config::config_options(&cfg));
         event_loop
             .run(&mut app, &blit_palette)
             .map_err(|e| anyhow::anyhow!("Terminal Display Failed: {e}"))?;
@@ -3994,6 +4098,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         // Persist settings back to the config file on normal exit.
         let (sfx_volume, music_volume) = app.volumes();
         store_config_volumes(&mut cfg, sfx_volume, music_volume);
+        options_config::store_config_options(&mut cfg, app.menu.options());
         if let Err(e) = cfg.save(&config_path) {
             eprintln!(
                 "Warning: could not write config '{}': {e}",
@@ -4066,6 +4171,29 @@ fn apply_config_settings(cfg: &mut config::Config, args: &Args, overrides: CliOv
         9,
     );
     cfg.set("screenblocks", config::Value::Int(effective_screenblocks));
+    let effective_detail = config::resolve_int(
+        cfg.get_int("detaillevel"),
+        i64::from(args.detaillevel),
+        overrides.detail_explicit,
+        0,
+    );
+    cfg.set("detaillevel", config::Value::Int(effective_detail));
+}
+
+/// The Options settings with explicit `--screenblocks` / `--detaillevel`
+/// flags applied on top of `options`.
+fn view_options_from_cli(
+    mut options: doom_game::menu::OptionSettings,
+    args: &Args,
+    overrides: CliOverrides,
+) -> doom_game::menu::OptionSettings {
+    if overrides.screenblocks_explicit {
+        options.screenblocks = args.screenblocks;
+    }
+    if overrides.detail_explicit {
+        options.low_detail = args.detaillevel != 0;
+    }
+    options.clamped()
 }
 
 /// Which config-backed settings were provided explicitly on the command line
@@ -4076,6 +4204,8 @@ fn apply_config_settings(cfg: &mut config::Config, args: &Args, overrides: CliOv
 struct CliOverrides {
     /// True when `--screenblocks` was passed explicitly.
     screenblocks_explicit: bool,
+    /// True when `--detaillevel` was passed explicitly.
+    detail_explicit: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -4425,6 +4555,7 @@ fn main() {
     let overrides = CliOverrides {
         screenblocks_explicit: matches.value_source("screenblocks")
             == Some(ValueSource::CommandLine),
+        detail_explicit: matches.value_source("detaillevel") == Some(ValueSource::CommandLine),
     };
     let args = match Args::from_arg_matches(&matches) {
         Ok(a) => a,
@@ -4694,6 +4825,7 @@ mod tests {
         assert!(!explicit, "unset flag must not read as CommandLine");
         let overrides = CliOverrides {
             screenblocks_explicit: explicit,
+            detail_explicit: false,
         };
         let args = Args::from_arg_matches(&m).expect("from matches");
         let mut cfg = config::Config::parse_with_defaults("screenblocks 6\n");
@@ -4712,6 +4844,7 @@ mod tests {
         assert!(explicit, "explicit flag must read as CommandLine");
         let overrides = CliOverrides {
             screenblocks_explicit: explicit,
+            detail_explicit: false,
         };
         let args = Args::from_arg_matches(&m).expect("from matches");
         let mut cfg = config::Config::parse_with_defaults("screenblocks 6\n");
@@ -5495,6 +5628,86 @@ mod tests {
         fb.clear(7);
         game.render(&mut fb);
         assert_eq!(fb.get_pixel(0, 0), Some(0), "no flat lump: black");
+    }
+
+    #[test]
+    fn view_window_follows_the_options_settings() {
+        let mut game = make_doom_game();
+        assert_eq!(game.view_window(), ViewWindow::new(9, Detail::High));
+        let mut options = game.menu.options();
+        options.screenblocks = 10;
+        options.low_detail = true;
+        game.menu.set_options(options);
+        assert_eq!(game.view_window(), ViewWindow::new(10, Detail::Low));
+    }
+
+    #[test]
+    fn minus_and_equals_resize_the_view_outside_the_automap() {
+        let mut game = make_doom_game();
+        let key = |c: u8| TicInput {
+            chatchar: c,
+            ..TicInput::default()
+        };
+        game.tick(key(b'-'));
+        assert_eq!(game.menu.options().screenblocks, 8);
+        game.tick(key(b'='));
+        game.tick(key(b'='));
+        assert_eq!(game.menu.options().screenblocks, 10);
+        game.automap.toggle();
+        game.tick(key(b'-'));
+        assert_eq!(
+            game.menu.options().screenblocks,
+            10,
+            "automap keeps -/= for zoom"
+        );
+    }
+
+    #[test]
+    fn full_screen_view_drops_the_status_bar_and_small_views_get_a_border() {
+        let mut game = make_doom_game();
+        let mut options = game.menu.options();
+        let render_with = |game: &mut DoomGame, blocks: u8| {
+            let mut opts = game.menu.options();
+            opts.screenblocks = blocks;
+            game.menu.set_options(opts);
+            let mut fb = Framebuffer::new();
+            fb.clear(251);
+            game.render(&mut fb);
+            fb
+        };
+        options.screenblocks = 9;
+        game.menu.set_options(options);
+        // Blocks 9: 288x144 window at (16, 12); border area is repainted
+        // (no flat in the test WAD: black), the window holds the view.
+        let fb = render_with(&mut game, 9);
+        assert_eq!(fb.get_pixel(0, 0), Some(0), "border fill");
+        assert_ne!(fb.get_pixel(160, 80), Some(251), "view drawn in the window");
+        // Blocks 11: the 3D view covers the whole screen, status bar rows included.
+        let fb = render_with(&mut game, 11);
+        assert!((0..320).all(|x| fb.get_pixel(x, 199) != Some(251)));
+    }
+
+    #[test]
+    fn cli_view_flags_override_only_when_explicit() {
+        let args = Args::try_parse_from([
+            "doom-app",
+            "--iwad",
+            "doom1.wad",
+            "--screenblocks",
+            "4",
+            "--detaillevel",
+            "1",
+        ])
+        .expect("args parse");
+        let base = doom_game::menu::OptionSettings::default();
+        let none = CliOverrides::default();
+        assert_eq!(view_options_from_cli(base, &args, none), base);
+        let both = CliOverrides {
+            screenblocks_explicit: true,
+            detail_explicit: true,
+        };
+        let got = view_options_from_cli(base, &args, both);
+        assert_eq!((got.screenblocks, got.low_detail), (4, true));
     }
 
     #[test]

@@ -61,6 +61,7 @@ pub fn draw_menu(fb: &mut Framebuffer, menu: &GameMenu, font: &BitmapFont) {
         MenuPage::Load => "LOAD GAME",
         MenuPage::Save => "SAVE GAME",
         MenuPage::Options => "OPTIONS",
+        MenuPage::Sound => "SOUND VOLUME",
     };
     font.draw_string_centered(fb, 20, title, menu_colors::MENU_TEXT);
 
@@ -250,6 +251,9 @@ struct MenuLayout {
     item_ys: &'static [i32],
 }
 
+/// `M_Drawer` draws the skull 5 pixels above the item's row.
+const SKULL_Y_OFFSET: i32 = 5;
+
 // Vanilla LINEHEIGHT = 16 for all menus except Load/Save slots.
 // Positions from m_menu.c: menu_t { x, y } + LINEHEIGHT*i.
 
@@ -285,9 +289,22 @@ const OPTIONS_LAYOUT: MenuLayout = MenuLayout {
     title_x: 108,
     title_y: 15,
     items_x: 60,
-    // End Game, Sound Volume, Music Volume, Controls (no patch).
-    item_patches: &["M_ENDGAM", "M_SFXVOL", "M_MUSVOL"],
-    item_ys: &[37, 53, 69, 85],
+    // Rows 4 and 6 are the thermometers under Screen Size and Mouse
+    // Sensitivity (vanilla empty rows).
+    item_patches: &[
+        "M_ENDGAM", "M_MESSG", "M_DETAIL", "M_SCRNSZ", "", "M_MSENS", "", "M_SVOL",
+    ],
+    item_ys: &[37, 53, 69, 85, 101, 117, 133, 149],
+};
+
+/// Vanilla `SoundDef` (x 80, y 64), title `M_SVOL` at (60, 38).
+const SOUND_LAYOUT: MenuLayout = MenuLayout {
+    title_patch: "M_SVOL",
+    title_x: 60,
+    title_y: 38,
+    items_x: 80,
+    item_patches: &["M_SFXVOL", "", "M_MUSVOL", ""],
+    item_ys: &[64, 80, 96, 112],
 };
 
 const LOAD_LAYOUT: MenuLayout = MenuLayout {
@@ -314,6 +331,7 @@ const fn page_layout(page: MenuPage) -> &'static MenuLayout {
         MenuPage::Episode => &EPISODE_LAYOUT,
         MenuPage::Skill => &SKILL_LAYOUT,
         MenuPage::Options => &OPTIONS_LAYOUT,
+        MenuPage::Sound => &SOUND_LAYOUT,
         MenuPage::Load => &LOAD_LAYOUT,
         MenuPage::Save => &SAVE_LAYOUT,
     }
@@ -379,7 +397,10 @@ pub fn draw_menu_wad(
         }
     }
 
-    // Skull cursor — M_SKULL1 / M_SKULL2 at (item_x - 32, item_y).
+    // Toggle states and thermometers (`M_DrawOptions`, `M_DrawSound`).
+    crate::menu_options_render::draw_option_values(fb, menu, cache, wad);
+
+    // Skull cursor — M_SKULL1 / M_SKULL2 at (x - 32, y - 5 + itemOn * 16).
     let skull_name = if menu.skull_frame() == 0 {
         "M_SKULL1"
     } else {
@@ -391,8 +412,7 @@ pub fn draw_menu_wad(
         .copied()
         .unwrap_or_else(|| layout.item_ys.first().copied().unwrap_or(60));
     if let Some(patch) = cache.get(skull_name, wad) {
-        let p = patch;
-        fb.draw_patch_vanilla(layout.items_x - 32, cursor_y, p);
+        fb.draw_patch_vanilla(layout.items_x - 32, cursor_y - SKULL_Y_OFFSET, patch);
     }
 }
 

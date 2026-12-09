@@ -31,7 +31,7 @@
 
 use doom_map::Level;
 use doom_map::lumps::{FLAG_DONTPEGBOTTOM, FLAG_DONTPEGTOP};
-use doom_types::Bam;
+use doom_types::{Bam, ViewWindow};
 
 use crate::anim::AnimState;
 use crate::clip::clip_seg_to_view_frustum;
@@ -43,7 +43,7 @@ use crate::lighting::LightParams;
 use crate::palette::PaletteLut;
 use crate::seg::collect_front_to_back_seg_indices;
 use crate::sky::{
-    SkyCoverage, draw_sky_coverage_columns, draw_sky_coverage_fallback, is_sky_flat,
+    SkyCoverage, draw_sky_coverage_columns_in_view, draw_sky_coverage_fallback, is_sky_flat,
     sky_texture_name,
 };
 use crate::span::{DrawSpanParams, draw_span};
@@ -57,7 +57,9 @@ use crate::visplane::{PlaneKind, VisplaneSet, visplane_to_spans};
 const SCREEN_W: usize = 320;
 const SCREEN_H: usize = 200;
 const HALF_W: i32 = (SCREEN_W / 2) as i32; // 160
+#[cfg(test)]
 const HALF_H: i32 = (SCREEN_H / 2) as i32; // 100
+#[cfg(test)]
 const FOCAL_LEN: i32 = 160; // = HALF_W, 90° horizontal FOV
 
 /// Assumed player eye height above the floor (map units, fixed-point integer).
@@ -69,8 +71,8 @@ fn is_no_texture(name: [u8; 8]) -> bool {
 }
 
 #[inline]
-fn project_wall_y(height_delta: i32, scale: f32) -> i32 {
-    HALF_H - ((height_delta as f32) * scale).trunc() as i32
+fn project_wall_y(center_y: i32, height_delta: i32, scale: f32) -> i32 {
+    center_y - ((height_delta as f32) * scale).trunc() as i32
 }
 
 #[inline]
@@ -79,13 +81,14 @@ fn wall_fracstep(scale: f32) -> u32 {
 }
 
 #[inline]
-fn wall_frac_start(texturemid: i32, screen_top: i32, fracstep: u32) -> u32 {
-    ((i64::from(texturemid) << 16) - i64::from(HALF_H - screen_top) * i64::from(fracstep)) as u32
+fn wall_frac_start(center_y: i32, texturemid: i32, screen_top: i32, fracstep: u32) -> u32 {
+    ((i64::from(texturemid) << 16) - i64::from(center_y - screen_top) * i64::from(fracstep)) as u32
 }
 
 #[inline]
 fn wall_segment_param_for_screen_x(
     x: usize,
+    (center_x, x_focal): (i32, i32),
     view_left: (f32, f32),
     view_right: (f32, f32),
 ) -> Option<f32> {
@@ -93,7 +96,7 @@ fn wall_segment_param_for_screen_x(
     let (vx2, vy2) = view_right;
     let dx = vx2 - vx1;
     let dy = vy2 - vy1;
-    let ray_slope = (x as f32 - HALF_W as f32) / FOCAL_LEN as f32;
+    let ray_slope = (x as f32 - center_x as f32) / x_focal as f32;
     let denom = dy - ray_slope * dx;
     if denom.abs() < f32::EPSILON {
         return None;
@@ -333,7 +336,7 @@ pub struct RenderOut<'a> {
     /// Starts at 0; narrowed upward by portal openings (Doom `mceilingclip`).
     pub clip_top: [i32; SCREEN_W],
     /// Per-column sprite floor clip: bottommost screen row a sprite may occupy.
-    /// Starts at `SCREEN_H-1`; narrowed downward by portal openings (Doom `mfloorclip`).
+    /// Starts at the last view row (`view.height - 1`); narrowed downward by portal openings (Doom `mfloorclip`).
     pub clip_bot: [i32; SCREEN_W],
     /// Depth of the portal segment that established `clip_top[x]`, or
     /// `f32::MAX` when no top clip has been applied for that column.
@@ -462,7 +465,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     player_angle: Bam,
     player_view_height: i32,
     fb: &mut Framebuffer,
-    _palette: &PaletteLut,
+    palette: &PaletteLut,
     flat_cache: Option<&FlatCache>,
     tex_cache: Option<&'a TextureCache>,
     colormap: Option<&ColormapCache>,
@@ -471,14 +474,79 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     fixed_colormap: Option<&[u8; 256]>,
     extra_light: u8,
 ) -> RenderOut<'a> {
+    render_level_in_view(
+        level,
+        player_x,
+        player_y,
+        player_angle,
+        player_view_height,
+        fb,
+        palette,
+        flat_cache,
+        tex_cache,
+        colormap,
+        anim,
+        is_fullbright,
+        fixed_colormap,
+        extra_light,
+        &ViewWindow::FULL,
+    )
+}
+
+/// Render a Doom level into the view window `view` (vanilla
+/// `R_RenderPlayerView` after `R_ExecuteSetViewSize`).
+///
+/// Output is in view-local coordinates: the frame fills columns
+/// `0..view.width` and rows `0..view.height` of `fb`, and the returned
+/// clip arrays use the same columns. The caller copies it into the screen
+/// window (doubling columns in low detail), see [`crate::blit_view`].
+///
+/// Horizontal projection uses `view.x_focal()` (rendered columns), vertical
+/// projection uses `view.y_focal()` (half the on-screen width), so a smaller
+/// window shrinks uniformly and low detail keeps the same aspect, as in
+/// vanilla (`projection` vs `projection << detailshift`).
+#[allow(clippy::too_many_arguments)]
+pub fn render_level_in_view<'a>(
+    level: &Level,
+    player_x: i32,
+    player_y: i32,
+    player_angle: Bam,
+    player_view_height: i32,
+    fb: &mut Framebuffer,
+    _palette: &PaletteLut,
+    flat_cache: Option<&FlatCache>,
+    tex_cache: Option<&'a TextureCache>,
+    colormap: Option<&ColormapCache>,
+    anim: Option<&AnimState>,
+    is_fullbright: bool,
+    fixed_colormap: Option<&[u8; 256]>,
+    extra_light: u8,
+    view: &ViewWindow,
+) -> RenderOut<'a> {
+    let vw = view.width_usize().min(SCREEN_W);
+    let vh = view.height_usize().min(SCREEN_H);
+    let vh_i32 = vh as i32;
+    let cx = view.center_x();
+    let cy = view.center_y();
+    let fx = view.x_focal();
+    let fy = view.y_focal();
+    let fy_f32 = fy as f32;
+    // Wall light falloff is tuned for a 320-column view: map each rendered
+    // column to the matching full-screen column so every window size and
+    // detail level shades the same.
+    let light_column = |x: usize| -> usize {
+        let dx = (x as i32 - cx) * HALF_W / fx.max(1);
+        (HALF_W + dx).clamp(0, SCREEN_W as i32 - 1) as usize
+    };
+
     // ------------------------------------------------------------------
     // Step 1: Draw background (ceiling top half, floor bottom half)
     // ------------------------------------------------------------------
     // These are overwritten by textured spans in Step 5 when a FlatCache
     // is available.  We keep the fill so untextured regions have a sensible
     // colour (palette index 25 ≈ dark gray ceiling; 119 ≈ medium gray floor).
-    fb.fill_rect(0, 0, SCREEN_W, HALF_H as usize, 25);
-    fb.fill_rect(0, HALF_H as usize, SCREEN_W, HALF_H as usize, 119);
+    fb.fill_rect(0, 0, vw, cy as usize, 25);
+    fb.fill_rect(0, cy as usize, vw, vh - cy as usize, 119);
 
     // ------------------------------------------------------------------
     // Step 2: Per-column tracking arrays
@@ -486,7 +554,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     // Per-column window where farther walls may still draw.
     // Starts as full screen and is narrowed by two-sided portal openings.
     let mut wall_clip_top = [0i32; SCREEN_W];
-    let mut wall_clip_bot = [SCREEN_H as i32 - 1; SCREEN_W];
+    let mut wall_clip_bot = [vh_i32 - 1; SCREEN_W];
     let mut wall_clip_top_depth = [f32::MAX; SCREEN_W];
     let mut wall_clip_bot_depth = [f32::MAX; SCREEN_W];
     let mut wall_clip_top_history: [crate::sprite_clip::SpriteClipHistory; SCREEN_W] =
@@ -503,7 +571,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     // As each seg is processed, ceiling strips are emitted from open_top[x]
     // to w_top-1, and open_top is advanced.  Likewise for floor.
     let mut open_top = [0i32; SCREEN_W];
-    let mut open_bot = [SCREEN_H as i32 - 1; SCREEN_W];
+    let mut open_bot = [vh_i32 - 1; SCREEN_W];
 
     // Camera height in world space (map units). We anchor view Z to the floor
     // of the sector containing the player.
@@ -693,9 +761,9 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
 
         // Project to screen columns.
         // vy is the right-lateral component (positive = to the player's right),
-        // so sx = HALF_W + FOCAL_LEN * vy / vx maps right-side geometry to right columns.
-        let sx1 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy1) / vx1.max(1);
-        let sx2 = i64::from(HALF_W) + (i64::from(FOCAL_LEN) * vy2) / vx2.max(1);
+        // so sx = centerx + x_focal * vy / vx maps right-side geometry to right columns.
+        let sx1 = i64::from(cx) + (i64::from(fx) * vy1) / vx1.max(1);
+        let sx2 = i64::from(cx) + (i64::from(fx) * vy2) / vx2.max(1);
 
         let (sx_left, vx_left, sx_right, vx_right) = if sx1 <= sx2 {
             (sx1, vx1, sx2, vx2)
@@ -704,8 +772,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         };
 
         // Rasterized column span (inclusive).
-        let col_start = sx_left.max(0).min((SCREEN_W - 1) as i64) as usize;
-        let col_end = sx_right.max(0).min((SCREEN_W - 1) as i64) as usize;
+        let col_start = sx_left.max(0).min((vw - 1) as i64) as usize;
+        let col_end = sx_right.max(0).min((vw - 1) as i64) as usize;
 
         if col_start > col_end {
             continue;
@@ -723,21 +791,25 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         for x in col_start..=col_end {
             let t = (x as i64 - sx_left).max(0);
             let t_screen = (t as f32) / (span_w as f32).max(1.0);
-            let scale_left = FOCAL_LEN as f32 / vx_left.max(1) as f32;
-            let scale_right = FOCAL_LEN as f32 / vx_right.max(1) as f32;
+            let scale_left = fy_f32 / vx_left.max(1) as f32;
+            let scale_right = fy_f32 / vx_right.max(1) as f32;
             let scale = scale_left + t_screen * (scale_right - scale_left);
-            let depth_f32 = (FOCAL_LEN as f32 / scale.max(f32::EPSILON)).max(1.0);
+            let depth_f32 = (fy_f32 / scale.max(f32::EPSILON)).max(1.0);
             let depth_i32 = depth_f32.trunc() as i32;
+            let light_x = light_column(x);
             let clip_top = wall_clip_top[x];
             let clip_bot = wall_clip_bot[x];
-            let wall_s =
-                wall_segment_param_for_screen_x(x, unclipped_view_left, unclipped_view_right)
-                    .unwrap_or_else(|| {
-                        let denom = (vx_left as f32
-                            + t_screen * (vx_right as f32 - vx_left as f32))
-                            .max(1.0);
-                        t_screen * (vx_right as f32) / denom
-                    });
+            let wall_s = wall_segment_param_for_screen_x(
+                x,
+                (cx, fx),
+                unclipped_view_left,
+                unclipped_view_right,
+            )
+            .unwrap_or_else(|| {
+                let denom =
+                    (vx_left as f32 + t_screen * (vx_right as f32 - vx_left as f32)).max(1.0);
+                t_screen * (vx_right as f32) / denom
+            });
             let u_world =
                 f32::from(seg.offset) + f32::from(sidedef.x_offset) + wall_s * seg_world_len;
 
@@ -760,13 +832,13 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 }
 
                 // Project front sector ceiling/floor against camera height.
-                let mut w_top = project_wall_y(ceil_h - view_z, scale);
-                let mut w_bot = project_wall_y(floor_h - view_z, scale);
+                let mut w_top = project_wall_y(cy, ceil_h - view_z, scale);
+                let mut w_bot = project_wall_y(cy, floor_h - view_z, scale);
                 if w_top > w_bot {
                     core::mem::swap(&mut w_top, &mut w_bot);
                 }
-                w_top = w_top.clamp(0, SCREEN_H as i32 - 1);
-                w_bot = w_bot.clamp(0, SCREEN_H as i32 - 1);
+                w_top = w_top.clamp(0, vh_i32 - 1);
+                w_bot = w_bot.clamp(0, vh_i32 - 1);
                 if w_top >= w_bot {
                     continue;
                 }
@@ -776,8 +848,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     back_sector.map_or((w_top, w_bot), |bs| {
                         let bc = bs.ceil_height.to_int();
                         let bf = bs.floor_height.to_int();
-                        let mut sb_ceil = project_wall_y(bc - view_z, scale);
-                        let mut sb_floor = project_wall_y(bf - view_z, scale);
+                        let mut sb_ceil = project_wall_y(cy, bc - view_z, scale);
+                        let mut sb_floor = project_wall_y(cy, bf - view_z, scale);
                         if sb_ceil > sb_floor {
                             core::mem::swap(&mut sb_ceil, &mut sb_floor);
                         }
@@ -800,14 +872,14 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 let front_blocks_bottom =
                     back_sector.is_some_and(|bs| (bs.floor_height.to_int()) < floor_h);
                 let portal_top = if has_upper {
-                    upper_bot.clamp(0, SCREEN_H as i32 - 1)
+                    upper_bot.clamp(0, vh_i32 - 1)
                 } else {
-                    w_top.clamp(0, SCREEN_H as i32 - 1)
+                    w_top.clamp(0, vh_i32 - 1)
                 };
                 let portal_bot = if has_lower {
-                    (lower_top - 1).clamp(-1, SCREEN_H as i32 - 1)
+                    (lower_top - 1).clamp(-1, vh_i32 - 1)
                 } else {
-                    w_bot.clamp(-1, SCREEN_H as i32 - 1)
+                    w_bot.clamp(-1, vh_i32 - 1)
                 };
                 if has_portal_opening {
                     let top_silhouette_height = if has_upper {
@@ -875,7 +947,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 {
                     // Ceiling strip: from open_top[x] to w_top - 1.
                     let ceil_strip_top = open_top[x];
-                    let ceil_strip_bot = (w_top - 1).min(SCREEN_H as i32 - 1);
+                    let ceil_strip_bot = (w_top - 1).min(vh_i32 - 1);
                     if ceil_strip_top <= ceil_strip_bot {
                         if is_sky_flat(&sector.ceil_flat) {
                             sky_coverage.record_span(x, ceil_strip_top, ceil_strip_bot);
@@ -915,7 +987,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     }
                     // Advance trackers past the wall / upper-lower bands.
                     if !has_portal_opening {
-                        open_top[x] = SCREEN_H as i32;
+                        open_top[x] = vh_i32;
                         open_bot[x] = -1;
                     } else if has_upper {
                         open_top[x] = open_top[x].max(upper_bot);
@@ -955,7 +1027,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
                         || {
                             colormap.map_or(&IDENTITY_COLORMAP, |c| {
-                                light_params.get_wall_colormap(col_dist, x, c)
+                                light_params.get_wall_colormap(col_dist, light_x, c)
                             })
                         },
                         |override_cm| override_cm,
@@ -977,7 +1049,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                                     + i32::from(sidedef.y_offset)
                                     - view_z
                             };
-                            let frac_start = wall_frac_start(texturemid, upper_draw_top, fracstep);
+                            let frac_start =
+                                wall_frac_start(cy, texturemid, upper_draw_top, fracstep);
                             let col_off = u_tex * tex_h as usize;
                             let col_data = &tex.data[col_off..col_off + tex_h as usize];
                             draw_column(
@@ -1027,7 +1100,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
                         || {
                             colormap.map_or(&IDENTITY_COLORMAP, |c| {
-                                light_params.get_wall_colormap(col_dist, x, c)
+                                light_params.get_wall_colormap(col_dist, light_x, c)
                             })
                         },
                         |override_cm| override_cm,
@@ -1048,7 +1121,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                                     + i32::from(sidedef.y_offset)
                                     - view_z
                             };
-                            let frac_start = wall_frac_start(texturemid, lower_draw_top, fracstep);
+                            let frac_start =
+                                wall_frac_start(cy, texturemid, lower_draw_top, fracstep);
                             let col_off = u_tex * tex_h as usize;
                             let col_data = &tex.data[col_off..col_off + tex_h as usize];
                             draw_column(
@@ -1080,7 +1154,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                         let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
                             || {
                                 colormap.map_or(&IDENTITY_COLORMAP, |c| {
-                                    light_params.get_wall_colormap(col_dist, x, c)
+                                    light_params.get_wall_colormap(col_dist, light_x, c)
                                 })
                             },
                             |override_cm| override_cm,
@@ -1101,7 +1175,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
                         || {
                             colormap.map_or(&IDENTITY_COLORMAP, |c| {
-                                light_params.get_wall_colormap(col_dist, x, c)
+                                light_params.get_wall_colormap(col_dist, light_x, c)
                             })
                         },
                         |override_cm| override_cm,
@@ -1122,7 +1196,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                                 + i32::from(sidedef.y_offset)
                                 - view_z
                         };
-                        let frac_start = wall_frac_start(texturemid, mid_draw_top, fracstep);
+                        let frac_start = wall_frac_start(cy, texturemid, mid_draw_top, fracstep);
                         let col_off = u_tex * tex_h as usize;
                         let col_data = &tex.data[col_off..col_off + tex_h as usize];
                         masked_columns.push(MaskedColumnDraw {
@@ -1159,13 +1233,13 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 z_buf[x] = depth_f32;
 
                 // Project front sector ceiling/floor against camera height.
-                let mut w_top = project_wall_y(ceil_h - view_z, scale);
-                let mut w_bot = project_wall_y(floor_h - view_z, scale);
+                let mut w_top = project_wall_y(cy, ceil_h - view_z, scale);
+                let mut w_bot = project_wall_y(cy, floor_h - view_z, scale);
                 if w_top > w_bot {
                     core::mem::swap(&mut w_top, &mut w_bot);
                 }
-                w_top = w_top.clamp(0, SCREEN_H as i32 - 1);
-                w_bot = w_bot.clamp(0, SCREEN_H as i32 - 1);
+                w_top = w_top.clamp(0, vh_i32 - 1);
+                w_bot = w_bot.clamp(0, vh_i32 - 1);
                 if w_top >= w_bot {
                     continue;
                 }
@@ -1179,7 +1253,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 {
                     // Ceiling strip: from open_top[x] to draw_top - 1.
                     let ceil_strip_top = open_top[x];
-                    let ceil_strip_bot = (draw_top - 1).min(SCREEN_H as i32 - 1);
+                    let ceil_strip_bot = (draw_top - 1).min(vh_i32 - 1);
                     if ceil_strip_top <= ceil_strip_bot {
                         if is_sky_flat(&sector.ceil_flat) {
                             sky_coverage.record_span(x, ceil_strip_top, ceil_strip_bot);
@@ -1219,7 +1293,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     }
                     // One-sided wall fully closes the column — no farther
                     // ceiling/floor can draw here.
-                    open_top[x] = SCREEN_H as i32;
+                    open_top[x] = vh_i32;
                     open_bot[x] = -1;
                 }
 
@@ -1228,7 +1302,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                 let wall_cm: &[u8; 256] = fixed_colormap.map_or_else(
                     || {
                         colormap.map_or(&IDENTITY_COLORMAP, |c| {
-                            light_params.get_wall_colormap(col_dist, x, c)
+                            light_params.get_wall_colormap(col_dist, light_x, c)
                         })
                     },
                     |override_cm| override_cm,
@@ -1249,7 +1323,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                         } else {
                             ceil_h + i32::from(sidedef.y_offset) - view_z
                         };
-                        let frac_start = wall_frac_start(texturemid, draw_top, fracstep);
+                        let frac_start = wall_frac_start(cy, texturemid, draw_top, fracstep);
 
                         let col_start_idx = u_tex * tex_h as usize;
                         let col_data = &tex.data[col_start_idx..col_start_idx + tex_h as usize];
@@ -1287,10 +1361,10 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     // by any seg.  Emit visplanes for the remaining open region using
     // the player's sector ceiling/floor.  This covers the floor directly
     // under the player and sky/ceiling not intersected by any wall.
-    for x in 0..SCREEN_W {
+    for x in 0..vw {
         if open_top[x] <= open_bot[x] {
-            // Ceiling: rows open_top[x]..HALF_H (above horizon)
-            let ceil_bot = (HALF_H - 1).min(open_bot[x]);
+            // Ceiling: rows open_top[x]..centery (above horizon)
+            let ceil_bot = (cy - 1).min(open_bot[x]);
             if open_top[x] <= ceil_bot {
                 if is_sky_flat(&player_ceil_flat) {
                     sky_coverage.record_span(x, open_top[x], ceil_bot);
@@ -1304,8 +1378,8 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
                     visplanes.r_check_plane(idx, x, x, open_top[x] as i16, ceil_bot as i16);
                 }
             }
-            // Floor: rows HALF_H..open_bot[x] (below horizon)
-            let floor_top = HALF_H.max(open_top[x]);
+            // Floor: rows centery..open_bot[x] (below horizon)
+            let floor_top = cy.max(open_top[x]);
             if floor_top <= open_bot[x] && !is_sky_flat(&player_floor_flat) {
                 let idx = visplanes.r_find_plane(
                     PlaneKind::Floor,
@@ -1327,7 +1401,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         let sky_name = sky_texture_name(level.name.as_str());
         let sky_tex = tex_cache.and_then(|c| c.get(&sky_name));
         if let Some(stex) = sky_tex {
-            draw_sky_coverage_columns(fb, &sky_coverage, player_angle, stex);
+            draw_sky_coverage_columns_in_view(fb, &sky_coverage, player_angle, stex, view);
         } else {
             draw_sky_coverage_fallback(fb, &sky_coverage);
         }
@@ -1355,29 +1429,29 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
     for plane in visplanes.planes() {
         let resolved = anim.map_or(plane.flat_name, |a| a.resolve_flat(&plane.flat_name));
         let source = cache.get(&resolved);
-        let spans = visplane_to_spans(plane, SCREEN_H);
+        let spans = visplane_to_spans(plane, vh);
         let flat_lp = LightParams::new(plane.light_level, is_fullbright);
 
         for span in spans {
             let y = span.y as i32;
-            let dy = y - HALF_H;
+            let dy = y - cy;
             if dy == 0 {
                 continue;
             }
 
             let abs_dy = dy.abs();
             let plane_h = i64::from((plane.height - view_z).unsigned_abs());
-            let dist = (plane_h * i64::from(FOCAL_LEN)) / i64::from(abs_dy);
+            let dist = (plane_h * i64::from(fy)) / i64::from(abs_dy);
             if dist <= 0 {
                 continue;
             }
 
-            let xstep = ((sin_i * dist) / i64::from(FOCAL_LEN)) as i32;
-            let ystep = ((-cos_i * dist) / i64::from(FOCAL_LEN)) as i32;
+            let xstep = ((sin_i * dist) / i64::from(fx)) as i32;
+            let ystep = ((-cos_i * dist) / i64::from(fx)) as i32;
 
             let world_x_centre = i64::from(player_x) * 65536 + (cos_i * dist);
             let world_y_centre = i64::from(player_y) * 65536 + (sin_i * dist);
-            let offset = (-i64::from(HALF_W) * dist) / i64::from(FOCAL_LEN);
+            let offset = (-i64::from(cx) * dist) / i64::from(fx);
             let world_x_left_fp = world_x_centre + sin_i * offset;
             let world_y_left_fp = world_y_centre - cos_i * offset;
 
@@ -2940,6 +3014,133 @@ mod tests {
         assert_eq!(fb.get_pixel(10, 3), Some(9), "row 3 must draw");
     }
 
+    fn render_wall_in(view: &ViewWindow, fb: &mut Framebuffer) -> RenderOut<'static> {
+        use doom_types::ANG90;
+        init_trig();
+        let level = make_minimal_level();
+        let palette = PaletteLut::grayscale();
+        render_level_in_view(
+            &level,
+            64,
+            0,
+            ANG90,
+            PLAYER_HEIGHT,
+            fb,
+            &palette,
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            0,
+            view,
+        )
+    }
+
+    fn wall_rows_at(fb: &Framebuffer, x: usize) -> Option<(usize, usize)> {
+        let is_wall = |y: usize| matches!(fb.get_pixel(x, y), Some(px) if (32..64).contains(&px));
+        let top = (0..SCREEN_H).find(|&y| is_wall(y))?;
+        let bot = (0..SCREEN_H).rev().find(|&y| is_wall(y))?;
+        Some((top, bot))
+    }
+
+    fn wall_columns(fb: &Framebuffer, y: usize) -> Option<(usize, usize)> {
+        let is_wall = |x: usize| matches!(fb.get_pixel(x, y), Some(px) if (32..64).contains(&px));
+        let left = (0..SCREEN_W).find(|&x| is_wall(x))?;
+        let right = (0..SCREEN_W).rev().find(|&x| is_wall(x))?;
+        Some((left, right))
+    }
+
+    #[test]
+    fn full_view_matches_the_legacy_entry_point() {
+        use doom_types::ANG90;
+        init_trig();
+        let level = make_minimal_level();
+        let palette = PaletteLut::grayscale();
+        let mut legacy = Framebuffer::new();
+        let legacy_out = render_level(
+            &level,
+            64,
+            0,
+            ANG90,
+            &mut legacy,
+            &palette,
+            None,
+            None,
+            None,
+            None,
+            false,
+        );
+        let mut in_view = Framebuffer::new();
+        let out = render_wall_in(&ViewWindow::FULL, &mut in_view);
+        assert!(
+            legacy.data == in_view.data,
+            "FULL view must be pixel-identical"
+        );
+        assert_eq!(legacy_out.clip_bot, out.clip_bot);
+        assert_eq!(legacy_out.z_buf, out.z_buf);
+    }
+
+    #[test]
+    fn status_bar_view_moves_the_horizon_up_16_rows() {
+        let mut full = Framebuffer::new();
+        render_wall_in(&ViewWindow::FULL, &mut full);
+        let mut sbar = Framebuffer::new();
+        let view = ViewWindow::new(10, doom_types::Detail::High);
+        let out = render_wall_in(&view, &mut sbar);
+        let (_, full_bottom) = wall_rows_at(&full, 160).expect("wall at full screen");
+        let (_, sbar_bottom) = wall_rows_at(&sbar, 160).expect("wall with status bar");
+        // Same y_focal (160): identical projection, horizon at 84 not 100.
+        assert_eq!(sbar_bottom + 16, full_bottom);
+        let sb = sbar_bottom;
+        assert!(sb < 168, "nothing drawn under the 168-row view");
+        assert!(out.clip_bot.iter().all(|&b| b <= 167));
+    }
+
+    #[test]
+    fn small_view_draws_only_inside_its_window() {
+        let view = ViewWindow::new(5, doom_types::Detail::High); // 160x80
+        let mut fb = Framebuffer::new();
+        fb.clear(251);
+        render_wall_in(&view, &mut fb);
+        for y in 0..SCREEN_H {
+            for x in 0..SCREEN_W {
+                let inside = x < 160 && y < 80;
+                let px = fb.get_pixel(x, y);
+                assert_eq!(px == Some(251), !inside, "({x},{y}) inside={inside}");
+            }
+        }
+        // Uniform half scale: the wall bottom sits half as far below the
+        // horizon (row 40 instead of 100).
+        let mut full = Framebuffer::new();
+        render_wall_in(&ViewWindow::FULL, &mut full);
+        let (_, full_bottom) = wall_rows_at(&full, 160).expect("full wall");
+        let (_, small_bottom) = wall_rows_at(&fb, 80).expect("small wall");
+        let full_drop = full_bottom as i32 - 100;
+        let small_drop = small_bottom as i32 - 40;
+        assert!(
+            (small_drop * 2 - full_drop).abs() <= 2,
+            "{small_drop} vs {full_drop}"
+        );
+    }
+
+    #[test]
+    fn low_detail_renders_half_the_columns_at_the_same_height() {
+        let hi_view = ViewWindow::new(11, doom_types::Detail::High);
+        let lo_view = ViewWindow::new(11, doom_types::Detail::Low);
+        let mut hi = Framebuffer::new();
+        let mut lo = Framebuffer::new();
+        lo.clear(251);
+        render_wall_in(&hi_view, &mut hi);
+        render_wall_in(&lo_view, &mut lo);
+        assert_eq!(wall_rows_at(&hi, 160), wall_rows_at(&lo, 80));
+        let (hl, hr) = wall_columns(&hi, 100).expect("hi wall");
+        let (ll, lr) = wall_columns(&lo, 100).expect("lo wall");
+        assert!((ll as i32 * 2 - hl as i32).abs() <= 1 && (lr as i32 * 2 - hr as i32).abs() <= 2);
+        assert!((160..SCREEN_W).all(|x| lo.get_pixel(x, 100) == Some(251)));
+    }
+
     #[test]
     fn one_sided_dash_middle_texture_still_occludes_as_solid_fallback() {
         use doom_types::ANG90;
@@ -3903,7 +4104,7 @@ mod tests {
         );
 
         let x = HALF_W as usize;
-        let expected_bot = project_wall_y(-PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0);
+        let expected_bot = project_wall_y(HALF_H, -PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0);
         assert_eq!(
             out.clip_top[x], 0,
             "front drop-offs must not synthesize a top sprite clip"
@@ -3927,7 +4128,7 @@ mod tests {
         );
 
         let x = HALF_W as usize;
-        let expected_top = project_wall_y(72 - PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0);
+        let expected_top = project_wall_y(HALF_H, 72 - PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0);
         assert_eq!(
             out.clip_top[x], expected_top,
             "front lowered ceilings should clip sprites behind the portal at the front ceiling edge"
@@ -3984,7 +4185,8 @@ mod tests {
         );
 
         let center_x = HALF_W as usize;
-        let lower_wall_top = project_wall_y(56 - PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0) as usize;
+        let lower_wall_top =
+            project_wall_y(HALF_H, 56 - PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0) as usize;
         let px = fb
             .get_pixel(center_x, lower_wall_top)
             .expect("pixel inside lower wall band");
@@ -4162,10 +4364,10 @@ mod tests {
             // fixed-point `finesine` renderer places the wall edge within ±1px
             // of this idealized f32 projection, so the boundary rows are not a
             // reliable "must be wall" region.
-            let lower_top =
-                (project_wall_y(56 - PLAYER_HEIGHT, scale) + 1).clamp(0, SCREEN_H as i32 - 1);
-            let lower_bot =
-                (project_wall_y(0 - PLAYER_HEIGHT, scale) - 1).clamp(0, SCREEN_H as i32 - 1);
+            let lower_top = (project_wall_y(HALF_H, 56 - PLAYER_HEIGHT, scale) + 1)
+                .clamp(0, SCREEN_H as i32 - 1);
+            let lower_bot = (project_wall_y(HALF_H, 0 - PLAYER_HEIGHT, scale) - 1)
+                .clamp(0, SCREEN_H as i32 - 1);
             if lower_top > lower_bot {
                 continue;
             }
@@ -4311,7 +4513,8 @@ mod tests {
         );
 
         let center_x = HALF_W as usize;
-        let floor_row = project_wall_y(0 - PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0) as usize;
+        let floor_row =
+            project_wall_y(HALF_H, 0 - PLAYER_HEIGHT, FOCAL_LEN as f32 / 128.0) as usize;
         let px = fb
             .get_pixel(center_x, floor_row)
             .expect("pixel inside closed door span");

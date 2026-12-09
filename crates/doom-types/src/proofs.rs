@@ -253,4 +253,109 @@ proof fn lemma_fine_index_in_bounds(raw: u32)
     assert((raw >> 19u32) + 2048 < 10240) by (bit_vector);
 }
 
+// ---------------------------------------------------------------------------
+// View window (view_size.rs::ViewWindow::new, vanilla R_ExecuteSetViewSize)
+// ---------------------------------------------------------------------------
+
+/// `scaledviewwidth` for `screenblocks` 3–11.
+pub open spec fn view_scaled_width(b: int) -> int {
+    if b == 11 { 320 } else { b * 32 }
+}
+
+/// `viewheight` for `screenblocks` 3–11, with `& !7` written as
+/// `h - h % 8` (see `lemma_and_not7_is_round_down_8`).
+pub open spec fn view_height(b: int) -> int {
+    if b == 11 { 200 } else { (b * 168 / 10) - (b * 168 / 10) % 8 }
+}
+
+/// `viewwindowy`.
+pub open spec fn view_window_y(b: int) -> int {
+    if view_scaled_width(b) == 320 { 0 } else { (168 - view_height(b)) / 2 }
+}
+
+/// Models the `(b * 168 / 10) & !7` mask in `ViewWindow::new`: clearing the
+/// low three bits of a `u32` is rounding down to a multiple of 8.
+proof fn lemma_and_not7_is_round_down_8(h: u32)
+    ensures
+        h & !7u32 == h - h % 8,
+        (h & !7u32) % 8 == 0,
+        h & !7u32 <= h,
+{
+    assert(h & !7u32 == h - h % 8) by (bit_vector);
+    assert((h & !7u32) % 8 == 0) by (bit_vector);
+    assert(h & !7u32 <= h) by (bit_vector);
+}
+
+/// The exact vanilla value for every `screenblocks` (closed-form table).
+proof fn lemma_view_height_table(b: int)
+    requires
+        3 <= b <= 11,
+    ensures
+        b == 3 ==> view_height(b) == 48,
+        b == 4 ==> view_height(b) == 64,
+        b == 5 ==> view_height(b) == 80,
+        b == 6 ==> view_height(b) == 96,
+        b == 7 ==> view_height(b) == 112,
+        b == 8 ==> view_height(b) == 128,
+        b == 9 ==> view_height(b) == 144,
+        b == 10 ==> view_height(b) == 168,
+        b == 11 ==> view_height(b) == 200,
+{
+    assert(view_height(3) == 48) by (compute_only);
+    assert(view_height(4) == 64) by (compute_only);
+    assert(view_height(5) == 80) by (compute_only);
+    assert(view_height(6) == 96) by (compute_only);
+    assert(view_height(7) == 112) by (compute_only);
+    assert(view_height(8) == 128) by (compute_only);
+    assert(view_height(9) == 144) by (compute_only);
+    assert(view_height(10) == 168) by (compute_only);
+}
+
+/// The view window always fits: it is centred horizontally inside 320
+/// columns, never overlaps the 32-row status bar when one is drawn
+/// (`blocks <= 10`), fits 200 rows at full screen, is at least 48×48, and its
+/// row count is a multiple of 8 so the border patches tile it exactly.
+///
+/// Models `view_size.rs::ViewWindow::new`; pinned on every `u8` input by
+/// `view_size::tests::every_setting_keeps_the_window_invariants`.
+proof fn lemma_view_window_fits(b: int)
+    requires
+        3 <= b <= 11,
+    ensures
+        48 <= view_scaled_width(b) <= 320,
+        48 <= view_height(b) <= 200,
+        view_scaled_width(b) % 32 == 0,
+        2 * ((320 - view_scaled_width(b)) / 2) + view_scaled_width(b) == 320,
+        b <= 10 ==> view_window_y(b) + view_height(b) <= 168,
+        b <= 10 ==> view_height(b) % 8 == 0,
+        view_window_y(b) + view_height(b) <= 200,
+        view_window_y(b) >= 0,
+{
+    lemma_view_height_table(b);
+}
+
+/// Low detail halves the rendered columns exactly: `scaledviewwidth` is
+/// even, so `(w >> 1) << 1 == w` and every on-screen pixel is covered by
+/// exactly one doubled column.
+proof fn lemma_view_window_low_detail_halves(b: int)
+    requires
+        3 <= b <= 11,
+    ensures
+        (view_scaled_width(b) / 2) * 2 == view_scaled_width(b),
+        view_scaled_width(b) / 2 >= 48,
+{
+}
+
+/// A bigger `screenblocks` never shrinks the window.
+proof fn lemma_view_window_monotone(b: int)
+    requires
+        3 <= b < 11,
+    ensures
+        view_scaled_width(b) <= view_scaled_width(b + 1),
+        view_height(b) <= view_height(b + 1),
+{
+    lemma_view_height_table(b);
+    lemma_view_height_table(b + 1);
+}
+
 } // verus!
