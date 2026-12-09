@@ -1391,9 +1391,10 @@ mod tests {
     fn mobj_kind_roundtrip() {
         // Enumerate over all valid discriminants and ensure they parse properly.
         // And also make sure we test out of bounds.
-        let count = u16::try_from(crate::mobjinfo::MOBJINFO.len()).expect("small table");
+        let count = u16::try_from(crate::tables::mobjinfo().len()).expect("small table");
         for disc in 0..count {
-            let kind = MobjKind::from_repr(disc).expect("every MOBJINFO index maps to a MobjKind");
+            let kind = MobjKind::from_repr(disc)
+                .expect("every crate::tables::mobjinfo() index maps to a MobjKind");
             let mut w = WriteCursor::new(2);
             write_mobj_kind(&mut w, kind);
             let mut r = ReadCursor::new(&w.buf);

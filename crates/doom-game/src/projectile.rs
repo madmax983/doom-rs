@@ -36,95 +36,21 @@ pub struct ProjectileInfo {
     pub flags: u32,
 }
 
-/// Standard projectile flags: missile + dropoff + no gravity + no blockmap.
-const MF_PROJECTILE: u32 =
-    flags::MF_MISSILE | flags::MF_DROPOFF | flags::MF_NOGRAVITY | flags::MF_NOBLOCKMAP;
-
 /// Return projectile template data for a given `MobjKind`, or `None` if the
-/// kind is not a projectile.
+/// kind is not a projectile (`MF_MISSILE` is not set in its `mobjinfo`).
+///
+/// Read from the live `mobjinfo[]`, so `DeHackEd` speed, size and damage
+/// changes apply. A missile's `speed` is fixed-point in vanilla.
 #[must_use]
-pub const fn projectile_info(kind: MobjKind) -> Option<ProjectileInfo> {
-    match kind {
-        MobjKind::Rocket => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(20),
-            radius: Fixed16_16::from_int(11),
-            height: Fixed16_16::from_int(8),
-            damage: 20,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::PlasmaBall => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(25),
-            radius: Fixed16_16::from_int(13),
-            height: Fixed16_16::from_int(8),
-            damage: 5,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::BfgBall => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(25),
-            radius: Fixed16_16::from_int(13),
-            height: Fixed16_16::from_int(8),
-            damage: 100,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::BfgExtra => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(25),
-            radius: Fixed16_16::from_int(6),
-            height: Fixed16_16::from_int(8),
-            damage: 15,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::ImpFireball => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(10),
-            radius: Fixed16_16::from_int(6),
-            height: Fixed16_16::from_int(8),
-            damage: 3,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::CacoFireball => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(10),
-            radius: Fixed16_16::from_int(6),
-            height: Fixed16_16::from_int(8),
-            damage: 5,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::BaronBall => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(15),
-            radius: Fixed16_16::from_int(6),
-            height: Fixed16_16::from_int(8),
-            damage: 8,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::ArachPlaz => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(25),
-            radius: Fixed16_16::from_int(13),
-            height: Fixed16_16::from_int(8),
-            damage: 5,
-            flags: MF_PROJECTILE,
-        }),
-        MobjKind::FatShot => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(20),
-            radius: Fixed16_16::from_int(6),
-            height: Fixed16_16::from_int(8),
-            damage: 8,
-            flags: MF_PROJECTILE,
-        }),
-        // MT_SPAWNSHOT: the Icon of Sin's spawn cube flies through walls.
-        MobjKind::BossCube => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(10),
-            radius: Fixed16_16::from_int(6),
-            height: Fixed16_16::from_int(32),
-            damage: 3,
-            flags: MF_PROJECTILE | flags::MF_NOCLIP,
-        }),
-        MobjKind::Tracer => Some(ProjectileInfo {
-            speed: Fixed16_16::from_int(10),
-            radius: Fixed16_16::from_int(11),
-            height: Fixed16_16::from_int(8),
-            damage: 10,
-            flags: MF_PROJECTILE,
-        }),
-        _ => None,
-    }
+pub fn projectile_info(kind: MobjKind) -> Option<ProjectileInfo> {
+    let info = crate::tables::mobjinfo().get(kind as usize)?;
+    (info.flags & flags::MF_MISSILE != 0).then_some(ProjectileInfo {
+        speed: Fixed16_16(info.speed),
+        radius: info.radius,
+        height: info.height,
+        damage: info.damage,
+        flags: info.flags,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -370,10 +296,10 @@ pub fn p_spawn_player_missile(
 mod tests {
     use super::*;
     use crate::mobj::{Mobj, StateNum, flags};
-    use crate::mobjinfo::MOBJINFO;
+
     use crate::player::PlayerState;
     use crate::state::GameState;
-    use crate::states::{STATES, ids};
+    use crate::states::ids;
     use doom_types::mobj_kind::MobjKind;
     use doom_types::{Bam, Fixed16_16};
 
@@ -420,6 +346,8 @@ mod tests {
         assert!(projectile_info(MobjKind::Demon).is_none());
         assert!(projectile_info(MobjKind::Trooper).is_none());
         assert!(projectile_info(MobjKind::Column).is_none());
+        // MT_EXTRABFG is a spawned flash, not an MF_MISSILE.
+        assert!(projectile_info(MobjKind::BfgExtra).is_none());
     }
 
     #[test]
@@ -427,7 +355,7 @@ mod tests {
         assert!(projectile_info(MobjKind::Rocket).is_some());
         assert!(projectile_info(MobjKind::PlasmaBall).is_some());
         assert!(projectile_info(MobjKind::BfgBall).is_some());
-        assert!(projectile_info(MobjKind::BfgExtra).is_some());
+        assert!(projectile_info(MobjKind::BossCube).is_some());
         assert!(projectile_info(MobjKind::ImpFireball).is_some());
         assert!(projectile_info(MobjKind::CacoFireball).is_some());
         assert!(projectile_info(MobjKind::BaronBall).is_some());
@@ -452,7 +380,7 @@ mod tests {
             MobjKind::Rocket,
             MobjKind::PlasmaBall,
             MobjKind::BfgBall,
-            MobjKind::BfgExtra,
+            MobjKind::BossCube,
             MobjKind::ImpFireball,
             MobjKind::CacoFireball,
             MobjKind::BaronBall,
@@ -509,7 +437,7 @@ mod tests {
         let proj_h = p_spawn_missile(&mut gs, source, target, MobjKind::ImpFireball)
             .expect("value must exist in test");
         let proj = gs.mobjslab.get(proj_h).expect("value must exist in test");
-        let info = &MOBJINFO[MobjKind::ImpFireball as usize];
+        let info = &crate::tables::mobjinfo()[MobjKind::ImpFireball as usize];
 
         assert_eq!(info.spawn_state, StateNum(ids::S_TBALL1));
         assert_eq!(proj.state, info.spawn_state);
@@ -518,7 +446,7 @@ mod tests {
         // = 1;`. So the spawned missile's tics is the spawnstate tics reduced by
         // 0..3, clamped to a minimum of 1 — never the raw spawnstate value plus
         // anything, and always at least 1.
-        let base = STATES[info.spawn_state.0 as usize].tics;
+        let base = crate::tables::states()[info.spawn_state.0 as usize].tics;
         assert!(
             proj.tics >= 1 && proj.tics <= base,
             "missile tics {} must be in [1, {base}] after P_CheckMissileSpawn's -= P_Random()&3",
@@ -663,11 +591,14 @@ mod tests {
         let proj_h = p_spawn_player_missile(&mut gs, source, MobjKind::Rocket, None)
             .expect("value must exist in test");
         let proj = gs.mobjslab.get(proj_h).expect("value must exist in test");
-        let info = &MOBJINFO[MobjKind::Rocket as usize];
+        let info = &crate::tables::mobjinfo()[MobjKind::Rocket as usize];
 
         assert_eq!(info.spawn_state, StateNum(ids::S_ROCKET));
         assert_eq!(proj.state, info.spawn_state);
-        assert_eq!(proj.tics, STATES[info.spawn_state.0 as usize].tics);
+        assert_eq!(
+            proj.tics,
+            crate::tables::states()[info.spawn_state.0 as usize].tics
+        );
     }
 
     // -----------------------------------------------------------------------

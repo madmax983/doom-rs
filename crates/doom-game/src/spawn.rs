@@ -8,11 +8,9 @@ use doom_map::Level;
 use doom_types::{Bam, Fixed16_16};
 
 use crate::mobj::{Mobj, MobjHandle, flags};
-use crate::mobjinfo::MOBJINFO;
 use crate::pickups::doomed_type_to_kind;
 use crate::player::PlayerState;
 use crate::state::GameState;
-use crate::states::STATES;
 use doom_types::mobj_kind::MobjKind;
 
 // ---------------------------------------------------------------------------
@@ -99,10 +97,10 @@ const fn spawn_angle_to_bam(degrees: u16) -> Bam {
 /// the table entry corresponding to `mo.kind`.
 pub(crate) fn apply_mobjinfo_defaults(mo: &mut Mobj) {
     let idx = mo.kind as usize;
-    if idx >= MOBJINFO.len() {
+    if idx >= crate::tables::mobjinfo().len() {
         return;
     }
-    let info = &MOBJINFO[idx];
+    let info = &crate::tables::mobjinfo()[idx];
     mo.health = info.spawn_health;
     mo.radius = info.radius;
     mo.height = info.height;
@@ -113,8 +111,8 @@ pub(crate) fn apply_mobjinfo_defaults(mo: &mut Mobj) {
     // Set initial state and tics from the spawn state.
     mo.state = info.spawn_state;
     let state_idx = info.spawn_state.0 as usize;
-    if state_idx < STATES.len() {
-        mo.tics = STATES[state_idx].tics;
+    if state_idx < crate::tables::states().len() {
+        mo.tics = crate::tables::states()[state_idx].tics;
     }
 }
 
@@ -276,7 +274,7 @@ pub fn spawn_level_things(
         let Some(kind) = crate::mobjinfo::kind_for_doomednum(ttype) else {
             continue;
         };
-        let info = &MOBJINFO[kind as usize];
+        let info = &crate::tables::mobjinfo()[kind as usize];
 
         // Vanilla: don't spawn keycards and players in deathmatch.
         if game_mode == GameMode::Deathmatch && info.flags & flags::MF_NOTDMATCH != 0 {
@@ -405,7 +403,7 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
     };
     let kind = k;
 
-    let spawn_radius = MOBJINFO[kind as usize].radius;
+    let spawn_radius = crate::tables::mobjinfo()[kind as usize].radius;
     let spawn_blocked = gs.mobjslab.iter_handles().any(|other| {
         if other == handle {
             return false;
@@ -434,7 +432,7 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
     // Spawn teleport fog at the corpse location.
     let mut fog_corpse = Mobj::new(MobjKind::SpawnFire, corpse_x, corpse_y, Bam::ZERO);
     fog_corpse.state = crate::mobj::StateNum(crate::states::ids::S_TFOG);
-    if let Some(entry) = STATES.get(crate::states::ids::S_TFOG as usize) {
+    if let Some(entry) = crate::tables::states().get(crate::states::ids::S_TFOG as usize) {
         fog_corpse.tics = entry.tics;
     }
     fog_corpse.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
@@ -446,7 +444,7 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
     // Spawn teleport fog at the original spawn point.
     let mut fog_spawn = Mobj::new(MobjKind::SpawnFire, spawn_x, spawn_y, Bam::ZERO);
     fog_spawn.state = crate::mobj::StateNum(crate::states::ids::S_TFOG);
-    if let Some(entry) = STATES.get(crate::states::ids::S_TFOG as usize) {
+    if let Some(entry) = crate::tables::states().get(crate::states::ids::S_TFOG as usize) {
         fog_spawn.tics = entry.tics;
     }
     fog_spawn.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
@@ -1490,7 +1488,7 @@ mod tests {
             })
             .expect("value must exist in test");
         let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        let expected_state = MOBJINFO[MobjKind::Trooper as usize].spawn_state;
+        let expected_state = crate::tables::mobjinfo()[MobjKind::Trooper as usize].spawn_state;
         assert_eq!(mo.state, expected_state);
     }
 

@@ -60,7 +60,7 @@ pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
     if kind == MobjKind::Player {
         return Some(1);
     }
-    u16::try_from(crate::mobjinfo::MOBJINFO[kind as usize].doomednum).ok()
+    u16::try_from(crate::tables::mobjinfo()[kind as usize].doomednum).ok()
 }
 
 // ---------------------------------------------------------------------------

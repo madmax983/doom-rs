@@ -16,7 +16,7 @@ use doom_types::{Bam, FIXED_ONE, Fixed16_16};
 
 use crate::mobj::{MobjHandle, StateNum, flags};
 use crate::state::GameState;
-use crate::states::{STATES, ids};
+use crate::states::ids;
 
 /// Maximum hitscan range in map units.
 pub const MISSILERANGE: Fixed16_16 = Fixed16_16(2048 << 16);
@@ -200,7 +200,7 @@ pub fn damage_mobj_source(
             let Some(mo) = gs.mobjslab.get(target) else {
                 return;
             };
-            let info = &crate::mobjinfo::MOBJINFO[mo.kind as usize];
+            let info = &crate::tables::mobjinfo()[mo.kind as usize];
             (mo.x, mo.y, mo.z, mo.flags, info.mass, mo.health)
         };
 
@@ -369,7 +369,7 @@ pub fn damage_mobj_source(
         // The xdeath chain runs A_XScream (sfx_slop, NO P_Random) instead of
         // A_Scream, so a gibbed monster advances the RNG one draw less than a
         // normally-killed one.
-        let info = &crate::mobjinfo::MOBJINFO[kind as usize];
+        let info = &crate::tables::mobjinfo()[kind as usize];
         let death_sn = if new_health < -info.spawn_health && info.xdeath_state != StateNum::NULL {
             info.xdeath_state
         } else {
@@ -445,7 +445,7 @@ pub fn damage_mobj_source(
             let Some(mo) = gs.mobjslab.get(target) else {
                 return;
             };
-            let info = &crate::mobjinfo::MOBJINFO[mo.kind as usize];
+            let info = &crate::tables::mobjinfo()[mo.kind as usize];
             (
                 info.pain_state,
                 info.pain_chance,
@@ -493,7 +493,7 @@ pub fn damage_mobj_source(
                 .is_some_and(|s| s.kind == MobjKind::ArchVile);
             let tgt_is_vile = tgt_kind == MobjKind::ArchVile;
             if (threshold == 0 || tgt_is_vile) && !src_is_vile {
-                let info = &crate::mobjinfo::MOBJINFO[tgt_kind as usize];
+                let info = &crate::tables::mobjinfo()[tgt_kind as usize];
                 let see_state = info.see_state;
                 let enter_see = cur_state == info.spawn_state && see_state != StateNum::NULL;
                 if let Some(mo) = gs.mobjslab.get_mut(target) {
@@ -501,7 +501,7 @@ pub fn damage_mobj_source(
                     mo.threshold = 100;
                     if enter_see {
                         mo.state = see_state;
-                        mo.tics = crate::states::STATES[see_state.0 as usize].tics;
+                        mo.tics = crate::tables::states()[see_state.0 as usize].tics;
                     }
                 }
             }
@@ -839,7 +839,7 @@ pub(crate) fn p_spawn_puff(
     // Don't make punches spark on the wall.
     if attackrange == MELEERANGE.raw() {
         let sn = StateNum(ids::S_PUFF3);
-        let tics = STATES[ids::S_PUFF3 as usize].tics;
+        let tics = crate::tables::states()[ids::S_PUFF3 as usize].tics;
         if let Some(mo) = gs.mobjslab.get_mut(h) {
             mo.state = sn;
             mo.tics = tics;
@@ -874,7 +874,7 @@ fn p_spawn_blood(gs: &mut GameState, level: Option<&Level>, x: i32, y: i32, z: i
 }
 
 fn set_mobj_state_raw(gs: &mut GameState, h: MobjHandle, state: u16) {
-    let tics = STATES[state as usize].tics;
+    let tics = crate::tables::states()[state as usize].tics;
     if let Some(mo) = gs.mobjslab.get_mut(h) {
         mo.state = StateNum(state);
         mo.tics = tics;
@@ -1362,11 +1362,9 @@ mod tests {
     }
 
     fn spawn_trooper(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
-        use crate::mobjinfo::MOBJINFO;
-        use crate::states::STATES;
         use doom_types::mobj_kind::MobjKind;
         let kind = MobjKind::Trooper;
-        let spawn_sn = MOBJINFO[kind as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[kind as usize].spawn_state;
         let mut mo = Mobj::new(
             kind,
             Fixed16_16::from_int(x),
@@ -1376,7 +1374,7 @@ mod tests {
         mo.health = 20;
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
         mo.state = spawn_sn;
-        mo.tics = STATES[spawn_sn.0 as usize].tics;
+        mo.tics = crate::tables::states()[spawn_sn.0 as usize].tics;
         gs.mobjslab.alloc(mo)
     }
 
@@ -1542,7 +1540,7 @@ mod tests {
             .get(trooper)
             .expect("value must exist in test")
             .state;
-        let see_state = crate::mobjinfo::MOBJINFO[MobjKind::Trooper as usize].see_state;
+        let see_state = crate::tables::mobjinfo()[MobjKind::Trooper as usize].see_state;
 
         gs.rng.set_index(3); // 220 >= trooper pain chance, so no pain-state detour.
         damage_mobj(&mut gs, trooper, player, 5);
@@ -1586,7 +1584,7 @@ mod tests {
 
         // Find an RNG index whose next byte is < the trooper's pain chance so
         // the pain roll succeeds.
-        let pain_chance = crate::mobjinfo::MOBJINFO[MobjKind::Trooper as usize].pain_chance;
+        let pain_chance = crate::tables::mobjinfo()[MobjKind::Trooper as usize].pain_chance;
         for idx in 0..=255u32 {
             gs.rng.set_index(idx);
             if i32::from(gs.rng.clone().next_byte()) < pain_chance {
@@ -1608,7 +1606,7 @@ mod tests {
         let mut gs = make_game_state();
         let trooper = spawn_trooper(&mut gs, 100, 0);
         let player = gs.player.handle;
-        let info = &crate::mobjinfo::MOBJINFO[MobjKind::Trooper as usize];
+        let info = &crate::tables::mobjinfo()[MobjKind::Trooper as usize];
         let spawn_state = info.spawn_state;
         let pain_state = info.pain_state;
         let see_state = info.see_state;
@@ -1617,7 +1615,7 @@ mod tests {
         let mut pain_tics = 0usize;
         let mut sn = pain_state;
         while sn != see_state {
-            let st = &crate::states::STATES[sn.0 as usize];
+            let st = &crate::tables::states()[sn.0 as usize];
             pain_tics += usize::try_from(st.tics).expect("pain frames have finite tics");
             sn = st.next_state;
         }
@@ -2002,11 +2000,9 @@ mod tests {
 
     /// Spawn a Wolf SS (kind 17): vanilla `painchance=170`, `painstate=S_SSWV_PAIN`.
     fn spawn_wolfss(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
-        use crate::mobjinfo::MOBJINFO;
-        use crate::states::STATES;
         use doom_types::mobj_kind::MobjKind;
         let kind = MobjKind::WolfSS;
-        let spawn_sn = MOBJINFO[kind as usize].spawn_state;
+        let spawn_sn = crate::tables::mobjinfo()[kind as usize].spawn_state;
         let mut mo = Mobj::new(
             kind,
             Fixed16_16::from_int(x),
@@ -2016,7 +2012,7 @@ mod tests {
         mo.health = 50;
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
         mo.state = spawn_sn;
-        mo.tics = STATES[spawn_sn.0 as usize].tics;
+        mo.tics = crate::tables::states()[spawn_sn.0 as usize].tics;
         gs.mobjslab.alloc(mo)
     }
 

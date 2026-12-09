@@ -40,13 +40,13 @@ use clap::{Parser, ValueEnum};
 use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
 use doom_game::FaceState;
 use doom_game::LockedDoorColor;
+use doom_game::STATES;
 use doom_game::cheats as game_cheats;
 use doom_game::dehacked::DehPatch;
 use doom_game::{
     AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen, init_conveyors,
     init_scrolling_walls, init_sector_lights, spawn_level_things,
 };
-use doom_game::{MOBJINFO, STATES};
 use doom_map::Level;
 use doom_renderer::IDENTITY_COLORMAP;
 use doom_renderer::{
@@ -150,9 +150,11 @@ struct Args {
     #[arg(long)]
     timedemo: Option<std::path::PathBuf>,
 
-    /// Path to `DeHackEd` (.deh) patch file to apply.
-    #[arg(long)]
-    deh: Option<String>,
+    /// `DeHackEd` (.deh / .bex) patch files to apply, in order (vanilla
+    /// `-deh`). They patch the info tables before anything spawns, so they
+    /// apply to demos too.
+    #[arg(long, num_args = 1..)]
+    deh: Vec<std::path::PathBuf>,
 
     /// Disable monster spawning (vanilla `-nomonsters`). Defaults off.
     // note: parsed-but-not-yet-applied — doom-rs has no `nomonsters` sink in
@@ -1847,7 +1849,7 @@ impl DoomApp for DoomGame {
                     // shooter and spawn spots).
                     .filter(|mo| mo.flags & doom_game::mobj::flags::MF_NOSECTOR == 0)
                     .filter_map(|mo| {
-                        let state_entry = doom_game::STATES.get(mo.state.0 as usize);
+                        let state_entry = doom_game::tables::states().get(mo.state.0 as usize);
                         let (sprite, frame) = state_entry
                             .map_or((doom_game::states::sprite_names::SPR_NONE, 0), |s| {
                                 (s.sprite, s.frame)
@@ -2266,7 +2268,7 @@ fn psprite_patch_name(state: doom_game::StateNum) -> Option<[u8; 8]> {
         return None;
     }
 
-    let entry = STATES.get(state.0 as usize)?;
+    let entry = doom_game::tables::states().get(state.0 as usize)?;
     if entry.sprite == doom_game::sprite_names::SPR_NONE {
         return None;
     }
@@ -2675,7 +2677,7 @@ fn dump_actors_for_tic(out: &mut String, tic: usize, gs: &doom_game::GameState) 
         // Derive sprite/frame from the actor's current state (vanilla sets
         // mobj->sprite/frame from the state on every P_SetMobjState).
         let (sprite, frame) =
-            doom_game::states::STATES
+            doom_game::tables::states()
                 .get(mo.state.0 as usize)
                 .map_or(("NONE", 0), |st| {
                     let name = doom_game::states::sprite_names::SPRITE_NAMES
@@ -3048,11 +3050,61 @@ fn run_verify_demo(
     Ok(())
 }
 
+/// Parse and apply the `-deh` patches in order, then install the patched info
+/// tables. Prints what was applied, Chocolate Doom style warnings for skipped
+/// lines, and the sections doom-rs cannot apply yet.
+fn install_dehacked(paths: &[std::path::PathBuf]) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut tables = doom_game::tables::InfoTables::vanilla();
+    for path in paths {
+        let summary = apply_dehacked_file(path, &mut tables)?;
+        println!("{summary}");
+    }
+    doom_game::tables::install(tables).context("DeHackEd: could not install the patched tables")
+}
+
+/// Apply one `.deh` file to `tables` and describe the result in one line.
+/// Skipped lines and not-yet-supported sections go to stderr.
+fn apply_dehacked_file(
+    path: &std::path::Path,
+    tables: &mut doom_game::tables::InfoTables,
+) -> Result<String> {
+    let bytes = std::fs::read(path)
+        .with_context(|| format!("Failed to read DeHackEd file: {}", path.display()))?;
+    // Patches are DOS-era 8-bit text; read them byte-for-char.
+    let text: String = bytes.iter().map(|&b| char::from(b)).collect();
+    let patch = DehPatch::parse(&text)
+        .with_context(|| format!("DeHackEd parse error in {}", path.display()))?;
+    for warning in &patch.warnings {
+        eprintln!("DeHackEd {}: {warning}", path.display());
+    }
+    let report = patch
+        .apply(tables)
+        .with_context(|| format!("DeHackEd apply error in {}", path.display()))?;
+    for (section, count) in &report.not_applied {
+        eprintln!(
+            "DeHackEd {}: {count} {section} change(s) not applied (not supported yet)",
+            path.display()
+        );
+    }
+    Ok(format!(
+        "DeHackEd: applied {} change(s) from {}",
+        report.applied,
+        path.display()
+    ))
+}
+
 fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     // Initialize trig tables (required for sin/cos in the game simulation).
     // SAFETY: called exactly once at startup, single-threaded, before any
     // Bam::sin() or Bam::cos() calls.
     doom_types::Bam::init_trig_tables();
+
+    // Vanilla D_DoomMain loads `-deh` patches before any level, demo or
+    // net game starts, so every later spawn sees the patched tables.
+    install_dehacked(&args.deh)?;
 
     let compat = args.compat;
 
@@ -3618,35 +3670,6 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         .unwrap_or(Skill::Medium);
     spawn_level_things(&mut gs, &level, skill, doom_game::GameMode::SinglePlayer);
 
-    // Apply DeHackEd patch if one was specified.
-    if let Some(ref deh_path) = args.deh {
-        let contents = std::fs::read_to_string(deh_path)
-            .with_context(|| format!("Failed to read DeHackEd file: {deh_path}"))?;
-        let patch =
-            DehPatch::parse(&contents).map_err(|e| anyhow::anyhow!("DeHackEd parse error: {e}"))?;
-        let mut mobjinfo_vec: Vec<_> = MOBJINFO.to_vec();
-        let mut states_vec: Vec<_> = STATES.to_vec();
-        let count = patch
-            .apply(&mut mobjinfo_vec, &mut states_vec)
-            .map_err(|e| anyhow::anyhow!("DeHackEd apply error: {e}"))?;
-        use crossterm::style::Stylize;
-        if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
-            println!(
-                "{} {} applied {} modification(s) from {}",
-                "⚙️".green(),
-                "DeHackEd:".green().bold(),
-                count.to_string().cyan(),
-                deh_path.as_str().yellow()
-            );
-        } else {
-            println!(
-                "DeHackEd: applied {} modification(s) from {}",
-                count,
-                deh_path.as_str()
-            );
-        }
-    }
-
     // Load flat texture cache (floor/ceiling textures between F_START and F_END).
     let flat_cache = FlatCache::load_from_stack_with_profile(&wad_stack, compat);
     let flat_cache = if flat_cache.is_empty() {
@@ -4063,6 +4086,7 @@ struct CliOverrides {
 /// exactly, so a value that merely looks like a flag is not mis-translated.
 const VANILLA_FLAGS: &[&str] = &[
     "-file",
+    "-deh",
     "-warp",
     "-episode",
     "-skill",
@@ -4204,6 +4228,15 @@ fn translate_vanilla_args(argv: Vec<String>, is_commercial: bool) -> Vec<String>
                 i += 1;
                 while is_value(&argv, i) {
                     out.push("--pwad".to_string());
+                    out.push(argv[i].clone());
+                    i += 1;
+                }
+            }
+            "-deh" => {
+                // Consume all following non-dash tokens as patch files.
+                i += 1;
+                while is_value(&argv, i) {
+                    out.push("--deh".to_string());
                     out.push(argv[i].clone());
                     i += 1;
                 }
@@ -5825,7 +5858,7 @@ mod tests {
         );
         imp.health = 60;
         imp.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
-        imp.state = doom_game::MOBJINFO[MobjKind::Imp as usize].spawn_state;
+        imp.state = doom_game::tables::mobjinfo()[MobjKind::Imp as usize].spawn_state;
         imp.tics = 10;
         imp.threshold = 60;
         imp.reactiontime = 18;
@@ -6619,7 +6652,28 @@ mod tests {
             Args::try_parse_from(["doom-app", "--wad", "doom1.wad", "--deh", "my_patch.deh"]);
         assert!(args.is_ok(), "args with --deh must parse successfully");
         let args = args.expect("args parse must succeed");
-        assert_eq!(args.deh.as_deref(), Some("my_patch.deh"));
+        assert_eq!(args.deh, vec![std::path::PathBuf::from("my_patch.deh")]);
+
+        let args =
+            Args::try_parse_from(["doom-app", "--wad", "doom1.wad", "--deh", "a.deh", "b.bex"])
+                .expect("several patches must parse");
+        assert_eq!(
+            args.deh,
+            vec![
+                std::path::PathBuf::from("a.deh"),
+                std::path::PathBuf::from("b.bex")
+            ]
+        );
+    }
+
+    #[test]
+    fn vanilla_deh_flag_takes_every_following_file() {
+        let out =
+            translate_vanilla_args(sv(&["doom-app", "-deh", "a.deh", "b.deh", "-fast"]), false);
+        assert_eq!(
+            out[..5],
+            sv(&["doom-app", "--deh", "a.deh", "--deh", "b.deh"])[..]
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -7012,27 +7066,51 @@ mod tests {
 
     #[test]
     fn dehacked_file_not_found() {
-        let result = std::fs::read_to_string("nonexistent_patch.deh");
-        assert!(
-            result.is_err(),
-            "reading a nonexistent .deh file must return an error"
-        );
+        let mut tables = doom_game::tables::InfoTables::vanilla();
+        let err = apply_dehacked_file(std::path::Path::new("nonexistent_patch.deh"), &mut tables)
+            .expect_err("a missing patch file must be an error");
+        assert!(format!("{err:#}").contains("nonexistent_patch.deh"));
     }
 
     // -----------------------------------------------------------------------
-    // Test 28: DeHackEd parse succeeds on valid patch text
+    // Test 28: a DeHackEd file is parsed, applied and summarized
     // -----------------------------------------------------------------------
 
     #[test]
-    fn dehacked_parse_valid_patch() {
-        use doom_game::dehacked::DehPatch;
+    fn dehacked_file_applies_to_tables() {
+        let dir = std::env::temp_dir().join(format!("doom-rs-deh-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("zombie.deh");
+        // Byte 0xE9 is not UTF-8 on its own; patches are 8-bit text.
+        std::fs::write(
+            &path,
+            b"Patch File for DeHackEd v3.0\n# caf\xe9\n\nThing 2\nHit points = 200\n\nMisc 0\nMax Health = 300\n",
+        )
+        .expect("write patch");
+        let mut tables = doom_game::tables::InfoTables::vanilla();
+        let summary = apply_dehacked_file(&path, &mut tables).expect("patch applies");
+        assert!(
+            summary.starts_with("DeHackEd: applied 1 change(s) from "),
+            "{summary}"
+        );
+        assert_eq!(
+            tables.mobjinfo[doom_types::mobj_kind::MobjKind::Trooper as usize].spawn_health,
+            200
+        );
 
-        let patch_text = "Thing 1\nHit points = 200\n";
-        let patch = DehPatch::parse(patch_text);
-        assert!(patch.is_ok(), "DehPatch::parse must succeed on valid input");
-        let patch = patch.expect("patch must parse");
-        assert_eq!(patch.things.len(), 1);
-        assert_eq!(patch.things[0].hit_points, Some(200));
+        std::fs::write(&path, b"Frame 1\nNext frame = 5000\n").expect("write patch");
+        let err = apply_dehacked_file(&path, &mut tables).expect_err("bad value");
+        assert!(format!("{err:#}").contains("apply error"));
+
+        std::fs::write(&path, b"Thing 500\n").expect("write patch");
+        let err = apply_dehacked_file(&path, &mut tables).expect_err("bad header");
+        assert!(format!("{err:#}").contains("parse error"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_deh_files_installs_nothing() {
+        assert!(install_dehacked(&[]).is_ok());
     }
 
     // -----------------------------------------------------------------------
@@ -7044,7 +7122,7 @@ mod tests {
         let args = Args::try_parse_from(["doom-app", "--wad", "doom1.wad"]);
         assert!(args.is_ok());
         let args = args.expect("args parse must succeed");
-        assert!(args.deh.is_none(), "--deh must default to None");
+        assert!(args.deh.is_empty(), "--deh must default to no patches");
     }
 
     // -----------------------------------------------------------------------

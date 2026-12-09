@@ -96,7 +96,7 @@ impl MobjInfo {
 /// RNG draws.
 #[must_use]
 pub fn reactiontime(kind: MobjKind) -> i32 {
-    MOBJINFO[kind as usize].reaction_time
+    crate::tables::mobjinfo()[kind as usize].reaction_time
 }
 
 /// Look up the `MobjKind` placed by a map `THINGS` type number, scanning
@@ -104,7 +104,9 @@ pub fn reactiontime(kind: MobjKind) -> i32 {
 #[must_use]
 pub fn kind_for_doomednum(doomednum: u16) -> Option<MobjKind> {
     let n = i32::from(doomednum);
-    let index = MOBJINFO.iter().position(|info| info.doomednum == n)?;
+    let index = crate::tables::mobjinfo()
+        .iter()
+        .position(|info| info.doomednum == n)?;
     u16::try_from(index).ok().and_then(MobjKind::from_repr)
 }
 

@@ -528,7 +528,9 @@ impl CastState {
 }
 
 fn state_tics(state: u16) -> i16 {
-    STATES.get(usize::from(state)).map_or(-1, |s| s.tics)
+    crate::tables::states()
+        .get(usize::from(state))
+        .map_or(-1, |s| s.tics)
 }
 
 fn state_next(state: u16) -> u16 {

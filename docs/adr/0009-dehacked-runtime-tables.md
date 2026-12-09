@@ -1,0 +1,68 @@
+# ADR 0009: Write-Once Runtime Info Tables for `DeHackEd`
+
+**Date:** 2026-12-09
+**Status:** Accepted
+
+## Context
+
+`DeHackEd` patches edit vanilla's info tables (`states[]`, `mobjinfo[]`,
+`weaponinfo[]`, the ammo tables and a handful of misc constants) by index, at
+startup, before any level loads. doom-rs had a `--deh` flag and a parser, but
+three things kept patches from ever taking effect:
+
+1. The tables were not vanilla-numbered. M12a and M12b made `states[]` the 967
+   vanilla states and `MobjKind` the 137 vanilla `mobjtype_t` numbers, so
+   `Frame N` and `Thing N` now name the right entry.
+2. The tables were `static` data. The app applied the patch to throwaway
+   copies, and the playsim and renderer kept reading the originals.
+3. The parser used non-vanilla keys and units (`Radius` and `Damage` instead
+   of `Width` and `Missile damage`, `Width` shifted left by 16, no `Pointer`
+   section, no fullbright mapping for `Sprite subnumber`).
+
+## Decision
+
+1. **One write-once table, read through accessors.** `doom_game::tables` holds
+   an `InfoTables` (owned copies of `states[]` and `mobjinfo[]`) in a
+   `OnceLock`. The app builds it from `InfoTables::vanilla()`, applies every
+   `-deh` file in order, validates it and calls `tables::install` before the
+   first spawn. Every reader in doom-game, doom-renderer and doom-app goes
+   through `tables::states()` / `tables::mobjinfo()`, which fall back to the
+   vanilla statics when nothing is installed.
+
+   We chose a process-wide `OnceLock` over threading the tables through
+   `GameState` because the readers include the renderer and sprite lookup,
+   which never see a `GameState`. A patch is fixed for the life of the process
+   in vanilla too. The cost is that a test that installs must run in its own
+   process (`tests/dehacked_install.rs`), and unit tests always see vanilla.
+
+2. **Validate before install.** `InfoTables::validate` checks the vanilla
+   lengths and that every state, sprite and code-pointer reference is in
+   range, so readers can keep indexing without new bounds checks.
+   `DehPatch::apply` rejects out-of-range values with `DehError::BadValue`
+   before they reach the table.
+
+3. **Parse like Chocolate Doom, apply in file order.** The parser records every
+   assignment as a `DehOp` in file order and `apply` replays them, so a later
+   assignment wins as in vanilla. Keys are vanilla's, matched without regard
+   to case. Values are read with C `atoi` semantics and stored in raw vanilla
+   units. `Pointer K (Frame N)` copies the original pointer of state K from
+   the vanilla table, as vanilla's `codeptrs[]` snapshot does. Unknown keys
+   and sections are warnings, and bad headers are errors, as in Chocolate
+   Doom. BEX `[CODEPTR]` and `[STRINGS]` are understood as well.
+
+4. **Sections without a table are reported, not dropped.** Weapon, Ammo,
+   Misc, Text, Cheat and `[STRINGS]` are parsed into ops. Until their tables
+   exist, `apply` counts them in `ApplyReport::not_applied`, and the app
+   prints one line per section saying so.
+
+## Consequences
+
+- A patch now changes the game. A no-op patch leaves DEMO1 byte-identical,
+  and giving zombiemen 1000 HP makes DEMO1 diverge, which shows the patch
+  reaches the playsim.
+- `-deh` takes several files, and vanilla's single-dash form works.
+- Missile stats (`projectile_info`) now come from the live `mobjinfo[]`
+  instead of a separate hand-written table.
+- Follow-ups: weapon, ammo and misc tables (so those sections apply), a
+  string table with sprite and sound name replacement (so `Text` applies),
+  and monster sounds read from `mobjinfo` sound fields.

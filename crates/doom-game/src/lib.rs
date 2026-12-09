@@ -54,6 +54,7 @@ pub mod stats;
 #[cfg(feature = "style_meter")]
 pub mod style;
 pub mod switch;
+pub mod tables;
 mod tantoangle;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
@@ -76,9 +77,7 @@ pub use automap::{
 };
 pub use cheats::{CheatBuffer, CheatCode, apply_cheat, cheat_message, check_cheats};
 pub use combat::{MELEERANGE, MISSILERANGE, damage_mobj, p_line_attack, p_radius_attack};
-pub use dehacked::{
-    AmmoPatch, DehError, DehPatch, FramePatch, MiscPatch, TextReplacement, ThingPatch, WeaponPatch,
-};
+pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
 pub use face::{FaceDir, FaceKind, FaceState, face_patch_name, health_tier};
 pub use intermission::{IntermissionStats, par_time};
 pub use linedef_dispatch::{

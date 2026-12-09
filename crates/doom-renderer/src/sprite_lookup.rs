@@ -3,7 +3,7 @@
 //! Resolves an actor's current `MobjStateEntry` (sprite index + frame + fullbright)
 //! into a concrete WAD sprite lump name, rotation, and rendering flags.
 //!
-//! This module bridges the game-logic state table (`doom_game::states::STATES`)
+//! This module bridges the game-logic state table (`doom_game::tables::states()`)
 //! and the renderer's sprite cache, replacing the old DoomEd-type-based lookup
 //! with a state-driven approach that correctly handles animation frames and
 //! the fullbright flag.
@@ -293,7 +293,7 @@ const fn mirror_rotation_lookup(rotation: u8) -> Option<u8> {
 mod tests {
     use super::*;
     use doom_game::mobj::MobjStateEntry;
-    use doom_game::states::{STATES, ids, sprite_names};
+    use doom_game::states::{ids, sprite_names};
 
     // ======================================================================
     // resolve_sprite tests
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn resolve_trooper_idle_to_spr_poss_frame_a() {
-        let state = &STATES[ids::S_POSS_STND as usize];
+        let state = &doom_game::tables::states()[ids::S_POSS_STND as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "POSS");
         assert_eq!(resolved.frame, 0); // frame A
@@ -310,14 +310,14 @@ mod tests {
 
     #[test]
     fn resolve_imp_chase_to_spr_troo() {
-        let state = &STATES[ids::S_TROO_RUN1 as usize];
+        let state = &doom_game::tables::states()[ids::S_TROO_RUN1 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "TROO");
     }
 
     #[test]
     fn resolve_returns_none_for_spr_none() {
-        let state = &STATES[ids::S_NULL as usize];
+        let state = &doom_game::tables::states()[ids::S_NULL as usize];
         // S_NULL has sprite = SPR_NONE (0xFFFF)
         assert!(resolve_sprite(state, 0, 0).is_none());
     }
@@ -325,7 +325,7 @@ mod tests {
     #[test]
     fn resolve_fullbright_on_projectile_explosion() {
         // Imp fireball fly state (S_TBALL1) has FB bit set.
-        let state = &STATES[ids::S_TBALL1 as usize];
+        let state = &doom_game::tables::states()[ids::S_TBALL1 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert!(resolved.fullbright, "fireball should be fullbright");
         assert_eq!(resolved.sprite_name, "BAL1");
@@ -334,16 +334,16 @@ mod tests {
     #[test]
     fn resolve_frame_masked_correctly() {
         // Imp fireball frame is 0 | FB = 0x80. After masking, frame should be 0.
-        let state = &STATES[ids::S_TBALL1 as usize];
+        let state = &doom_game::tables::states()[ids::S_TBALL1 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.frame, 0, "frame should be masked to 0 (A)");
     }
 
     #[test]
     fn resolve_different_states_produce_different_frames() {
-        let run1 = &STATES[ids::S_POSS_RUN1 as usize];
+        let run1 = &doom_game::tables::states()[ids::S_POSS_RUN1 as usize];
         // Vanilla shows each walk frame twice: RUN1/RUN2 are A, RUN3 is B.
-        let run3 = &STATES[ids::S_POSS_RUN3 as usize];
+        let run3 = &doom_game::tables::states()[ids::S_POSS_RUN3 as usize];
         let r1 = resolve_sprite(run1, 0, 0).expect("run1");
         let r2 = resolve_sprite(run3, 0, 0).expect("run3");
         assert_eq!(r1.sprite_name, r2.sprite_name); // both POSS
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn resolve_sergeant_idle() {
-        let state = &STATES[ids::S_SPOS_STND as usize];
+        let state = &doom_game::tables::states()[ids::S_SPOS_STND as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "SPOS");
         assert_eq!(resolved.frame, 0);
@@ -363,28 +363,28 @@ mod tests {
 
     #[test]
     fn resolve_demon_chase() {
-        let state = &STATES[ids::S_SARG_RUN1 as usize];
+        let state = &doom_game::tables::states()[ids::S_SARG_RUN1 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "SARG");
     }
 
     #[test]
     fn resolve_cacodemon_idle() {
-        let state = &STATES[ids::S_HEAD_STND as usize];
+        let state = &doom_game::tables::states()[ids::S_HEAD_STND as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "HEAD");
     }
 
     #[test]
     fn resolve_baron_idle() {
-        let state = &STATES[ids::S_BOSS_STND as usize];
+        let state = &doom_game::tables::states()[ids::S_BOSS_STND as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "BOSS");
     }
 
     #[test]
     fn resolve_cyberdemon_idle() {
-        let state = &STATES[ids::S_CYBER_STND as usize];
+        let state = &doom_game::tables::states()[ids::S_CYBER_STND as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "CYBR");
     }
@@ -663,7 +663,7 @@ mod tests {
             ids::S_BOS2_STND,
         ];
         for &sid in spawn_states {
-            let state = &STATES[sid as usize];
+            let state = &doom_game::tables::states()[sid as usize];
             assert!(
                 (state.sprite as usize) < sprite_names::SPRITE_COUNT,
                 "state {sid} has sprite index {} which exceeds SPRITE_COUNT ({})",
@@ -693,7 +693,7 @@ mod tests {
             ids::S_FATSHOT1,
         ];
         for &sid in projectile_states {
-            let state = &STATES[sid as usize];
+            let state = &doom_game::tables::states()[sid as usize];
             assert!(
                 (state.sprite as usize) < sprite_names::SPRITE_COUNT,
                 "projectile state {sid} has invalid sprite index {}",
@@ -716,7 +716,7 @@ mod tests {
             ids::S_SAW,
         ];
         for &sid in weapon_states {
-            let state = &STATES[sid as usize];
+            let state = &doom_game::tables::states()[sid as usize];
             assert!(
                 (state.sprite as usize) < sprite_names::SPRITE_COUNT,
                 "weapon state {sid} has invalid sprite index {}",
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn no_non_null_state_exceeds_sprite_count_except_spr_none() {
-        for (i, state) in STATES.iter().enumerate() {
+        for (i, state) in doom_game::tables::states().iter().enumerate() {
             if state.sprite != sprite_names::SPR_NONE {
                 assert!(
                     (state.sprite as usize) < sprite_names::SPRITE_COUNT,
@@ -741,7 +741,7 @@ mod tests {
 
     #[test]
     fn s_null_has_spr_none() {
-        let state = &STATES[ids::S_NULL as usize];
+        let state = &doom_game::tables::states()[ids::S_NULL as usize];
         assert_eq!(
             state.sprite,
             sprite_names::SPR_NONE,
@@ -876,7 +876,7 @@ mod tests {
     #[test]
     fn resolve_lost_soul_is_fullbright() {
         // Lost Soul states have FB bit set.
-        let state = &STATES[ids::S_SKULL_STND as usize];
+        let state = &doom_game::tables::states()[ids::S_SKULL_STND as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "SKUL");
         assert!(resolved.fullbright, "Lost Soul should be fullbright");
@@ -884,7 +884,7 @@ mod tests {
 
     #[test]
     fn resolve_bullet_puff_first_frame_is_fullbright() {
-        let state = &STATES[ids::S_PUFF1 as usize];
+        let state = &doom_game::tables::states()[ids::S_PUFF1 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "PUFF");
         assert!(resolved.fullbright, "first puff frame should be fullbright");
@@ -892,7 +892,7 @@ mod tests {
 
     #[test]
     fn resolve_bullet_puff_second_frame_not_fullbright() {
-        let state = &STATES[ids::S_PUFF2 as usize];
+        let state = &doom_game::tables::states()[ids::S_PUFF2 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "PUFF");
         assert!(
@@ -903,7 +903,7 @@ mod tests {
 
     #[test]
     fn resolve_rocket_fly_state() {
-        let state = &STATES[ids::S_ROCKET as usize];
+        let state = &doom_game::tables::states()[ids::S_ROCKET as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "MISL");
         assert!(resolved.fullbright);
@@ -912,7 +912,7 @@ mod tests {
 
     #[test]
     fn resolve_plasma_ball_fly_state() {
-        let state = &STATES[ids::S_PLASBALL as usize];
+        let state = &doom_game::tables::states()[ids::S_PLASBALL as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "PLSS");
         assert!(resolved.fullbright);
@@ -920,7 +920,7 @@ mod tests {
 
     #[test]
     fn resolve_bfg_ball_fly_state() {
-        let state = &STATES[ids::S_BFGSHOT as usize];
+        let state = &doom_game::tables::states()[ids::S_BFGSHOT as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "BFS1");
         assert!(resolved.fullbright);
@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn resolve_arachnotron_attack_flash_is_fullbright() {
-        let state = &STATES[ids::S_BSPI_ATK2 as usize];
+        let state = &doom_game::tables::states()[ids::S_BSPI_ATK2 as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "BSPI");
         assert!(
@@ -939,7 +939,7 @@ mod tests {
 
     #[test]
     fn resolve_weapon_pistol_flash_is_fullbright() {
-        let state = &STATES[ids::S_PISTOLFLASH as usize];
+        let state = &doom_game::tables::states()[ids::S_PISTOLFLASH as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "PISF");
         assert!(resolved.fullbright, "pistol flash should be fullbright");
@@ -947,7 +947,7 @@ mod tests {
 
     #[test]
     fn resolve_weapon_chainsaw_ready_not_fullbright() {
-        let state = &STATES[ids::S_SAW as usize];
+        let state = &doom_game::tables::states()[ids::S_SAW as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "SAWG");
         assert!(
@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn resolve_teleport_fog_is_fullbright() {
-        let state = &STATES[ids::S_TFOG as usize];
+        let state = &doom_game::tables::states()[ids::S_TFOG as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "TFOG");
         assert!(resolved.fullbright);
