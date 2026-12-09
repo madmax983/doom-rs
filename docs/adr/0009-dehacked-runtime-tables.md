@@ -50,18 +50,32 @@ three things kept patches from ever taking effect:
    and sections are warnings, and bad headers are errors, as in Chocolate
    Doom. BEX `[CODEPTR]` and `[STRINGS]` are understood as well.
 
-4. **Sections without a table are reported, not dropped.** Text, Cheat and
-   `[STRINGS]` are parsed into ops. Until their tables exist, `apply` counts
-   them in `ApplyReport::not_applied`, and the app prints one line per
-   section saying so. (Weapon, Ammo and Misc were in this group until M12d
-   added `weaponinfo[]`, `maxammo[]`, `clipammo[]` and the Misc values to
-   `InfoTables`.)
+4. **Sections without a table are reported, not dropped.** Cheat is parsed
+   into ops, and until the cheat sequences are live `apply` counts it in
+   `ApplyReport::not_applied`, and the app prints one line saying so. A
+   `[STRINGS]` line with an unknown mnemonic is counted there too (Chocolate
+   ignores it). (Weapon, Ammo and Misc were in this group until M12d, Text
+   and `[STRINGS]` until M12e.)
 
 5. **Overflow is emulated, not rejected, where vanilla relies on it.** A
    weapon's `Ammo type` may be 0..8: vanilla indexes `player->ammo[]` without
    a bounds check, so 4..8 land in `maxammo[]`, and Chocolate Doom emulates
    that in `DecreaseAmmo`. `PlayerState::ammo_slot` and `decrease_ammo_slot`
    do the same. Counts saturate at 0 instead of going negative.
+
+6. **Strings are one substitution map, as in Chocolate Doom.** `Text` and
+   `[STRINGS]` fill `InfoTables::strings`, keyed by the original string, and
+   `tables::deh_string` is Chocolate's `DEH_String`: an exact match returns
+   the replacement, anything else comes back unchanged. `[STRINGS]` looks the
+   mnemonic up (case-sensitively) in the BEX table generated from
+   `deh_bexstr.c` (`doom_game::strings`) and replaces that original string.
+   `Text` keeps doom.exe's limit (the original rounded up to its 4-byte
+   slot, minus the NUL) unless an earlier `*allow-long-strings*` comment
+   lifts it. Readers call `deh_string` where vanilla calls `DEH_String`:
+   sprite names (`tables::sprite_name`, cut to four characters), sound and
+   music lump names (`tables::deh_lump_name`, which renames the part after
+   `DS`/`D_` the way `"ds%s"`/`"d_%s"` do), pickup and key messages, the
+   finale text, flat and cast names, and the menu message boxes.
 
 ## Consequences
 
@@ -74,5 +88,7 @@ three things kept patches from ever taking effect:
 - M12d: the weapon, ammo and Misc tables are live, and the code that reads
   them (psprites, `P_CheckAmmo`, `P_TouchSpecialThing`, cheats, player
   start) was ported from vanilla in the same change.
-- Follow-ups: a string table with sprite and sound name replacement (so `Text` applies),
-  and monster sounds read from `mobjinfo` sound fields.
+- M12e: `Text` and `[STRINGS]` apply. `player->message` exists now, so
+  pickups and locked doors show the vanilla messages on the HUD.
+- Follow-ups: the Cheat section with one vanilla cheat detector (doom-app
+  still runs two), and monster sounds read from `mobjinfo` sound fields.

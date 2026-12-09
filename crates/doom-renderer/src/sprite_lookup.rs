@@ -82,19 +82,17 @@ pub struct ActorRenderInfo {
 /// `Some(ResolvedSprite)` with the sprite name, frame, fullbright flag, and
 /// rotation; or `None` if the sprite index is `SPR_NONE` or out of bounds.
 #[must_use]
-pub const fn resolve_sprite(
+pub fn resolve_sprite(
     state: &MobjStateEntry,
     thing_angle: u32,
     viewer_angle: u32,
 ) -> Option<ResolvedSprite> {
-    let sprite_index = state.sprite as usize;
-
     // SPR_NONE (0xFFFF) or out-of-bounds index => no sprite.
-    if state.sprite == sprite_names::SPR_NONE || sprite_index >= sprite_names::SPRITE_COUNT {
+    if state.sprite == sprite_names::SPR_NONE {
         return None;
     }
 
-    let sprite_name = sprite_names::SPRITE_NAMES[sprite_index];
+    let sprite_name = doom_game::tables::sprite_name(state.sprite)?;
     let frame = state.frame & 0x7F; // mask off fullbright bit
     let fullbright = (state.frame & MobjStateEntry::FF_FULLBRIGHT) != 0;
 

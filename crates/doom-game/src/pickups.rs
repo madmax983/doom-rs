@@ -192,6 +192,8 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
     }
 
     let misc = *crate::tables::misc();
+    // Vanilla only announces a key the player did not have yet.
+    let had_key = key_for_sprite(sprite).is_some_and(|key| gs.player.has_key(key));
     let mut class = PickupClass::Item;
     let picked_up = match sprite {
         // ---- Armor ----
@@ -314,6 +316,9 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
     if !picked_up {
         return false;
     }
+    if let Some(msg) = pickup_message(sprite, had_key, gs.player.health()) {
+        gs.player.message = Some(crate::tables::deh_string(msg));
+    }
 
     // Vanilla `P_TouchSpecialThing` does `player->itemcount++` for MF_COUNTITEM
     // pickups, so the collected total lives on the player (matching `kill_count`
@@ -342,6 +347,81 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
     }
 
     true
+}
+
+/// The key bit a key sprite gives, if `sprite` is a key.
+const fn key_for_sprite(sprite: u16) -> Option<u8> {
+    use crate::states::sprite_names as spr;
+    match sprite {
+        spr::SPR_BKEY => Some(player::KEY_BLUE_CARD),
+        spr::SPR_YKEY => Some(player::KEY_YELLOW_CARD),
+        spr::SPR_RKEY => Some(player::KEY_RED_CARD),
+        spr::SPR_BSKU => Some(player::KEY_BLUE_SKULL),
+        spr::SPR_YSKU => Some(player::KEY_YELLOW_SKULL),
+        spr::SPR_RSKU => Some(player::KEY_RED_SKULL),
+        _ => None,
+    }
+}
+
+/// The vanilla `player->message` for a pickup of `sprite`, before
+/// `DEH_String`. `had_key` is whether the player owned the key before this
+/// pickup; `health` is the health after it.
+///
+/// The medikit keeps vanilla's bug: it tests `health < 25` after healing, so
+/// `GOTMEDINEED` never shows.
+const fn pickup_message(sprite: u16, had_key: bool, health: i32) -> Option<&'static str> {
+    use crate::states::sprite_names as spr;
+    use crate::strings as s;
+    Some(match sprite {
+        spr::SPR_ARM1 => s::GOTARMOR,
+        spr::SPR_ARM2 => s::GOTMEGA,
+        spr::SPR_BON1 => s::GOTHTHBONUS,
+        spr::SPR_BON2 => s::GOTARMBONUS,
+        spr::SPR_SOUL => s::GOTSUPER,
+        spr::SPR_MEGA => s::GOTMSPHERE,
+        spr::SPR_BKEY
+        | spr::SPR_YKEY
+        | spr::SPR_RKEY
+        | spr::SPR_BSKU
+        | spr::SPR_YSKU
+        | spr::SPR_RSKU
+            if had_key =>
+        {
+            return None;
+        }
+        spr::SPR_BKEY => s::GOTBLUECARD,
+        spr::SPR_YKEY => s::GOTYELWCARD,
+        spr::SPR_RKEY => s::GOTREDCARD,
+        spr::SPR_BSKU => s::GOTBLUESKUL,
+        spr::SPR_YSKU => s::GOTYELWSKUL,
+        spr::SPR_RSKU => s::GOTREDSKULL,
+        spr::SPR_STIM => s::GOTSTIM,
+        spr::SPR_MEDI if health < 25 => s::GOTMEDINEED,
+        spr::SPR_MEDI => s::GOTMEDIKIT,
+        spr::SPR_PINV => s::GOTINVUL,
+        spr::SPR_PSTR => s::GOTBERSERK,
+        spr::SPR_PINS => s::GOTINVIS,
+        spr::SPR_SUIT => s::GOTSUIT,
+        spr::SPR_PMAP => s::GOTMAP,
+        spr::SPR_PVIS => s::GOTVISOR,
+        spr::SPR_CLIP => s::GOTCLIP,
+        spr::SPR_AMMO => s::GOTCLIPBOX,
+        spr::SPR_ROCK => s::GOTROCKET,
+        spr::SPR_BROK => s::GOTROCKBOX,
+        spr::SPR_CELL => s::GOTCELL,
+        spr::SPR_CELP => s::GOTCELLBOX,
+        spr::SPR_SHEL => s::GOTSHELLS,
+        spr::SPR_SBOX => s::GOTSHELLBOX,
+        spr::SPR_BPAK => s::GOTBACKPACK,
+        spr::SPR_BFUG => s::GOTBFG9000,
+        spr::SPR_MGUN => s::GOTCHAINGUN,
+        spr::SPR_CSAW => s::GOTCHAINSAW,
+        spr::SPR_LAUN => s::GOTLAUNCHER,
+        spr::SPR_PLAS => s::GOTPLASMA,
+        spr::SPR_SHOT => s::GOTSHOTGUN,
+        spr::SPR_SGN2 => s::GOTSHOTGUN2,
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -485,6 +565,106 @@ mod tests {
         // Pickups are identified by the sprite of the current state.
         mo.state = crate::tables::mobjinfo()[kind as usize].spawn_state;
         gs.mobjslab.alloc(mo)
+    }
+
+    // =======================================================================
+    // Pickup messages
+    // =======================================================================
+
+    #[test]
+    fn pickups_set_the_vanilla_player_message() {
+        let mut gs = make_game_state();
+        let item = spawn_item(&mut gs, MobjKind::GreenArmor, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.message, Some(crate::strings::GOTARMOR));
+
+        let item = spawn_item(&mut gs, MobjKind::Clip, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.message, Some(crate::strings::GOTCLIP));
+    }
+
+    #[test]
+    fn refused_pickups_leave_the_message_alone() {
+        let mut gs = make_game_state();
+        let item = spawn_item(&mut gs, MobjKind::Medikit, 0, 0);
+        assert!(!p_touch_special_thing(&mut gs, item), "full health");
+        assert_eq!(gs.player.message, None);
+    }
+
+    #[test]
+    fn medikit_keeps_vanillas_never_shown_low_health_message() {
+        let mut gs = make_game_state();
+        gs.player.apply_damage(90);
+        let item = spawn_item(&mut gs, MobjKind::Medikit, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        // 10 + 25 = 35: vanilla tests `health < 25` after healing.
+        assert_eq!(gs.player.message, Some(crate::strings::GOTMEDIKIT));
+        assert_eq!(
+            pickup_message(crate::states::sprite_names::SPR_MEDI, false, 24),
+            Some(crate::strings::GOTMEDINEED)
+        );
+    }
+
+    #[test]
+    fn a_key_is_announced_only_the_first_time() {
+        let mut gs = make_game_state();
+        let item = spawn_item(&mut gs, MobjKind::BlueCard, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.message, Some(crate::strings::GOTBLUECARD));
+        gs.player.message = None;
+        let item = spawn_item(&mut gs, MobjKind::BlueCard, 0, 0);
+        assert!(p_touch_special_thing(&mut gs, item));
+        assert_eq!(gs.player.message, None);
+    }
+
+    #[test]
+    fn every_pickup_sprite_has_a_message() {
+        use crate::states::sprite_names as spr;
+        for sprite in [
+            spr::SPR_ARM1,
+            spr::SPR_ARM2,
+            spr::SPR_BON1,
+            spr::SPR_BON2,
+            spr::SPR_SOUL,
+            spr::SPR_MEGA,
+            spr::SPR_BKEY,
+            spr::SPR_YKEY,
+            spr::SPR_RKEY,
+            spr::SPR_BSKU,
+            spr::SPR_YSKU,
+            spr::SPR_RSKU,
+            spr::SPR_STIM,
+            spr::SPR_MEDI,
+            spr::SPR_PINV,
+            spr::SPR_PSTR,
+            spr::SPR_PINS,
+            spr::SPR_SUIT,
+            spr::SPR_PMAP,
+            spr::SPR_PVIS,
+            spr::SPR_CLIP,
+            spr::SPR_AMMO,
+            spr::SPR_ROCK,
+            spr::SPR_BROK,
+            spr::SPR_CELL,
+            spr::SPR_CELP,
+            spr::SPR_SHEL,
+            spr::SPR_SBOX,
+            spr::SPR_BPAK,
+            spr::SPR_BFUG,
+            spr::SPR_MGUN,
+            spr::SPR_CSAW,
+            spr::SPR_LAUN,
+            spr::SPR_PLAS,
+            spr::SPR_SHOT,
+            spr::SPR_SGN2,
+        ] {
+            assert!(
+                pickup_message(sprite, false, 100).is_some(),
+                "sprite {sprite}"
+            );
+        }
+        assert_eq!(pickup_message(spr::SPR_TROO, false, 100), None);
+        assert_eq!(pickup_message(spr::SPR_RSKU, true, 100), None);
     }
 
     // =======================================================================
