@@ -661,8 +661,8 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
 
     // Spawn teleport fog at the corpse location.
     let mut fog_corpse = Mobj::new(MobjKind::SpawnFire, corpse_x, corpse_y, Bam::ZERO);
-    fog_corpse.state = crate::mobj::StateNum(crate::states::ids::S_TFOG1);
-    if let Some(entry) = STATES.get(crate::states::ids::S_TFOG1 as usize) {
+    fog_corpse.state = crate::mobj::StateNum(crate::states::ids::S_TFOG);
+    if let Some(entry) = STATES.get(crate::states::ids::S_TFOG as usize) {
         fog_corpse.tics = entry.tics;
     }
     fog_corpse.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;
@@ -673,8 +673,8 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
 
     // Spawn teleport fog at the original spawn point.
     let mut fog_spawn = Mobj::new(MobjKind::SpawnFire, spawn_x, spawn_y, Bam::ZERO);
-    fog_spawn.state = crate::mobj::StateNum(crate::states::ids::S_TFOG1);
-    if let Some(entry) = STATES.get(crate::states::ids::S_TFOG1 as usize) {
+    fog_spawn.state = crate::mobj::StateNum(crate::states::ids::S_TFOG);
+    if let Some(entry) = STATES.get(crate::states::ids::S_TFOG as usize) {
         fog_spawn.tics = entry.tics;
     }
     fog_spawn.flags = flags::MF_NOBLOCKMAP | flags::MF_NOGRAVITY;

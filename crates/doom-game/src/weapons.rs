@@ -190,7 +190,7 @@ const fn weapon_psprite_sprite(weapon: WeaponType) -> u16 {
         WeaponType::Pistol => sprite_names::SPR_PISG,
         WeaponType::Shotgun => sprite_names::SPR_SHTG,
         WeaponType::Chaingun => sprite_names::SPR_CHGG,
-        WeaponType::RocketLauncher => sprite_names::SPR_ROCK,
+        WeaponType::RocketLauncher => sprite_names::SPR_MISG,
         WeaponType::PlasmaRifle => sprite_names::SPR_PLSG,
         WeaponType::Bfg => sprite_names::SPR_BFGG,
         WeaponType::Chainsaw => sprite_names::SPR_SAWG,
@@ -201,57 +201,57 @@ const fn weapon_psprite_sprite(weapon: WeaponType) -> u16 {
 const fn weapon_psprite_info(weapon: WeaponType) -> WeaponPspriteInfo {
     match weapon {
         WeaponType::Fist => WeaponPspriteInfo {
-            up: StateNum(ids::S_PUNCH_UP),
-            down: StateNum(ids::S_PUNCH_DOWN),
-            ready: StateNum(ids::S_PUNCH_READY),
+            up: StateNum(ids::S_PUNCHUP),
+            down: StateNum(ids::S_PUNCHDOWN),
+            ready: StateNum(ids::S_PUNCH),
             attack: StateNum(ids::S_PUNCH1),
         },
         WeaponType::Pistol => WeaponPspriteInfo {
-            up: StateNum(ids::S_PISTOL_UP),
-            down: StateNum(ids::S_PISTOL_DOWN),
-            ready: StateNum(ids::S_PISTOL_READY),
+            up: StateNum(ids::S_PISTOLUP),
+            down: StateNum(ids::S_PISTOLDOWN),
+            ready: StateNum(ids::S_PISTOL),
             attack: StateNum(ids::S_PISTOL1),
         },
         WeaponType::Shotgun => WeaponPspriteInfo {
-            up: StateNum(ids::S_SGUN_UP),
-            down: StateNum(ids::S_SGUN_DOWN),
-            ready: StateNum(ids::S_SGUN_READY),
+            up: StateNum(ids::S_SGUNUP),
+            down: StateNum(ids::S_SGUNDOWN),
+            ready: StateNum(ids::S_SGUN),
             attack: StateNum(ids::S_SGUN1),
         },
         WeaponType::Chaingun => WeaponPspriteInfo {
-            up: StateNum(ids::S_CHAIN_UP),
-            down: StateNum(ids::S_CHAIN_DOWN),
-            ready: StateNum(ids::S_CHAIN_READY),
+            up: StateNum(ids::S_CHAINUP),
+            down: StateNum(ids::S_CHAINDOWN),
+            ready: StateNum(ids::S_CHAIN),
             attack: StateNum(ids::S_CHAIN1),
         },
         WeaponType::RocketLauncher => WeaponPspriteInfo {
-            up: StateNum(ids::S_MISSILE_UP),
-            down: StateNum(ids::S_MISSILE_DOWN),
-            ready: StateNum(ids::S_MISSILE_READY),
+            up: StateNum(ids::S_MISSILEUP),
+            down: StateNum(ids::S_MISSILEDOWN),
+            ready: StateNum(ids::S_MISSILE),
             attack: StateNum(ids::S_MISSILE1),
         },
         WeaponType::PlasmaRifle => WeaponPspriteInfo {
-            up: StateNum(ids::S_PLASMA_UP),
-            down: StateNum(ids::S_PLASMA_DOWN),
-            ready: StateNum(ids::S_PLASMA_READY),
+            up: StateNum(ids::S_PLASMAUP),
+            down: StateNum(ids::S_PLASMADOWN),
+            ready: StateNum(ids::S_PLASMA),
             attack: StateNum(ids::S_PLASMA1),
         },
         WeaponType::Bfg => WeaponPspriteInfo {
-            up: StateNum(ids::S_BFG_UP),
-            down: StateNum(ids::S_BFG_DOWN),
-            ready: StateNum(ids::S_BFG_READY),
+            up: StateNum(ids::S_BFGUP),
+            down: StateNum(ids::S_BFGDOWN),
+            ready: StateNum(ids::S_BFG),
             attack: StateNum(ids::S_BFG1),
         },
         WeaponType::Chainsaw => WeaponPspriteInfo {
-            up: StateNum(ids::S_SAW_UP),
-            down: StateNum(ids::S_SAW_DOWN),
-            ready: StateNum(ids::S_SAW_READY1),
+            up: StateNum(ids::S_SAWUP),
+            down: StateNum(ids::S_SAWDOWN),
+            ready: StateNum(ids::S_SAW),
             attack: StateNum(ids::S_SAW1),
         },
         WeaponType::SuperShotgun => WeaponPspriteInfo {
-            up: StateNum(ids::S_DSGUN_UP),
-            down: StateNum(ids::S_DSGUN_DOWN),
-            ready: StateNum(ids::S_DSGUN_READY),
+            up: StateNum(ids::S_DSGUNUP),
+            down: StateNum(ids::S_DSGUNDOWN),
+            ready: StateNum(ids::S_DSGUN),
             attack: StateNum(ids::S_DSGUN1),
         },
     }
@@ -394,25 +394,25 @@ fn start_weapon_flash(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     let weapon_state = gs.player.psprites[psprite_slots::WEAPON].state;
     let flash_state = match gs.player.weapon {
         WeaponType::Fist | WeaponType::Chainsaw => StateNum::NULL,
-        WeaponType::Pistol => StateNum(ids::S_PISTOL_FLASH1),
-        WeaponType::Shotgun => StateNum(ids::S_SGUN_FLASH1),
-        WeaponType::SuperShotgun => StateNum(ids::S_DSGUN_FLASH1),
+        WeaponType::Pistol => StateNum(ids::S_PISTOLFLASH),
+        WeaponType::Shotgun => StateNum(ids::S_SGUNFLASH1),
+        WeaponType::SuperShotgun => StateNum(ids::S_DSGUNFLASH1),
         WeaponType::Chaingun => {
             if weapon_state == StateNum(ids::S_CHAIN2) {
-                StateNum(ids::S_CHAIN_FLASH2)
+                StateNum(ids::S_CHAINFLASH2)
             } else {
-                StateNum(ids::S_CHAIN_FLASH1)
+                StateNum(ids::S_CHAINFLASH1)
             }
         }
-        WeaponType::RocketLauncher => StateNum(ids::S_MISSILE_FLASH1),
+        WeaponType::RocketLauncher => StateNum(ids::S_MISSILEFLASH1),
         WeaponType::PlasmaRifle => {
             if gs.p_random() & 1 == 0 {
-                StateNum(ids::S_PLASMA_FLASH1)
+                StateNum(ids::S_PLASMAFLASH1)
             } else {
-                StateNum(ids::S_PLASMA_FLASH2)
+                StateNum(ids::S_PLASMAFLASH2)
             }
         }
-        WeaponType::Bfg => StateNum(ids::S_BFG_FLASH1),
+        WeaponType::Bfg => StateNum(ids::S_BFGFLASH1),
     };
 
     if flash_state == StateNum::NULL {
@@ -1083,7 +1083,7 @@ mod tests {
         let weapon = gs.player.psprites[psprite_slots::WEAPON];
         assert_eq!(
             weapon.state,
-            crate::mobj::StateNum(ids::S_PISTOL_UP),
+            crate::mobj::StateNum(ids::S_PISTOLUP),
             "setup must begin by raising the ready weapon from the bottom"
         );
         // Vanilla `P_BringUpWeapon` sets sy = WEAPONBOTTOM and immediately runs
@@ -1115,7 +1115,7 @@ mod tests {
             (ids::S_SGUN6, 5, ids::S_SGUN7),
             (ids::S_SGUN7, 5, ids::S_SGUN8),
             (ids::S_SGUN8, 3, ids::S_SGUN9),
-            (ids::S_SGUN9, 7, ids::S_SGUN_READY),
+            (ids::S_SGUN9, 7, ids::S_SGUN),
         ];
         for (state, tics, next) in expected {
             let entry = &STATES[state as usize];
@@ -1144,7 +1144,7 @@ mod tests {
         ready_player_psprites(&mut gs);
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
-            StateNum(ids::S_SGUN_READY),
+            StateNum(ids::S_SGUN),
             "shotgun should be at ready after raising"
         );
 
@@ -1202,13 +1202,13 @@ mod tests {
             "the one shell should have been consumed by the first shot"
         );
         // Hold through the pump loop until A_ReFire fires on the now-empty gun.
-        // The empty refire must begin lowering (S_SGUN_DOWN) the same tic — never
+        // The empty refire must begin lowering (S_SGUNDOWN) the same tic — never
         // re-entering the shotgun attack chain (S_SGUN1) with zero shells.
         let mut began_lower = false;
         for _ in 0..60 {
             tick_psprites(&mut gs, attack, None);
             let st = gs.player.psprites[psprite_slots::WEAPON].state;
-            if st == StateNum(ids::S_SGUN_DOWN) {
+            if st == StateNum(ids::S_SGUNDOWN) {
                 began_lower = true;
                 break;
             }
@@ -1249,7 +1249,7 @@ mod tests {
         let weapon = gs.player.psprites[psprite_slots::WEAPON];
         assert_eq!(
             weapon.state,
-            crate::mobj::StateNum(ids::S_PISTOL_READY),
+            crate::mobj::StateNum(ids::S_PISTOL),
             "raising should settle on the ready state"
         );
         assert_eq!(weapon.sy, WEAPON_TOP, "ready weapon should be fully raised");
@@ -1283,7 +1283,7 @@ mod tests {
         );
         assert_eq!(
             gs.player.psprites[psprite_slots::FLASH].state,
-            crate::mobj::StateNum(ids::S_PISTOL_FLASH1),
+            crate::mobj::StateNum(ids::S_PISTOLFLASH),
             "A_FirePistol should start the muzzle-flash psprite"
         );
     }
@@ -1340,7 +1340,7 @@ mod tests {
         for _ in 0..24 {
             tick_psprites(&mut gs, TicCmd::default(), None);
             if gs.player.psprites[psprite_slots::WEAPON].state
-                == crate::mobj::StateNum(ids::S_PUNCH_READY)
+                == crate::mobj::StateNum(ids::S_PUNCH)
             {
                 break;
             }
@@ -1380,7 +1380,7 @@ mod tests {
         );
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
-            crate::mobj::StateNum(ids::S_PISTOL_DOWN),
+            crate::mobj::StateNum(ids::S_PISTOLDOWN),
             "switching should lower the current weapon first"
         );
 
@@ -1395,7 +1395,7 @@ mod tests {
         );
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
-            crate::mobj::StateNum(ids::S_SGUN_READY),
+            crate::mobj::StateNum(ids::S_SGUN),
             "the new weapon should end in its ready state"
         );
     }
@@ -1474,7 +1474,7 @@ mod tests {
     }
 
     #[test]
-    fn held_plasma_fires_a_second_shot_six_tics_later() {
+    fn held_plasma_fires_a_second_shot_three_tics_later() {
         let mut gs = make_game_state();
         gs.player.weapon = WeaponType::PlasmaRifle;
         gs.player.weapons[WeaponType::PlasmaRifle as usize] = true;
@@ -1485,10 +1485,14 @@ mod tests {
         let plasma_before = count_mobjs_of_kind(&gs, MobjKind::PlasmaBall);
         let attack = cmd_with_buttons(bt::BT_ATTACK);
 
+        // Vanilla: S_PLASMA1 fires and lasts 3 tics; S_PLASMA2's A_ReFire
+        // then fires again while the trigger is held.
         tick_psprites(&mut gs, attack, None);
-        for _ in 0..6 {
+        for _ in 0..2 {
             tick_psprites(&mut gs, attack, None);
         }
+        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), cells_before - 1);
+        tick_psprites(&mut gs, attack, None);
 
         assert_eq!(
             gs.player.ammo(AmmoType::Cells as usize),
@@ -1559,14 +1563,26 @@ mod tests {
             "BFG windup should not spawn the projectile yet"
         );
 
+        // Vanilla: S_BFG1 (20 tics, A_BFGsound), S_BFG2 (10, A_GunFlash),
+        // then S_BFG3 (A_FireBFG).
         for _ in 0..20 {
+            tick_psprites(&mut gs, TicCmd::default(), None);
+        }
+        assert_eq!(
+            gs.player.psprites[psprite_slots::WEAPON].state,
+            crate::mobj::StateNum(ids::S_BFG2),
+            "after the windup the BFG flashes first"
+        );
+        assert_eq!(gs.player.ammo(AmmoType::Cells as usize), cells_before);
+
+        for _ in 0..10 {
             tick_psprites(&mut gs, TicCmd::default(), None);
         }
 
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
-            crate::mobj::StateNum(ids::S_BFG2),
-            "after the windup, the BFG should advance into the actual firing state"
+            crate::mobj::StateNum(ids::S_BFG3),
+            "after the flash, the BFG should advance into the actual firing state"
         );
         assert_eq!(
             gs.player.ammo(AmmoType::Cells as usize),
@@ -1591,38 +1607,25 @@ mod tests {
         tick_psprites(&mut gs, cmd_with_buttons(bt::BT_ATTACK), None);
         gs.sound.sound_queue.clear();
 
-        for _ in 0..17 {
+        // Vanilla S_DSGUN1..10 tics 3,7,7,7,7,7,7,6,6,5: the open, load and
+        // close actions start 24, 38 and 51 tics after the trigger.
+        let reload = [
+            SoundRequest::PlayerSuperShotgunOpen,
+            SoundRequest::PlayerSuperShotgunLoad,
+            SoundRequest::PlayerSuperShotgunClose,
+        ];
+        let mut heard = Vec::new();
+        for tic in 1..=60 {
             tick_psprites(&mut gs, TicCmd::default(), None);
-        }
-        assert!(
-            gs.sound.sound_queue.is_empty(),
-            "the super shotgun should not play reload sounds before the reload sequence starts"
-        );
-
-        for _ in 0..7 {
-            tick_psprites(&mut gs, TicCmd::default(), None);
-        }
-        assert_eq!(
-            gs.sound.sound_queue,
-            vec![SoundRequest::PlayerSuperShotgunOpen]
-        );
-        gs.sound.sound_queue.clear();
-
-        for _ in 0..6 {
-            tick_psprites(&mut gs, TicCmd::default(), None);
+            for request in gs.sound.sound_queue.drain(..) {
+                if reload.contains(&request) {
+                    heard.push((tic, request));
+                }
+            }
         }
         assert_eq!(
-            gs.sound.sound_queue,
-            vec![SoundRequest::PlayerSuperShotgunLoad]
-        );
-        gs.sound.sound_queue.clear();
-
-        for _ in 0..6 {
-            tick_psprites(&mut gs, TicCmd::default(), None);
-        }
-        assert_eq!(
-            gs.sound.sound_queue,
-            vec![SoundRequest::PlayerSuperShotgunClose]
+            heard,
+            vec![(24, reload[0]), (38, reload[1]), (51, reload[2])]
         );
     }
 
@@ -1642,7 +1645,7 @@ mod tests {
 
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
-            StateNum(ids::S_DSGUN_DOWN),
+            StateNum(ids::S_DSGUNDOWN),
             "the super shotgun should begin lowering as soon as its reload check sees no shells left"
         );
         assert_eq!(
@@ -1702,7 +1705,7 @@ mod tests {
         ready_player_psprites(&mut gs);
         assert_eq!(
             gs.player.psprites[psprite_slots::WEAPON].state,
-            StateNum(ids::S_PISTOL_READY),
+            StateNum(ids::S_PISTOL),
             "precondition: weapon is at the ready state"
         );
 

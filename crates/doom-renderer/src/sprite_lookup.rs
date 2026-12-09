@@ -705,15 +705,15 @@ mod tests {
     #[test]
     fn weapon_states_have_valid_sprite_indices() {
         let weapon_states: &[u16] = &[
-            ids::S_PUNCH_READY,
-            ids::S_PISTOL_READY,
-            ids::S_SGUN_READY,
-            ids::S_DSGUN_READY,
-            ids::S_CHAIN_READY,
-            ids::S_MISSILE_READY,
-            ids::S_PLASMA_READY,
-            ids::S_BFG_READY,
-            ids::S_SAW_READY1,
+            ids::S_PUNCH,
+            ids::S_PISTOL,
+            ids::S_SGUN,
+            ids::S_DSGUN,
+            ids::S_CHAIN,
+            ids::S_MISSILE,
+            ids::S_PLASMA,
+            ids::S_BFG,
+            ids::S_SAW,
         ];
         for &sid in weapon_states {
             let state = &STATES[sid as usize];
@@ -939,15 +939,15 @@ mod tests {
 
     #[test]
     fn resolve_weapon_pistol_flash_is_fullbright() {
-        let state = &STATES[ids::S_PISTOL_FLASH1 as usize];
+        let state = &STATES[ids::S_PISTOLFLASH as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
-        assert_eq!(resolved.sprite_name, "PISG");
+        assert_eq!(resolved.sprite_name, "PISF");
         assert!(resolved.fullbright, "pistol flash should be fullbright");
     }
 
     #[test]
     fn resolve_weapon_chainsaw_ready_not_fullbright() {
-        let state = &STATES[ids::S_SAW_READY1 as usize];
+        let state = &STATES[ids::S_SAW as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "SAWG");
         assert!(
@@ -958,7 +958,7 @@ mod tests {
 
     #[test]
     fn resolve_teleport_fog_is_fullbright() {
-        let state = &STATES[ids::S_TFOG1 as usize];
+        let state = &STATES[ids::S_TFOG as usize];
         let resolved = resolve_sprite(state, 0, 0).expect("should resolve");
         assert_eq!(resolved.sprite_name, "TFOG");
         assert!(resolved.fullbright);
