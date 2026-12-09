@@ -145,3 +145,34 @@ fn rendering_a_message_without_a_wad_font_does_not_panic() {
     let mut fb = doom_renderer::Framebuffer::new();
     game.draw_menu_overlay(&mut fb);
 }
+
+#[test]
+fn messages_off_hides_hud_messages_but_shows_the_toggle_note() {
+    use doom_game::menu::MenuResult;
+    let mut game = make_doom_game();
+    game.handle_menu_result(MenuResult::MessagesToggled(false));
+    game.menu.set_options(doom_game::menu::OptionSettings {
+        show_messages: false,
+        ..doom_game::menu::OptionSettings::default()
+    });
+    assert!(game.hud_messages_visible(), "the OFF note is forced");
+    assert_eq!(
+        game.hud_messages.active_messages()[0].text(),
+        "Messages OFF"
+    );
+    for _ in 0..110 {
+        game.tick_hud_messages();
+    }
+    assert!(!game.hud_messages_visible());
+    game.hud_messages.push("picked up a clip.".to_string(), 105);
+    game.tick_hud_messages();
+    assert!(
+        game.hud_messages.is_empty(),
+        "dropped while messages are off"
+    );
+
+    game.handle_menu_result(MenuResult::DetailToggled(true));
+    assert_eq!(game.hud_messages.active_messages()[0].text(), "Low detail");
+    game.handle_menu_result(MenuResult::ScreenSizeChanged(10));
+    game.handle_menu_result(MenuResult::MouseSensitivityChanged(3));
+}

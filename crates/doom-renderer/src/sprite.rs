@@ -30,7 +30,7 @@ use doom_wad::{LumpDef, WadFile, WadStack};
 
 use crate::colormap::ColormapCache;
 use crate::framebuffer::Framebuffer;
-use crate::fuzz::draw_fuzz_column;
+use crate::fuzz::{draw_fuzz_column, draw_fuzz_column_in_view};
 use crate::lighting::LightParams;
 use crate::render_flags::RenderFlag;
 
@@ -667,12 +667,13 @@ impl SpriteClip<'_> {
 }
 
 fn project_sprite_vertical_bounds(
+    center_y: i32,
     view_z: f32,
     sprite_top_z: f32,
     sprite_scale: f32,
     screen_h: i32,
 ) -> (i32, i32) {
-    let screen_y_top = HALF_H - ((sprite_top_z - view_z) * sprite_scale).round() as i32;
+    let screen_y_top = center_y - ((sprite_top_z - view_z) * sprite_scale).round() as i32;
     let screen_y_bot = screen_y_top + screen_h - 1;
     (screen_y_top, screen_y_bot)
 }
@@ -885,6 +886,47 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
     I: IntoIterator<Item = T>,
     T: std::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
 {
+    render_actors_in_view(
+        actors,
+        level,
+        player_x,
+        player_y,
+        player_angle,
+        fb,
+        cache,
+        z_buffer,
+        colormap,
+        sprite_clip,
+        masked_columns,
+        fixed_colormap,
+        &doom_types::ViewWindow::FULL,
+    );
+}
+
+/// [`render_actors_with_masked_and_fixed_colormap_ex`] for the view window
+/// `view`, in view-local coordinates (see [`crate::render_level_in_view`]).
+///
+/// Sprites project horizontally with `view.x_focal()` and vertically with
+/// `view.y_focal()` (vanilla `xscale` vs `vis->scale = xscale << detailshift`).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub fn render_actors_in_view<'a, I, T>(
+    actors: I,
+    level: &doom_map::Level,
+    player_x: doom_types::Fixed16_16,
+    player_y: doom_types::Fixed16_16,
+    player_angle: doom_types::Bam,
+    fb: &mut Framebuffer,
+    cache: &SpriteCache,
+    z_buffer: Option<&[f32; SCREEN_W]>,
+    colormap: Option<&ColormapCache>,
+    sprite_clip: Option<SpriteClip<'_>>,
+    masked_columns: Option<&'a [crate::render::MaskedColumnDraw<'a>]>,
+    fixed_colormap: Option<&[u8; 256]>,
+    view: &doom_types::ViewWindow,
+) where
+    I: IntoIterator<Item = T>,
+    T: std::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
+{
     use doom_game::states::sprite_names;
 
     let angle_rad =
@@ -900,6 +942,12 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
         .and_then(|si| level.sectors.get(si))
         .map_or(0.0, |s| s.floor_height.to_int() as f32);
     let view_z = player_floor + PLAYER_HEIGHT;
+    let vw = view.width_usize().min(SCREEN_W) as i32;
+    let vh = view.height_usize().min(SCREEN_H) as i32;
+    let center_x = view.center_x() as f32;
+    let center_y = view.center_y();
+    let x_focal = view.x_focal() as f32;
+    let y_focal = view.y_focal() as f32;
 
     enum VisibleElement<'a> {
         Actor(f32, crate::sprite_lookup::ActorRenderInfo),
@@ -1021,10 +1069,10 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
         let dx = ax - px;
         let dy = ay - py;
         let vy = dx * sin_a - dy * cos_a;
-        let sx_center = HALF_W as f32 + FOCAL_LEN * vy / vx;
-        let sprite_scale = FOCAL_LEN / vx;
+        let sx_center = center_x + x_focal * vy / vx;
+        let sprite_scale = y_focal / vx;
         let screen_h = (f32::from(frame.height) * sprite_scale).round() as i32;
-        let screen_w = (f32::from(frame.width) * sprite_scale).round() as i32;
+        let screen_w = (f32::from(frame.width) * x_focal / vx).round() as i32;
 
         if screen_h <= 0 || screen_w <= 0 {
             continue;
@@ -1033,12 +1081,12 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
         let actor_top_z = actor.z as f32 / 65536.0 + f32::from(frame.top_offset);
         let actor_bottom_z = actor_top_z - f32::from(frame.height);
         let (screen_y_top, screen_y_bot) =
-            project_sprite_vertical_bounds(view_z, actor_top_z, sprite_scale, screen_h);
+            project_sprite_vertical_bounds(center_y, view_z, actor_top_z, sprite_scale, screen_h);
         let screen_x_left =
             sx_center as i32 - (i32::from(frame.left_offset) * screen_w / i32::from(frame.width));
         let screen_x_right = screen_x_left + screen_w;
 
-        if screen_x_right <= 0 || screen_x_left >= SCREEN_W as i32 {
+        if screen_x_right <= 0 || screen_x_left >= vw {
             continue;
         }
 
@@ -1060,9 +1108,9 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
             Some,
         );
         let sy_top_clamped = screen_y_top.max(0);
-        let sy_bot_clamped = screen_y_bot.min(SCREEN_H as i32 - 1);
+        let sy_bot_clamped = screen_y_bot.min(vh - 1);
         let sx_start = screen_x_left.max(0);
-        let sx_end = (screen_x_right - 1).min(SCREEN_W as i32 - 1);
+        let sx_end = (screen_x_right - 1).min(vw - 1);
 
         for sx in sx_start..=sx_end {
             let screen_col = sx - screen_x_left;
@@ -1092,9 +1140,17 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
 
             if render_flag == RenderFlag::Fuzz {
                 let sy_top_u = col_top.max(0) as usize;
-                let sy_bot_u = col_bot.min(SCREEN_H as i32 - 1) as usize;
+                let sy_bot_u = col_bot.min(vh - 1) as usize;
                 if sy_top_u <= sy_bot_u {
-                    draw_fuzz_column(fb, sx as usize, sy_top_u, sy_bot_u, &mut fuzz_pos, colormap);
+                    draw_fuzz_column_in_view(
+                        fb,
+                        sx as usize,
+                        sy_top_u,
+                        sy_bot_u,
+                        vh as usize,
+                        &mut fuzz_pos,
+                        colormap,
+                    );
                     if let Some(override_cm) = fixed_colormap {
                         for sy in sy_top_u..=sy_bot_u {
                             let idx = sy * SCREEN_W + sx as usize;
@@ -1309,7 +1365,7 @@ fn render_things_impl(
         let thing_top_z = thing_floor + f32::from(frame.top_offset);
         let thing_bottom_z = thing_top_z - f32::from(frame.height);
         let (screen_y_top, screen_y_bot) =
-            project_sprite_vertical_bounds(view_z, thing_top_z, sprite_scale, screen_h);
+            project_sprite_vertical_bounds(HALF_H, view_z, thing_top_z, sprite_scale, screen_h);
 
         // Horizontal placement: left_offset tells us how many sprite pixels
         // the centre point is to the right of column 0.
@@ -2932,6 +2988,68 @@ mod tests {
             !fb.data.contains(&71),
             "raw sprite palette indices should not survive the fixed override"
         );
+    }
+
+    fn actor_bounds_in(view: &doom_types::ViewWindow) -> Option<(usize, usize, usize, usize)> {
+        let level = make_test_level(vec![]);
+        let actor = crate::sprite_lookup::ActorRenderInfo {
+            x: doom_types::Fixed16_16::from_int(32).raw(),
+            y: doom_types::Fixed16_16::from_int(32).raw(),
+            z: doom_types::Fixed16_16::from_int(0).raw(),
+            angle: 0,
+            sprite: doom_game::states::sprite_names::SPR_NONE,
+            frame: 0,
+            height: doom_types::Fixed16_16::from_int(16).raw(),
+            render_flag: RenderFlag::Normal,
+            fallback_prefix: Some(*b"BAR1"),
+        };
+        let mut cache = SpriteCache::empty();
+        cache.insert(
+            doom_wad::lump::LumpName::from_str("BAR1A0"),
+            make_opaque_sprite(16, 16, 71),
+        );
+        let mut fb = Framebuffer::new();
+        render_actors_in_view(
+            [actor],
+            &level,
+            doom_types::Fixed16_16::from_int(-96),
+            doom_types::Fixed16_16::from_int(32),
+            doom_types::Bam::ZERO,
+            &mut fb,
+            &cache,
+            None,
+            None,
+            None,
+            None,
+            None,
+            view,
+        );
+        let mut out: Option<(usize, usize, usize, usize)> = None;
+        for y in 0..SCREEN_H {
+            for x in 0..SCREEN_W {
+                if fb.get_pixel(x, y) == Some(71) {
+                    out = Some(out.map_or((x, y, x, y), |(a, b, c, d)| {
+                        (a.min(x), b.min(y), c.max(x), d.max(y))
+                    }));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn actors_project_into_the_view_window() {
+        use doom_types::{Detail, ViewWindow};
+        let (fx1, fy1, fx2, fy2) = actor_bounds_in(&ViewWindow::FULL).expect("full");
+        // Status bar view: same size, 16 rows higher.
+        let (sx1, sy1, sx2, sy2) =
+            actor_bounds_in(&ViewWindow::new(10, Detail::High)).expect("status bar");
+        assert_eq!((sx1, sy1 + 16, sx2, sy2 + 16), (fx1, fy1, fx2, fy2));
+        // Low detail: same rows, half the columns around centre column 80.
+        let (lx1, ly1, lx2, ly2) = actor_bounds_in(&ViewWindow::new(11, Detail::Low)).expect("low");
+        assert_eq!((ly1, ly2), (fy1, fy2));
+        assert!(lx1 < 80 && (80..160).contains(&lx2));
+        assert!(((lx2 - lx1 + 1) * 2).abs_diff(fx2 - fx1 + 1) <= 2);
     }
 
     #[test]

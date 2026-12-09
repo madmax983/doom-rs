@@ -10,6 +10,8 @@ pub use message::{MenuKey, MenuMessage, MessageRoutine, SHAREWARE_EPISODE_MESSAG
 
 #[cfg(test)]
 mod message_tests;
+#[cfg(test)]
+mod options_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Specifies the version of the game engine (Doom 1 vs Doom 2)
@@ -45,8 +47,11 @@ pub enum MenuPage {
     Load,
     /// Save game: 6 save slots.
     Save,
-    /// Options: SFX volume, Music volume, controls info.
+    /// Options (vanilla `OptionsDef`): End Game, Messages, Graphic
+    /// Detail, Screen Size, Mouse Sensitivity, Sound Volume.
     Options,
+    /// Sound volume (vanilla `SoundDef`): SFX and music sliders.
+    Sound,
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +75,14 @@ pub enum MenuAction {
     Quit,
     /// End the game in progress and return to the title screen (asks first).
     EndGame,
+    /// Messages on/off toggle (`M_ChangeMessages`).
+    ToggleMessages,
+    /// Graphic detail high/low toggle (`M_ChangeDetail`).
+    ToggleDetail,
+    /// Screen size slider (`screenblocks` 3–11, `M_SizeDisplay`).
+    ScreenSize,
+    /// Mouse sensitivity slider (0–9, `M_ChangeSensitivity`).
+    MouseSensitivity,
     /// SFX volume slider (0–15), adjusted with left/right.
     SfxVolume,
     /// Music volume slider (0–15), adjusted with left/right.
@@ -131,6 +144,15 @@ pub enum MenuResult {
     SfxVolumeChanged(u8),
     /// Music volume slider moved; payload is the new value (0–15).
     MusicVolumeChanged(u8),
+    /// Messages toggled; payload is the new `showMessages` (the caller
+    /// shows "Messages ON"/"Messages OFF" even when turning them off).
+    MessagesToggled(bool),
+    /// Graphic detail toggled; payload is `true` for low detail.
+    DetailToggled(bool),
+    /// Screen size slider moved; payload is the new `screenblocks` (3–11).
+    ScreenSizeChanged(u8),
+    /// Mouse sensitivity slider moved; payload is the new value (0–9).
+    MouseSensitivityChanged(u8),
 }
 
 /// What a key did to an open message box.
@@ -326,6 +348,13 @@ static SAVE_ITEMS: &[MenuItem] = &[
     },
 ];
 
+/// An empty row (vanilla `status == -1`): skipped by the cursor.
+const EMPTY_ROW: MenuItem = MenuItem {
+    label: "",
+    action: MenuAction::Noop,
+    enabled: false,
+};
+
 static OPTIONS_ITEMS: &[MenuItem] = &[
     MenuItem {
         label: "End Game",
@@ -333,21 +362,109 @@ static OPTIONS_ITEMS: &[MenuItem] = &[
         enabled: true,
     },
     MenuItem {
+        label: "Messages",
+        action: MenuAction::ToggleMessages,
+        enabled: true,
+    },
+    MenuItem {
+        label: "Graphic Detail",
+        action: MenuAction::ToggleDetail,
+        enabled: true,
+    },
+    MenuItem {
+        label: "Screen Size",
+        action: MenuAction::ScreenSize,
+        enabled: true,
+    },
+    EMPTY_ROW,
+    MenuItem {
+        label: "Mouse Sensitivity",
+        action: MenuAction::MouseSensitivity,
+        enabled: true,
+    },
+    EMPTY_ROW,
+    MenuItem {
         label: "Sound Volume",
+        action: MenuAction::GoTo(MenuPage::Sound),
+        enabled: true,
+    },
+];
+
+static SOUND_ITEMS: &[MenuItem] = &[
+    MenuItem {
+        label: "Sfx Volume",
         action: MenuAction::SfxVolume,
         enabled: true,
     },
+    EMPTY_ROW,
     MenuItem {
         label: "Music Volume",
         action: MenuAction::MusicVolume,
         enabled: true,
     },
-    MenuItem {
-        label: "Controls",
-        action: MenuAction::Noop,
-        enabled: true,
-    },
+    EMPTY_ROW,
 ];
+
+// ---------------------------------------------------------------------------
+// OptionSettings
+// ---------------------------------------------------------------------------
+
+/// Smallest `screenblocks` (vanilla `M_SizeDisplay` lower bound).
+pub const MIN_SCREENBLOCKS: u8 = 3;
+/// Largest `screenblocks`: 11 is full screen with no status bar.
+pub const MAX_SCREENBLOCKS: u8 = 11;
+/// Largest mouse sensitivity (`M_ChangeSensitivity`).
+pub const MAX_MOUSE_SENSITIVITY: u8 = 9;
+
+/// The settings on vanilla's Options page, as `default.cfg` stores them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OptionSettings {
+    /// `show_messages`: HUD messages on.
+    pub show_messages: bool,
+    /// `detaillevel`: low detail on.
+    pub low_detail: bool,
+    /// `screenblocks` (3–11).
+    pub screenblocks: u8,
+    /// `mouse_sensitivity` (0–9).
+    pub mouse_sensitivity: u8,
+}
+
+impl Default for OptionSettings {
+    /// Vanilla defaults: messages on, high detail, `screenblocks` 9,
+    /// mouse sensitivity 5.
+    fn default() -> Self {
+        Self {
+            show_messages: true,
+            low_detail: false,
+            screenblocks: 9,
+            mouse_sensitivity: 5,
+        }
+    }
+}
+
+impl OptionSettings {
+    /// The same settings with the sliders clamped to vanilla ranges.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            screenblocks: self.screenblocks.clamp(MIN_SCREENBLOCKS, MAX_SCREENBLOCKS),
+            mouse_sensitivity: self.mouse_sensitivity.min(MAX_MOUSE_SENSITIVITY),
+            ..self
+        }
+    }
+
+    /// `screenSize` as the Options thermometer shows it (0–8).
+    #[must_use]
+    pub const fn screen_size(self) -> u8 {
+        self.screenblocks.saturating_sub(MIN_SCREENBLOCKS)
+    }
+}
+
+/// Move `value` one `delta` step, clamped to `min..=max`.
+fn step(value: u8, delta: i32, min: u8, max: u8) -> u8 {
+    let moved = (i32::from(value) + delta.signum()).clamp(i32::from(min), i32::from(max));
+    u8::try_from(moved).unwrap_or(value)
+}
 
 // ---------------------------------------------------------------------------
 // GameMenu
@@ -381,6 +498,8 @@ pub struct GameMenu {
     sfx_volume: u8,
     /// Music volume (0–15, vanilla scale).  Mirrors the `music_volume` config key.
     music_volume: u8,
+    /// The Options-page settings (messages, detail, screen size, mouse).
+    options: OptionSettings,
     /// The message box on screen, if any (`messageToPrint`).
     message: Option<MenuMessage>,
     /// A game the player started is running (vanilla `usergame`).
@@ -405,6 +524,7 @@ impl GameMenu {
             skull_tic: 0,
             sfx_volume: 8,
             music_volume: 8,
+            options: OptionSettings::default(),
             message: None,
             usergame: false,
             in_level: false,
@@ -504,6 +624,30 @@ impl GameMenu {
         self.music_volume = music_volume.min(15);
     }
 
+    /// The Options-page settings.
+    #[must_use]
+    pub const fn options(&self) -> OptionSettings {
+        self.options
+    }
+
+    /// Set the Options-page settings (clamped to vanilla ranges), e.g.
+    /// from the config file at startup.
+    pub fn set_options(&mut self, options: OptionSettings) {
+        self.options = options.clamped();
+    }
+
+    /// `M_SizeDisplay`: grow (`delta > 0`) or shrink the view by one
+    /// `screenblocks` step, as the `=` / `-` keys do during play. Returns
+    /// [`MenuResult::ScreenSizeChanged`] when the size actually changed.
+    pub fn size_display(&mut self, delta: i32) -> Option<MenuResult> {
+        let old = self.options.screenblocks;
+        let new = step(old, delta.signum(), MIN_SCREENBLOCKS, MAX_SCREENBLOCKS);
+        (new != old).then(|| {
+            self.options.screenblocks = new;
+            MenuResult::ScreenSizeChanged(new)
+        })
+    }
+
     /// Adjust the highlighted slider by `delta` (left = -1, right = +1).
     ///
     /// Returns the corresponding [`MenuResult`] when the highlighted item
@@ -533,6 +677,22 @@ impl GameMenu {
                 }
                 self.music_volume = new;
                 Some(MenuResult::MusicVolumeChanged(new))
+            }
+            MenuAction::ScreenSize => {
+                let old = self.options.screenblocks;
+                let new = step(old, delta, MIN_SCREENBLOCKS, MAX_SCREENBLOCKS);
+                (new != old).then(|| {
+                    self.options.screenblocks = new;
+                    MenuResult::ScreenSizeChanged(new)
+                })
+            }
+            MenuAction::MouseSensitivity => {
+                let old = self.options.mouse_sensitivity;
+                let new = step(old, delta, 0, MAX_MOUSE_SENSITIVITY);
+                (new != old).then(|| {
+                    self.options.mouse_sensitivity = new;
+                    MenuResult::MouseSensitivityChanged(new)
+                })
             }
             _ => None,
         }
@@ -598,29 +758,42 @@ impl GameMenu {
             MenuPage::Load => LOAD_ITEMS,
             MenuPage::Save => SAVE_ITEMS,
             MenuPage::Options => OPTIONS_ITEMS,
+            MenuPage::Sound => SOUND_ITEMS,
         }
     }
 
-    /// Move the cursor up (wraps from 0 to last item).
+    /// Move the cursor up, wrapping, and skipping empty rows.
     pub fn move_up(&mut self) {
-        let len = self.items().len();
-        if len == 0 {
+        let items = self.items();
+        let len = items.len();
+        if len == 0 || !items.iter().any(|i| i.enabled) {
             return;
         }
-        if self.cursor == 0 {
-            self.cursor = len - 1;
-        } else {
-            self.cursor -= 1;
+        let mut cursor = self.cursor.min(len - 1);
+        loop {
+            cursor = if cursor == 0 { len - 1 } else { cursor - 1 };
+            if items[cursor].enabled {
+                break;
+            }
         }
+        self.cursor = cursor;
     }
 
-    /// Move the cursor down (wraps from last item to 0).
+    /// Move the cursor down, wrapping, and skipping empty rows.
     pub fn move_down(&mut self) {
-        let len = self.items().len();
-        if len == 0 {
+        let items = self.items();
+        let len = items.len();
+        if len == 0 || !items.iter().any(|i| i.enabled) {
             return;
         }
-        self.cursor = (self.cursor + 1) % len;
+        let mut cursor = self.cursor.min(len - 1);
+        loop {
+            cursor = (cursor + 1) % len;
+            if items[cursor].enabled {
+                break;
+            }
+        }
+        self.cursor = cursor;
     }
 
     /// Activate the currently-highlighted item.
@@ -686,8 +859,20 @@ impl GameMenu {
                 self.start_message(message::END_GAME_MESSAGE, Some(MessageRoutine::EndGame));
                 Some(MenuResult::MessageShown)
             }
-            // Sliders are adjusted with left/right (see `adjust`), not Enter.
-            MenuAction::SfxVolume | MenuAction::MusicVolume | MenuAction::Noop => None,
+            // Enter on a slider moves it right, as in vanilla `M_Responder`.
+            MenuAction::SfxVolume
+            | MenuAction::MusicVolume
+            | MenuAction::ScreenSize
+            | MenuAction::MouseSensitivity => self.adjust(1),
+            MenuAction::ToggleMessages => {
+                self.options.show_messages = !self.options.show_messages;
+                Some(MenuResult::MessagesToggled(self.options.show_messages))
+            }
+            MenuAction::ToggleDetail => {
+                self.options.low_detail = !self.options.low_detail;
+                Some(MenuResult::DetailToggled(self.options.low_detail))
+            }
+            MenuAction::Noop => None,
         }
     }
 
@@ -715,6 +900,10 @@ impl GameMenu {
             }
             MenuPage::Load | MenuPage::Save | MenuPage::Options => {
                 self.page = MenuPage::Main;
+                self.cursor = 0;
+            }
+            MenuPage::Sound => {
+                self.page = MenuPage::Options;
                 self.cursor = 0;
             }
         }
@@ -966,13 +1155,13 @@ mod tests {
     }
 
     #[test]
-    fn options_page_has_4_items() {
+    fn options_page_has_8_rows() {
         let mut menu = GameMenu::new(GameVersion::Doom1);
         menu.open();
         menu.cursor = 1; // "Options"
         menu.select(); // -> Options
         assert_eq!(menu.page(), MenuPage::Options);
-        assert_eq!(menu.items().len(), 4);
+        assert_eq!(menu.items().len(), 8);
     }
 
     // =======================================================================
@@ -1242,7 +1431,7 @@ mod tests {
         menu.open();
         menu.cursor = 1; // "Options"
         menu.select(); // -> Options page
-        menu.cursor = 3; // "Controls" is a no-op
+        menu.cursor = 4; // an empty row
         let result = menu.select();
         assert!(result.is_none());
     }

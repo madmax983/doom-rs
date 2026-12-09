@@ -58,17 +58,34 @@ pub fn draw_fuzz_column(
     fuzz_pos: &mut usize,
     colormap: Option<&ColormapCache>,
 ) {
-    if x >= FB_WIDTH || y_top > y_bot {
+    draw_fuzz_column_in_view(fb, x, y_top, y_bot, FB_HEIGHT, fuzz_pos, colormap);
+}
+
+/// [`draw_fuzz_column`] inside a view window `view_height` rows tall: the
+/// source row is clamped to the window, as vanilla `R_DrawFuzzColumn`
+/// clamps `dc_yl`/`dc_yh` to `1..viewheight-2`, so fuzz never samples
+/// pixels outside the view.
+pub fn draw_fuzz_column_in_view(
+    fb: &mut Framebuffer,
+    x: usize,
+    y_top: usize,
+    y_bot: usize,
+    view_height: usize,
+    fuzz_pos: &mut usize,
+    colormap: Option<&ColormapCache>,
+) {
+    let view_height = view_height.clamp(1, FB_HEIGHT);
+    if x >= FB_WIDTH || y_top > y_bot || y_top >= view_height {
         return;
     }
 
-    let y_bot = y_bot.min(FB_HEIGHT - 1);
+    let y_bot = y_bot.min(view_height - 1);
 
     for y in y_top..=y_bot {
         let offset = FUZZ_TABLE[*fuzz_pos % FUZZ_TABLE.len()];
 
         // Compute the source row, clamping to valid framebuffer rows.
-        let source_y = (y as i32 + offset).clamp(0, (FB_HEIGHT - 1) as i32) as usize;
+        let source_y = (y as i32 + offset).clamp(0, (view_height - 1) as i32) as usize;
         let source_idx = source_y * FB_WIDTH + x;
 
         // Read existing pixel from the offset position.

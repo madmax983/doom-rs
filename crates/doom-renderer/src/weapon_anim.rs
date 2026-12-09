@@ -20,6 +20,7 @@ use crate::column::IDENTITY_COLORMAP;
 use crate::framebuffer::Framebuffer;
 use crate::lighting::LightParams;
 use crate::sprite::{SpriteCache, draw_weapon_frame};
+use crate::view_window::draw_psprite_in_view;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -361,6 +362,54 @@ pub fn draw_weapon_animated_with_override(
                 sx,
                 sy,
                 fixed_colormap.unwrap_or(&IDENTITY_COLORMAP),
+            );
+        }
+    }
+}
+
+/// Vanilla psprite `(sx, sy)` in whole pixels for the current animation
+/// state: `sy` is `WEAPONTOP` (32) plus the same raise and bob offsets the
+/// bottom-anchored overlay applies on top of [`WEAPON_BASE_Y`].
+#[must_use]
+pub const fn psprite_position(anim: &WeaponAnimState) -> (i32, i32) {
+    (
+        anim.screen_x(),
+        crate::view_window::PSPRITE_WEAPON_TOP + anim.screen_y() - WEAPON_BASE_Y,
+    )
+}
+
+/// [`draw_weapon_animated_with_override`] for a view window: the weapon and
+/// flash are placed and scaled like vanilla `R_DrawPlayerSprites`, in
+/// view-local coordinates (see [`crate::view_window::draw_psprite_in_view`]).
+pub fn draw_weapon_in_view(
+    fb: &mut Framebuffer,
+    anim: &WeaponAnimState,
+    cache: &SpriteCache,
+    colormap: &[u8; 256],
+    fixed_colormap: Option<&[u8; 256]>,
+    view: &doom_types::ViewWindow,
+) {
+    let (sx, sy) = psprite_position(anim);
+    let main_colormap = fixed_colormap.map_or(
+        if anim.current.full_bright {
+            &IDENTITY_COLORMAP
+        } else {
+            colormap
+        },
+        |override_cm| override_cm,
+    );
+    if let Some(frame) = cache.get(&anim.current.sprite_name) {
+        draw_psprite_in_view(fb, frame, sx, sy, main_colormap, view);
+    }
+    if anim.current.flash_active {
+        if let Some(flash_frame) = cache.get(&anim.current.flash_sprite) {
+            draw_psprite_in_view(
+                fb,
+                flash_frame,
+                sx,
+                sy,
+                fixed_colormap.unwrap_or(&IDENTITY_COLORMAP),
+                view,
             );
         }
     }
