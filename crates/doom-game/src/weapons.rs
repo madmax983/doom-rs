@@ -265,7 +265,7 @@ fn init_psprite_state(player: &mut PlayerState, slot: usize, state: StateNum) {
         return;
     }
 
-    let Some(entry) = STATES.get(state.0 as usize) else {
+    let Some(entry) = crate::tables::states().get(state.0 as usize) else {
         psprite.state = StateNum::NULL;
         psprite.tics = 0;
         return;
@@ -288,7 +288,7 @@ fn set_psprite_state(
             return;
         }
 
-        let Some(entry) = STATES.get(state.0 as usize) else {
+        let Some(entry) = crate::tables::states().get(state.0 as usize) else {
             gs.player.psprites[slot].state = StateNum::NULL;
             gs.player.psprites[slot].tics = 0;
             return;
@@ -360,7 +360,9 @@ fn queue_weapon_sound_and_noise(gs: &mut GameState, weapon: WeaponType, _level: 
 }
 
 fn set_player_mobj_state(gs: &mut GameState, state: StateNum) {
-    let tics = STATES.get(state.0 as usize).map_or(0, |entry| entry.tics);
+    let tics = crate::tables::states()
+        .get(state.0 as usize)
+        .map_or(0, |entry| entry.tics);
     if let Some(player_mobj) = gs.mobjslab.get_mut(gs.player.handle) {
         player_mobj.state = state;
         player_mobj.tics = tics;
@@ -739,7 +741,8 @@ pub fn tick_psprites(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     if gs.player.psprites[psprite_slots::WEAPON].state == StateNum::NULL && !gs.player.is_dead() {
         setup_psprites(&mut gs.player);
     }
-    if let Some(state) = STATES.get(gs.player.psprites[psprite_slots::WEAPON].state.0 as usize)
+    if let Some(state) =
+        crate::tables::states().get(gs.player.psprites[psprite_slots::WEAPON].state.0 as usize)
         && state.sprite != weapon_psprite_sprite(gs.player.weapon)
         && !gs.player.is_dead()
     {
@@ -1118,7 +1121,7 @@ mod tests {
             (ids::S_SGUN9, 7, ids::S_SGUN),
         ];
         for (state, tics, next) in expected {
-            let entry = &STATES[state as usize];
+            let entry = &crate::tables::states()[state as usize];
             assert_eq!(entry.tics, tics, "state {state} tics must match info.c");
             assert_eq!(
                 entry.next_state,
@@ -1432,7 +1435,8 @@ mod tests {
         tick_psprites(&mut gs, TicCmd::default(), None);
 
         assert_eq!(
-            STATES[gs.player.psprites[psprite_slots::WEAPON].state.0 as usize].sprite,
+            crate::tables::states()[gs.player.psprites[psprite_slots::WEAPON].state.0 as usize]
+                .sprite,
             sprite_names::SPR_SHTG,
             "psprite ticking must repair stale weapon overlay state after an out-of-band weapon change"
         );

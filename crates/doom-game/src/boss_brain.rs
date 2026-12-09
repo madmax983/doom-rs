@@ -17,7 +17,6 @@ use doom_types::Fixed16_16;
 use doom_types::mobj_kind::MobjKind;
 
 use crate::mobj::{MobjHandle, StateNum, flags};
-use crate::mobjinfo::MOBJINFO;
 use crate::sound_prop::{ActorSfx, SoundRequest};
 use crate::spawn::Skill;
 use crate::state::GameState;
@@ -219,7 +218,7 @@ pub(crate) fn a_spawn_fly(gs: &mut GameState, handle: MobjHandle, level: Option<
     let kind = spawn_fly_kind(gs.p_random());
     let newmobj = crate::spawn::p_spawn_mobj(gs, level, tx, ty, tz, kind);
     if crate::actions::p_look_for_players(gs, newmobj, true, level) {
-        let see = MOBJINFO[kind as usize].see_state;
+        let see = crate::tables::mobjinfo()[kind as usize].see_state;
         crate::tic::p_set_mobj_state(gs, newmobj, see, level);
     }
 

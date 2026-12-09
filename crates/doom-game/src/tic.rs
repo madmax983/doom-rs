@@ -94,7 +94,7 @@ pub fn p_set_mobj_state(
             return false;
         }
 
-        let entry = match crate::states::STATES.get(state.0 as usize) {
+        let entry = match crate::tables::states().get(state.0 as usize) {
             Some(entry) => *entry,
             None => return false,
         };
@@ -230,7 +230,7 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
 
     // --- Phase 3: State transition ---
     // Look up next_state from the STATES table.
-    let next_sn = crate::states::STATES
+    let next_sn = crate::tables::states()
         .get(cur_state.0 as usize)
         .map_or(StateNum::NULL, |e| e.next_state);
 
@@ -665,7 +665,7 @@ fn tick_player_mobj_state(gs: &mut GameState, level: Option<&Level>) {
         }
         mo.state
     };
-    let next_sn = crate::states::STATES
+    let next_sn = crate::tables::states()
         .get(usize::from(cur_state.0))
         .map_or(StateNum::NULL, |e| e.next_state);
     if next_sn != StateNum::NULL {
@@ -755,7 +755,7 @@ impl GameState {
         };
 
         // Step 2: look up next_state.
-        let next_sn = crate::states::STATES
+        let next_sn = crate::tables::states()
             .get(cur_state.0 as usize)
             .map_or(StateNum::NULL, |e| e.next_state);
 
@@ -1351,7 +1351,7 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
         if flags0 & flags::MF_SKULLFLY != 0 {
             let spawn_state = {
                 let mo = gs.mobjslab.get(handle).expect("mobj exists");
-                crate::mobjinfo::MOBJINFO[mo.kind as usize].spawn_state
+                crate::tables::mobjinfo()[mo.kind as usize].spawn_state
             };
             if let Some(mo) = gs.mobjslab.get_mut(handle) {
                 mo.flags &= !flags::MF_SKULLFLY;
@@ -1753,7 +1753,7 @@ fn p_explode_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&Leve
         mo.momx = Fixed16_16::ZERO;
         mo.momy = Fixed16_16::ZERO;
         mo.momz = Fixed16_16::ZERO;
-        crate::mobjinfo::MOBJINFO[mo.kind as usize].death_state
+        crate::tables::mobjinfo()[mo.kind as usize].death_state
     };
 
     // P_SetMobjState(deathstate) fires the death-state action (rocket ->
@@ -1952,7 +1952,7 @@ mod tests {
         mo.health = 1000;
         let handle = gs.mobjslab.alloc(mo);
 
-        let death_state = crate::mobjinfo::MOBJINFO[MobjKind::ImpFireball as usize].death_state;
+        let death_state = crate::tables::mobjinfo()[MobjKind::ImpFireball as usize].death_state;
         let before = gs.rng.index();
         p_explode_missile(&mut gs, handle, None);
         assert_eq!(
@@ -1971,7 +1971,7 @@ mod tests {
         assert_eq!(mo.momx, Fixed16_16::ZERO);
         assert_eq!(mo.momy, Fixed16_16::ZERO);
         assert_eq!(mo.momz, Fixed16_16::ZERO);
-        let base = crate::states::STATES[death_state.0 as usize].tics;
+        let base = crate::tables::states()[death_state.0 as usize].tics;
         assert!(
             mo.tics >= 1 && mo.tics <= base,
             "tics {} in [1,{base}]",
@@ -2236,7 +2236,10 @@ mod tests {
 
         let mo = gs.mobjslab.get(handle).expect("trooper mobj should exist");
         assert_eq!(mo.state, StateNum(ids::S_POSS_STND2));
-        assert_eq!(mo.tics, 10, "should have reloaded tics from STATES table");
+        assert_eq!(
+            mo.tics, 10,
+            "should have reloaded tics from crate::tables::states() table"
+        );
     }
 
     #[test]
@@ -2933,7 +2936,7 @@ mod tests {
     #[test]
     fn tick_mobj_invalid_state_transitions_to_null() {
         let mut gs = make_game_state();
-        let invalid_state = StateNum(crate::states::STATES.len() as u16 + 100);
+        let invalid_state = StateNum(crate::tables::states().len() as u16 + 100);
         let trooper = make_trooper(invalid_state, 1);
         let handle = gs.mobjslab.alloc(trooper);
 

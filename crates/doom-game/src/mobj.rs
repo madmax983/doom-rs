@@ -128,7 +128,7 @@ impl StateNum {
 }
 
 /// One step in an actor's state machine.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MobjStateEntry {
     /// Sprite number (index into `sprite_names::SPRITE_NAMES`).
     pub sprite: u16,

@@ -20,7 +20,6 @@ use crate::actions::{
 };
 use crate::geom::{fine_cosine, fine_sine, fixed_mul, p_aprox_distance, r_point_to_angle2};
 use crate::mobj::{MobjHandle, StateNum, flags};
-use crate::mobjinfo::MOBJINFO;
 use crate::sound_prop::{ActorSfx, SoundRequest};
 use crate::state::GameState;
 use crate::states::ids;
@@ -128,10 +127,9 @@ fn refire(gs: &mut GameState, handle: MobjHandle, threshold: u8, level: Option<&
         .map_or(MobjHandle::NULL, |m| m.target);
     let alive = gs.mobjslab.get(target).is_some_and(|t| t.health > 0);
     if target == MobjHandle::NULL || !alive || !sight_or_local(gs, handle, target, level) {
-        let see = gs
-            .mobjslab
-            .get(handle)
-            .map_or(0, |m| MOBJINFO[m.kind as usize].see_state.0);
+        let see = gs.mobjslab.get(handle).map_or(0, |m| {
+            crate::tables::mobjinfo()[m.kind as usize].see_state.0
+        });
         set_state(gs, handle, see, level);
     }
 }
@@ -442,8 +440,10 @@ fn a_pain_shoot_skull(gs: &mut GameState, handle: MobjHandle, angle: u32, level:
     };
     let (ax, ay, az, kind, target) = (mo.x, mo.y, mo.z, mo.kind, mo.target);
     let prestep = 4 * FRACUNIT
-        + 3 * (MOBJINFO[kind as usize].radius.raw()
-            + MOBJINFO[MobjKind::LostSoul as usize].radius.raw())
+        + 3 * (crate::tables::mobjinfo()[kind as usize].radius.raw()
+            + crate::tables::mobjinfo()[MobjKind::LostSoul as usize]
+                .radius
+                .raw())
             / 2;
     let x = ax + Fixed16_16::from_raw(fixed_mul(prestep, fine_cosine(angle)));
     let y = ay + Fixed16_16::from_raw(fixed_mul(prestep, fine_sine(angle)));
@@ -503,11 +503,14 @@ fn vile_check(
     if t.flags & flags::MF_CORPSE == 0 || t.tics != -1 {
         return false;
     }
-    let info = &MOBJINFO[t.kind as usize];
+    let info = &crate::tables::mobjinfo()[t.kind as usize];
     if info.raise_state == StateNum::NULL {
         return false;
     }
-    let maxdist = info.radius.raw() + MOBJINFO[MobjKind::ArchVile as usize].radius.raw();
+    let maxdist = info.radius.raw()
+        + crate::tables::mobjinfo()[MobjKind::ArchVile as usize]
+            .radius
+            .raw();
     if (t.x.raw() - tryx).abs() > maxdist || (t.y.raw() - tryy).abs() > maxdist {
         return false;
     }
@@ -562,7 +565,7 @@ pub(crate) fn a_vile_chase(gs: &mut GameState, handle: MobjHandle, level: Option
     };
     let movedir = usize::from(mo.movedir);
     if movedir < 8 {
-        let speed = MOBJINFO[mo.kind as usize].speed;
+        let speed = crate::tables::mobjinfo()[mo.kind as usize].speed;
         let tryx = mo.x.raw().wrapping_add(speed.wrapping_mul(XSPEED[movedir]));
         let tryy = mo.y.raw().wrapping_add(speed.wrapping_mul(YSPEED[movedir]));
         if let Some(corpse) = find_vile_corpse(gs, tryx, tryy, level) {
@@ -584,7 +587,7 @@ pub(crate) fn a_vile_chase(gs: &mut GameState, handle: MobjHandle, level: Option
                 .mobjslab
                 .get(corpse)
                 .map_or(MobjKind::Trooper, |m| m.kind);
-            let info = MOBJINFO[kind as usize];
+            let info = crate::tables::mobjinfo()[kind as usize];
             set_state(gs, corpse, info.raise_state.0, level);
             if let Some(c) = gs.mobjslab.get_mut(corpse) {
                 // Vanilla quadruples the height again here (the famous
@@ -681,7 +684,7 @@ pub(crate) fn a_vile_attack(gs: &mut GameState, handle: MobjHandle, level: Optio
     start_sound(gs, handle, ActorSfx::BarrelExplode);
     crate::combat::damage_mobj(gs, target, handle, 20);
     if let Some(t) = gs.mobjslab.get_mut(target) {
-        let mass = MOBJINFO[t.kind as usize].mass.max(1);
+        let mass = crate::tables::mobjinfo()[t.kind as usize].mass.max(1);
         t.momz = Fixed16_16::from_raw(1000 * FRACUNIT / mass);
     }
     let Some(v) = gs.mobjslab.get(handle) else {
@@ -1488,7 +1491,7 @@ mod tests {
 
     fn corpse(gs: &mut GameState, kind: MobjKind, x: i32, y: i32) -> MobjHandle {
         let h = spawn(gs, kind, x, y);
-        let death = MOBJINFO[kind as usize].death_state.0;
+        let death = crate::tables::mobjinfo()[kind as usize].death_state.0;
         set_state(gs, h, death, None);
         if let Some(m) = gs.mobjslab.get_mut(h) {
             m.flags = (m.flags & !flags::MF_SOLID) | flags::MF_CORPSE;
@@ -1511,7 +1514,7 @@ mod tests {
         assert_eq!(state_of(&gs, vile), ids::S_VILE_HEAL1);
         assert_eq!(gs.mobjslab.get(vile).expect("vile").target, player);
         let c = gs.mobjslab.get(body).expect("body");
-        let info = &MOBJINFO[MobjKind::Trooper as usize];
+        let info = &crate::tables::mobjinfo()[MobjKind::Trooper as usize];
         assert_eq!(c.state, info.raise_state);
         assert_eq!(c.health, info.spawn_health);
         assert_eq!(c.flags, info.flags);
@@ -1602,7 +1605,7 @@ mod tests {
         a_vile_attack(&mut gs, vile, None);
         // 20 direct, plus the 70-point blast centred 24 units away.
         assert!(health_of(&gs, player) <= 80);
-        let mass = MOBJINFO[MobjKind::Player as usize].mass;
+        let mass = crate::tables::mobjinfo()[MobjKind::Player as usize].mass;
         assert_eq!(
             gs.mobjslab.get(player).expect("player").momz,
             Fixed16_16::from_raw(1000 * FRACUNIT / mass)
