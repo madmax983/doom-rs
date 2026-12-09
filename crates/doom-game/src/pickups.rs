@@ -39,177 +39,28 @@ const STRENGTH_TICS: u32 = u32::MAX;
 
 /// Map a `DoomEd` thing type number to a `MobjKind`.
 ///
-/// Returns `None` for unknown or unimplemented thing types.  This covers
-/// all standard Doom pickups, monsters, decorations, and player starts
-/// that have corresponding `MobjKind` variants.
+/// Player 1's start (type 1) maps to [`MobjKind::Player`]; every other number
+/// is looked up in vanilla `mobjinfo[]` the way `P_SpawnMapThing` does.
+/// Returns `None` for numbers no `mobjinfo` entry places.
 #[must_use]
-pub const fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
-    match doomed_type {
-        // Player starts (only player 1 has a MobjKind variant)
-        1 => Some(MobjKind::Player),
-
-        // Monsters
-        3004 => Some(MobjKind::Trooper),
-        9 => Some(MobjKind::Sergeant),
-        3001 => Some(MobjKind::Imp),
-        3002 => Some(MobjKind::Demon),
-        58 => Some(MobjKind::Spectre),
-        3006 => Some(MobjKind::LostSoul),
-        3005 => Some(MobjKind::Cacodemon),
-        3003 => Some(MobjKind::BaronOfHell),
-        69 => Some(MobjKind::HellKnight),
-        68 => Some(MobjKind::Arachnotron),
-        71 => Some(MobjKind::PainElemental),
-        66 => Some(MobjKind::Revenant),
-        67 => Some(MobjKind::Mancubus),
-        64 => Some(MobjKind::ArchVile),
-        7 => Some(MobjKind::SpiderMastermind),
-        16 => Some(MobjKind::Cyberdemon),
-        84 => Some(MobjKind::WolfSS),
-        65 => Some(MobjKind::Chaingunner),
-
-        // Weapons
-        2001 => Some(MobjKind::Shotgun),
-        82 => Some(MobjKind::SuperShotgun),
-        2002 => Some(MobjKind::Chaingun),
-        2003 => Some(MobjKind::RocketLauncher),
-        2004 => Some(MobjKind::PlasmaRifle),
-        2006 => Some(MobjKind::BfgPickup),
-        2005 => Some(MobjKind::Chainsaw),
-
-        // Ammo
-        2007 => Some(MobjKind::Clip),
-        2048 => Some(MobjKind::ClipBox),
-        2008 => Some(MobjKind::Shell),
-        2049 => Some(MobjKind::ShellBox),
-        2010 => Some(MobjKind::RocketAmmo),
-        2046 => Some(MobjKind::RocketBox),
-        2047 => Some(MobjKind::Cell),
-        17 => Some(MobjKind::CellPack),
-
-        // Health & Armor
-        2014 => Some(MobjKind::HealthBonus),
-        2015 => Some(MobjKind::ArmorBonus),
-        2018 => Some(MobjKind::GreenArmor),
-        2019 => Some(MobjKind::BlueArmor),
-        2011 => Some(MobjKind::Stimpack),
-        2012 => Some(MobjKind::Medikit),
-        83 => Some(MobjKind::Megasphere),
-        2013 => Some(MobjKind::Soulsphere),
-
-        // Keys
-        5 => Some(MobjKind::BlueCard),
-        13 => Some(MobjKind::RedCard),
-        6 => Some(MobjKind::YellowCard),
-        40 => Some(MobjKind::BlueSkull),
-        38 => Some(MobjKind::RedSkull),
-        39 => Some(MobjKind::YellowSkull),
-
-        // Power-ups
-        2023 => Some(MobjKind::Berserk),
-        2024 => Some(MobjKind::BlurSphere),
-        2025 => Some(MobjKind::RadSuit),
-        2026 => Some(MobjKind::Allmap),
-        2045 => Some(MobjKind::Infrared),
-        2022 => Some(MobjKind::InvulnerabilitySphere),
-        8 => Some(MobjKind::Backpack),
-
-        // Decorations
-        2035 => Some(MobjKind::Barrel),
-        85 => Some(MobjKind::TechLamp),
-        86 => Some(MobjKind::TechLamp2),
-
-        // Boss specials
-        87 => Some(MobjKind::BossTarget),
-        88 => Some(MobjKind::BossBrain),
-        89 => Some(MobjKind::BossSpit),
-        72 => Some(MobjKind::CommanderKeen),
-
-        _ => None,
+pub fn doomed_type_to_kind(doomed_type: u16) -> Option<MobjKind> {
+    if doomed_type == 1 {
+        return Some(MobjKind::Player);
     }
+    crate::mobjinfo::kind_for_doomednum(doomed_type)
 }
 
-/// Reverse of [`doomed_type_to_kind`]: map a `MobjKind` back to its `DoomEd`
-/// type number so live mobjs can be passed to the sprite renderer.
+/// Reverse of [`doomed_type_to_kind`]: the `DoomEd` type number that places
+/// `kind` in a map.
 ///
-/// Returns `None` for internal kinds that have no WAD thing type (projectiles,
-/// visual effects, etc.).
+/// Returns `None` for kinds that are never placed in maps (projectiles,
+/// visual effects).
 #[must_use]
-pub const fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
-    Some(match kind {
-        MobjKind::Player => 1,
-        // Monsters
-        MobjKind::Trooper => 3004,
-        MobjKind::Sergeant => 9,
-        MobjKind::Imp => 3001,
-        MobjKind::Demon => 3002,
-        MobjKind::Spectre => 58,
-        MobjKind::LostSoul => 3006,
-        MobjKind::Cacodemon => 3005,
-        MobjKind::BaronOfHell => 3003,
-        MobjKind::HellKnight => 69,
-        MobjKind::Arachnotron => 68,
-        MobjKind::PainElemental => 71,
-        MobjKind::Revenant => 66,
-        MobjKind::Mancubus => 67,
-        MobjKind::ArchVile => 64,
-        MobjKind::SpiderMastermind => 7,
-        MobjKind::Cyberdemon => 16,
-        MobjKind::WolfSS => 84,
-        MobjKind::Chaingunner => 65,
-        // Weapons
-        MobjKind::Shotgun => 2001,
-        MobjKind::SuperShotgun => 82,
-        MobjKind::Chaingun => 2002,
-        MobjKind::RocketLauncher => 2003,
-        MobjKind::PlasmaRifle => 2004,
-        MobjKind::BfgPickup => 2006,
-        MobjKind::Chainsaw => 2005,
-        // Ammo
-        MobjKind::Clip => 2007,
-        MobjKind::ClipBox => 2048,
-        MobjKind::Shell => 2008,
-        MobjKind::ShellBox => 2049,
-        MobjKind::RocketAmmo => 2010,
-        MobjKind::RocketBox => 2046,
-        MobjKind::Cell => 2047,
-        MobjKind::CellPack => 17,
-        // Health & armor
-        MobjKind::HealthBonus => 2014,
-        MobjKind::ArmorBonus => 2015,
-        MobjKind::GreenArmor => 2018,
-        MobjKind::BlueArmor => 2019,
-        MobjKind::Stimpack => 2011,
-        MobjKind::Medikit => 2012,
-        MobjKind::Megasphere => 83,
-        MobjKind::Soulsphere => 2013,
-        // Keys
-        MobjKind::BlueCard => 5,
-        MobjKind::RedCard => 13,
-        MobjKind::YellowCard => 6,
-        MobjKind::BlueSkull => 40,
-        MobjKind::RedSkull => 38,
-        MobjKind::YellowSkull => 39,
-        // Power-ups
-        MobjKind::Berserk => 2023,
-        MobjKind::BlurSphere => 2024,
-        MobjKind::RadSuit => 2025,
-        MobjKind::Allmap => 2026,
-        MobjKind::Infrared => 2045,
-        MobjKind::InvulnerabilitySphere => 2022,
-        MobjKind::Backpack => 8,
-        // Decorations
-        MobjKind::Barrel => 2035,
-        MobjKind::TechLamp => 85,
-        MobjKind::TechLamp2 => 86,
-        // Boss specials
-        MobjKind::BossBrain => 88,
-        MobjKind::BossTarget => 87,
-        MobjKind::BossSpit => 89,
-        MobjKind::CommanderKeen => 72,
-        // Projectiles and visual effects have no DoomEd number.
-        _ => return None,
-    })
+pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
+    if kind == MobjKind::Player {
+        return Some(1);
+    }
+    u16::try_from(crate::mobjinfo::MOBJINFO[kind as usize].doomednum).ok()
 }
 
 // ---------------------------------------------------------------------------

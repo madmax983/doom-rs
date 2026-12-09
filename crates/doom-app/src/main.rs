@@ -44,7 +44,7 @@ use doom_game::cheats as game_cheats;
 use doom_game::dehacked::DehPatch;
 use doom_game::{
     AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen, init_conveyors,
-    init_scrolling_walls, init_sector_lights, kind_to_doomed_type, spawn_level_things,
+    init_scrolling_walls, init_sector_lights, spawn_level_things,
 };
 use doom_game::{MOBJINFO, STATES};
 use doom_map::Level;
@@ -56,7 +56,7 @@ use doom_renderer::{
     draw_automap_ex, draw_finale, draw_intermission, draw_intermission_wad, draw_menu_message,
     draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad, draw_weapon_animated_with_override,
     render_actors_with_masked_and_fixed_colormap_ex, render_flag_from_state,
-    render_level_with_view_height_and_extra_light_and_fixed_colormap, thing_sprite_prefix,
+    render_level_with_view_height_and_extra_light_and_fixed_colormap,
 };
 use doom_tui::{DoomApp, DoomEventLoop, RendererMode, TicInput};
 use doom_types::weapons::WeaponType;
@@ -1852,18 +1852,10 @@ impl DoomApp for DoomGame {
                             .map_or((doom_game::states::sprite_names::SPR_NONE, 0), |s| {
                                 (s.sprite, s.frame)
                             });
-                        // For items whose spawn_state is S_NULL (sprite = SPR_NONE),
-                        // fall back to the DoomEd-type-derived prefix so they still render.
-                        let fallback_prefix = if sprite == doom_game::states::sprite_names::SPR_NONE
-                        {
-                            kind_to_doomed_type(mo.kind).and_then(thing_sprite_prefix)
-                        } else {
-                            None
-                        };
-                        // Skip completely if no sprite and no fallback.
-                        if sprite == doom_game::states::sprite_names::SPR_NONE
-                            && fallback_prefix.is_none()
-                        {
+                        // Every mobj, items and decorations included, now runs
+                        // its vanilla spawn states, so SPR_NONE only means
+                        // "nothing to draw" (S_NULL).
+                        if sprite == doom_game::states::sprite_names::SPR_NONE {
                             return None;
                         }
                         Some(ActorRenderInfo {
@@ -1875,7 +1867,7 @@ impl DoomApp for DoomGame {
                             frame,
                             height: mo.height.0,
                             render_flag: render_flag_from_state(frame, mo.flags),
-                            fallback_prefix,
+                            fallback_prefix: None,
                         })
                     });
                 render_actors_with_masked_and_fixed_colormap_ex(

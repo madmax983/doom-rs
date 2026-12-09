@@ -271,18 +271,17 @@ pub fn spawn_level_things(
             continue;
         }
 
-        // --- Look up the placeable DoomEd type. ---
-        // Vanilla scans mobjinfo[] for a matching doomednum (I_Error if none).
-        // `spawn_thing_tics` returns that type's spawnstate tic count, which
-        // drives the tic-randomization draw.  We consume the spawn RNG for
-        // EVERY placeable type so the stream matches vanilla, and build a
-        // fully-simulated Mobj for the subset of types we model (monsters,
-        // items, barrels); other placeable types (static/animated decorations)
-        // currently only consume their RNG draws.
-        let Some(spawnstate_tics) = spawn_thing_tics(ttype) else {
-            // Not a placeable vanilla type (vanilla would I_Error). Skip.
+        // --- Find which type to spawn (vanilla scans mobjinfo[] for the
+        // doomednum, and I_Errors if there is none; we skip the thing). ---
+        let Some(kind) = crate::mobjinfo::kind_for_doomednum(ttype) else {
             continue;
         };
+        let info = &MOBJINFO[kind as usize];
+
+        // Vanilla: don't spawn keycards and players in deathmatch.
+        if game_mode == GameMode::Deathmatch && info.flags & flags::MF_NOTDMATCH != 0 {
+            continue;
+        }
 
         let angle = spawn_angle_to_bam(thing.angle);
         let x = Fixed16_16::from_int(i32::from(thing.x));
@@ -291,73 +290,19 @@ pub fn spawn_level_things(
         // P_SpawnMobj (p_mobj.c:547): mobj->lastlook = P_Random() % MAXPLAYERS.
         let _lastlook = u32::from(gs.p_random()) % u32::from(MAXPLAYERS);
 
-        // P_SpawnMapThing (p_mobj.c:851): after P_SpawnMobj,
-        //   if (mobj->tics > 0)
-        //       mobj->tics = 1 + (P_Random() % mobj->tics);
-        // Randomizes the initial animation phase. One draw when tics > 0.
-        let randomized_tics: Option<i16> = if spawnstate_tics > 0 {
-            Some((1 + (i32::from(gs.p_random()) % i32::from(spawnstate_tics))) as i16)
-        } else {
-            None
-        };
-
-        // Build a simulated Mobj for the types we model.  Decorations we don't
-        // model have already consumed their RNG draws above.
-        let Some(kind) = doomed_type_to_kind(ttype) else {
-            // Unmodeled placeable type. If it is a vanilla SOLID decoration
-            // (tech pillars, torches, hanging bodies, …), it still occupies
-            // space: vanilla `P_CheckPosition` blocks any monster/player/missile
-            // that would overlap it. We were silently dropping these, so a
-            // monster whose vanilla chase step is blocked by a pillar instead
-            // walked straight through — flipping its `A_Chase` into the
-            // `P_NewChaseDir`/`P_TryWalk` branch (extra P_Random draws) one tic
-            // apart from vanilla and desyncing the demo (DEMO3/E1M7 lt970: an
-            // imp at (640,-160) walked through the MT_MISC48 techno-pillar the
-            // vanilla imp was blocked by). Spawn the collision-only body so the
-            // clip test matches. These decorations are inert (static `S_NULL`
-            // hold, no thinker RNG), so this adds no draws to the stream.
-            if let Some((radius_units, height_units, spawn_ceiling)) = solid_decoration_dims(ttype)
-            {
-                let mut deco = Mobj::new(MobjKind::Column, x, y, angle);
-                apply_mobjinfo_defaults(&mut deco);
-                deco.radius = Fixed16_16::from_int(radius_units);
-                deco.height = Fixed16_16::from_int(height_units);
-                deco.flags = if spawn_ceiling {
-                    flags::MF_SOLID | flags::MF_SPAWNCEILING | flags::MF_NOGRAVITY
-                } else {
-                    flags::MF_SOLID
-                };
-                sync_mobj_to_level(level, &mut deco);
-                deco.spawn_x = x;
-                deco.spawn_y = y;
-                deco.spawn_angle = angle;
-                deco.spawn_type = ttype;
-                gs.mobjslab.alloc(deco);
-            }
-            continue;
-        };
-        if kind == MobjKind::Player {
-            continue; // unreachable for ttype > 4, but guard defensively.
-        }
-
+        // P_SpawnMobj sets the spawn state and its tics; every map thing is a
+        // real, state-driven mobj, so items bob, torches flicker and corpses
+        // and decorations are drawn and (when MF_SOLID) block movement.
         let mut mo = Mobj::new(kind, x, y, angle);
         apply_mobjinfo_defaults(&mut mo);
         sync_mobj_to_level(level, &mut mo);
 
-        // Apply the vanilla tic-randomization result to the simulated mobj, but
-        // ONLY for mobjs whose spawnstate we actually model (monsters, barrels).
-        // Pickups use the placeholder `ITEM` mobjinfo whose spawn_state is
-        // `S_NULL` (tics = -1, an infinite hold): in vanilla these items loop a
-        // bright bobbing animation forever and never disappear until collected.
-        // If we overwrote their infinite tics with the positive randomized count,
-        // the state machine would count down and transition `S_NULL -> S_NULL`,
-        // removing the item a few tics after level start (e.g. the E1M5 green
-        // armor vanished before the player reached it). The `P_Random` draw above
-        // is still consumed unconditionally, preserving demo RNG-stream parity.
-        if let Some(t) = randomized_tics
-            && mo.state != crate::mobj::StateNum::NULL
-        {
-            mo.tics = t;
+        // P_SpawnMapThing (p_mobj.c:851): after P_SpawnMobj,
+        //   if (mobj->tics > 0)
+        //       mobj->tics = 1 + (P_Random() % mobj->tics);
+        // Randomizes the initial animation phase. One draw when tics > 0.
+        if mo.tics > 0 {
+            mo.tics = (1 + (i32::from(gs.p_random()) % i32::from(mo.tics))) as i16;
         }
 
         // Apply ambush flag from thing flags (deaf monsters).
@@ -385,179 +330,6 @@ pub fn spawn_level_things(
     }
 
     player_handle
-}
-
-/// Collision dimensions of every placeable vanilla `MF_SOLID` decoration we do
-/// not otherwise model (tech pillars, torches, stalagmites, gutted/hanging
-/// bodies, …). Returns `Some((radius, height, spawn_ceiling))` in map units, or
-/// `None` for a `doomednum` that is not one of these (a modeled type, a
-/// non-solid decoration, or a non-placeable number).
-///
-/// Values are transcribed from chocolate-doom `src/doom/info.c`: every
-/// `mobjinfo` entry with a non-negative `doomednum` and `MF_SOLID` set that is
-/// not a monster (`MF_COUNTKILL`), the barrel, Keen, the boss brain, or one of
-/// the items/lamps already mapped by `doomed_type_to_kind`. All have
-/// `radius = 16`; the ceiling-hung bodies carry `MF_SPAWNCEILING|MF_NOGRAVITY`.
-const fn solid_decoration_dims(doomednum: u16) -> Option<(i32, i32, bool)> {
-    // (radius, height, spawn_ceiling)
-    let dims = match doomednum {
-        // Floor-standing solid props (MF_SOLID), radius 16, height 16.
-        25 | 26 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 35 | 36 | 37 | 41 | 42 | 43 | 44 | 45 | 46
-        | 47 | 48 | 55 | 56 | 57 | 70 | 2028 => (16, 16, false),
-        // Large brown tree (MT_MISC76): radius 32, height 16.
-        54 => (32, 16, false),
-        // Ceiling-hung bodies (MF_SOLID|MF_SPAWNCEILING|MF_NOGRAVITY), radius 16.
-        49 => (16, 68, true), // MT_MISC51
-        50 => (16, 84, true), // MT_MISC52
-        51 => (16, 84, true), // MT_MISC53
-        52 => (16, 68, true), // MT_MISC54
-        53 => (16, 52, true), // MT_MISC55
-        73 => (16, 88, true), // MT_MISC78
-        74 => (16, 88, true), // MT_MISC79
-        75 => (16, 64, true), // MT_MISC80
-        76 => (16, 64, true), // MT_MISC81
-        77 => (16, 64, true), // MT_MISC82
-        78 => (16, 64, true), // MT_MISC83
-        _ => return None,
-    };
-    Some(dims)
-}
-
-/// Spawnstate tic count for every placeable vanilla `DoomEd` thing type.
-///
-/// Returns `Some(tics)` — the `tics` field of the type's spawnstate in vanilla
-/// `states[]` — for any placeable `doomednum`, or `None` for a number that has
-/// no `mobjinfo` entry (which vanilla treats as a fatal `I_Error`).
-///
-/// This drives the `P_SpawnMapThing` tic-randomization draw:
-/// `if (mobj->tics > 0) mobj->tics = 1 + (P_Random() % mobj->tics)`.  The table
-/// is generated from chocolate-doom `src/doom/info.c` (mobjinfo doomednum +
-/// spawnstate, resolved through states[]).  Player/coop/deathmatch starts
-/// (types 1..=4, 11) are intentionally absent — vanilla handles them before the
-/// mobjinfo lookup.
-const fn spawn_thing_tics(doomednum: u16) -> Option<i16> {
-    let tics: i16 = match doomednum {
-        5 => 10,    // S_BKEY
-        6 => 10,    // S_YKEY
-        7 => 10,    // S_SPID_STND
-        8 => -1,    // S_BPAK
-        9 => 10,    // S_SPOS_STND
-        10 => -1,   // S_PLAY_XDIE9
-        12 => -1,   // S_PLAY_XDIE9
-        13 => 10,   // S_RKEY
-        14 => -1,   // S_NULL (teleport landing)
-        15 => -1,   // S_PLAY_DIE7
-        16 => 10,   // S_CYBER_STND
-        17 => -1,   // S_CELP
-        18 => -1,   // S_POSS_DIE5
-        19 => -1,   // S_SPOS_DIE5
-        20 => -1,   // S_TROO_DIE5
-        21 => -1,   // S_SARG_DIE6
-        22 => -1,   // S_HEAD_DIE6
-        23 => 6,    // S_SKULL_DIE6
-        24 => -1,   // S_GIBS
-        25 => -1,   // S_DEADSTICK
-        26 => 6,    // S_LIVESTICK
-        27 => -1,   // S_HEADONASTICK
-        28 => -1,   // S_HEADSONSTICK
-        29 => 6,    // S_HEADCANDLES
-        30 => -1,   // S_TALLGRNCOL
-        31 => -1,   // S_SHRTGRNCOL
-        32 => -1,   // S_TALLREDCOL
-        33 => -1,   // S_SHRTREDCOL
-        34 => -1,   // S_CANDLESTIK
-        35 => -1,   // S_CANDELABRA
-        36 => 14,   // S_HEARTCOL
-        37 => -1,   // S_SKULLCOL
-        38 => 10,   // S_RSKULL
-        39 => 10,   // S_YSKULL
-        40 => 10,   // S_BSKULL
-        41 => 6,    // S_EVILEYE
-        42 => 6,    // S_FLOATSKULL
-        43 => -1,   // S_TORCHTREE
-        44 => 4,    // S_BLUETORCH
-        45 => 4,    // S_GREENTORCH
-        46 => 4,    // S_REDTORCH
-        47 => -1,   // S_STALAGTITE
-        48 => -1,   // S_TECHPILLAR
-        49 => 10,   // S_BLOODYTWITCH
-        50 => -1,   // S_MEAT2
-        51 => -1,   // S_MEAT3
-        52 => -1,   // S_MEAT4
-        53 => -1,   // S_MEAT5
-        54 => -1,   // S_BIGTREE
-        55 => 4,    // S_BTORCHSHRT
-        56 => 4,    // S_GTORCHSHRT
-        57 => 4,    // S_RTORCHSHRT
-        58 => 10,   // S_SARG_STND
-        59 => -1,   // S_MEAT2
-        60 => -1,   // S_MEAT4
-        61 => -1,   // S_MEAT3
-        62 => -1,   // S_MEAT5
-        63 => 10,   // S_BLOODYTWITCH
-        64 => 10,   // S_VILE_STND
-        65 => 10,   // S_CPOS_STND
-        66 => 10,   // S_SKEL_STND
-        67 => 15,   // S_FATT_STND
-        68 => 10,   // S_BSPI_STND
-        69 => 10,   // S_BOS2_STND
-        70 => 4,    // S_BBAR1
-        71 => 10,   // S_PAIN_STND
-        72 => -1,   // S_KEENSTND
-        73 => -1,   // S_HANGNOGUTS
-        74 => -1,   // S_HANGBNOBRAIN
-        75 => -1,   // S_HANGTLOOKDN
-        76 => -1,   // S_HANGTSKULL
-        77 => -1,   // S_HANGTLOOKUP
-        78 => -1,   // S_HANGTNOBRAIN
-        79 => -1,   // S_COLONGIBS
-        80 => -1,   // S_SMALLPOOL
-        81 => -1,   // S_BRAINSTEM
-        82 => -1,   // S_SHOT2
-        83 => 6,    // S_MEGA
-        84 => 10,   // S_SSWV_STND
-        85 => 4,    // S_TECHLAMP
-        86 => 4,    // S_TECH2LAMP
-        87 => -1,   // S_NULL (spawn spot)
-        88 => -1,   // S_BRAIN
-        89 => 10,   // S_BRAINEYE
-        2001 => -1, // S_SHOT
-        2002 => -1, // S_MGUN
-        2003 => -1, // S_LAUN
-        2004 => -1, // S_PLAS
-        2005 => -1, // S_CSAW
-        2006 => -1, // S_BFUG
-        2007 => -1, // S_CLIP
-        2008 => -1, // S_SHEL
-        2010 => -1, // S_ROCK
-        2011 => -1, // S_STIM
-        2012 => -1, // S_MEDI
-        2013 => 6,  // S_SOUL
-        2014 => 6,  // S_BON1
-        2015 => 6,  // S_BON2
-        2018 => 6,  // S_ARM1
-        2019 => 6,  // S_ARM2
-        2022 => 6,  // S_PINV
-        2023 => -1, // S_PSTR
-        2024 => 6,  // S_PINS
-        2025 => -1, // S_SUIT
-        2026 => 6,  // S_PMAP
-        2028 => -1, // S_COLU
-        2035 => 6,  // S_BAR1
-        2045 => 6,  // S_PVIS
-        2046 => -1, // S_BROK
-        2047 => -1, // S_CELL
-        2048 => -1, // S_AMMO
-        2049 => -1, // S_SBOX
-        3001 => 10, // S_TROO_STND
-        3002 => 10, // S_SARG_STND
-        3003 => 10, // S_BOSS_STND
-        3004 => 10, // S_POSS_STND
-        3005 => 10, // S_HEAD_STND
-        3006 => 10, // S_SKULL_STND
-        _ => return None,
-    };
-    Some(tics)
 }
 
 // ---------------------------------------------------------------------------
@@ -1021,17 +793,14 @@ mod tests {
 
     #[test]
     fn spawned_animated_item_persists_and_is_not_removed() {
-        // Regression: animated pickups (e.g. green armor, doomednum 2018) use
-        // the placeholder ITEM mobjinfo whose spawn_state is S_NULL (infinite
-        // tics, -1). Vanilla P_SpawnMapThing randomizes the initial animation
-        // phase, but the item loops its bright bobbing animation forever and
-        // never disappears until collected. A prior bug applied the positive
-        // randomized tics to the simulated item, so its state machine counted
-        // down and transitioned S_NULL -> S_NULL, deleting the item a few tics
-        // after level start. On E1M5 (DEMO1) this deleted the green armor before
-        // the player reached it, so the player took the full 3-damage shotgun
-        // pellet at lt109 instead of the armor-absorbed 2, diverging from the
-        // vanilla demo (health 97 vs 98 at leveltime 110).
+        // Regression: animated pickups (e.g. green armor, doomednum 2018) loop
+        // their spawn states forever (S_ARM1 <-> S_ARM1A) and never disappear
+        // until collected. A prior bug gave items a placeholder S_NULL spawn
+        // state and then applied the randomized tics to it, so the state
+        // machine counted down to S_NULL and deleted the item a few tics after
+        // level start. On E1M5 (DEMO1) this deleted the green armor before the
+        // player reached it, diverging from the vanilla demo (health 97 vs 98
+        // at leveltime 110).
         let level = make_test_level_with_things(vec![Thing {
             x: 0,
             y: 0,
@@ -1052,9 +821,9 @@ mod tests {
 
         let handle = find_armor(&gs).expect("green armor should spawn");
         let armor = gs.mobjslab.get(handle).expect("value must exist in test");
-        // Invariant: the item keeps its infinite tics so its state machine never
-        // counts down to a removing S_NULL transition.
-        assert_eq!(armor.tics, -1, "animated pickup must retain infinite tics");
+        // Vanilla P_SpawnMapThing randomizes the first S_ARM1 tics to 1..=6.
+        assert_eq!(armor.state.0, crate::states::ids::S_ARM1);
+        assert!((1..=6).contains(&armor.tics), "tics {}", armor.tics);
         assert_ne!(
             armor.flags & flags::MF_SPECIAL,
             0,
@@ -1062,13 +831,18 @@ mod tests {
         );
 
         // Tick well past the 1..=6 tic window the bug used to remove it in.
+        let mut seen_flash = false;
         for _ in 0..20 {
             crate::tic::tick_all_mobjs(&mut gs, Some(&level));
+            let h = find_armor(&gs).expect("animated item must persist");
+            let st = gs.mobjslab.get(h).map(|m| m.state.0);
+            assert!(
+                st == Some(crate::states::ids::S_ARM1) || st == Some(crate::states::ids::S_ARM1A),
+                "armor must loop S_ARM1/S_ARM1A, got {st:?}"
+            );
+            seen_flash |= st == Some(crate::states::ids::S_ARM1A);
         }
-        assert!(
-            find_armor(&gs).is_some(),
-            "animated item must persist and not be removed by state countdown"
-        );
+        assert!(seen_flash, "armor should animate (flash to S_ARM1A)");
     }
 
     #[test]
@@ -1768,41 +1542,6 @@ mod tests {
                 "flags={flags:#x} skill={skill:?} expected spawn={should_spawn}"
             );
         }
-    }
-
-    #[test]
-    fn spawn_thing_tics_matches_vanilla_table() {
-        // Spot-check the generated doomednum -> spawnstate-tics table against
-        // vanilla info.c values.
-        assert_eq!(spawn_thing_tics(3004), Some(10)); // Trooper S_POSS_STND
-        assert_eq!(spawn_thing_tics(3001), Some(10)); // Imp S_TROO_STND
-        assert_eq!(spawn_thing_tics(2035), Some(6)); // Barrel S_BAR1
-        assert_eq!(spawn_thing_tics(2001), Some(-1)); // Shotgun (static)
-        assert_eq!(spawn_thing_tics(2014), Some(6)); // HealthBonus S_BON1
-        assert_eq!(spawn_thing_tics(48), Some(-1)); // Tech pillar (static decoration)
-        assert_eq!(spawn_thing_tics(9999), None); // not placeable
-        // Player/coop/deathmatch starts are handled before the mobjinfo lookup.
-        assert_eq!(spawn_thing_tics(1), None);
-        assert_eq!(spawn_thing_tics(11), None);
-    }
-
-    #[test]
-    fn solid_decoration_dims_matches_vanilla_table() {
-        // Regression: these MF_SOLID decorations must be spawned as collision
-        // bodies so monsters/players/missiles clip them exactly as vanilla does.
-        // Dropping them let a chasing imp walk through a techno-pillar in
-        // DEMO3/E1M7 (lt970), flipping A_Chase into the P_NewChaseDir branch a
-        // tic apart from vanilla and desyncing the demo. Values from info.c.
-        assert_eq!(solid_decoration_dims(48), Some((16, 16, false))); // MT_MISC48 techno pillar
-        assert_eq!(solid_decoration_dims(30), Some((16, 16, false))); // MT_MISC32 tall green pillar
-        assert_eq!(solid_decoration_dims(54), Some((32, 16, false))); // MT_MISC76 large brown tree (radius 32)
-        assert_eq!(solid_decoration_dims(49), Some((16, 68, true))); // MT_MISC51 hanging body (ceiling)
-        assert_eq!(solid_decoration_dims(73), Some((16, 88, true))); // MT_MISC78 hanging body (ceiling)
-        // Modeled / non-solid / non-placeable types must NOT be handled here.
-        assert_eq!(solid_decoration_dims(3001), None); // imp (monster, modeled)
-        assert_eq!(solid_decoration_dims(2035), None); // barrel (modeled)
-        assert_eq!(solid_decoration_dims(2014), None); // health bonus (item, non-solid)
-        assert_eq!(solid_decoration_dims(9999), None); // not placeable
     }
 
     // ===================================================================

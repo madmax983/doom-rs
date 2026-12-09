@@ -213,12 +213,13 @@ proof fn lemma_lost_soul_cap_preserved(count: nat)
 // monster_attacks.rs: A_BossDeath gating
 // ---------------------------------------------------------------------------
 
-/// `MobjKind` discriminants used by the boss rules.
-pub open spec fn k_baron() -> u8 { 8 }
-pub open spec fn k_baby() -> u8 { 10 }
-pub open spec fn k_fatso() -> u8 { 13 }
-pub open spec fn k_spider() -> u8 { 15 }
-pub open spec fn k_cyber() -> u8 { 16 }
+/// `MobjKind` discriminants used by the boss rules (vanilla `mobjtype_t`:
+/// `MT_BRUISER`, `MT_BABY`, `MT_FATSO`, `MT_SPIDER`, `MT_CYBORG`).
+pub open spec fn k_baron() -> u8 { 15 }
+pub open spec fn k_baby() -> u8 { 20 }
+pub open spec fn k_fatso() -> u8 { 8 }
+pub open spec fn k_spider() -> u8 { 19 }
+pub open spec fn k_cyber() -> u8 { 21 }
 
 /// `BossDeathEffect` as codes: 0 None, 1 LowerFloor666, 2 RaiseFloor667,
 /// 3 BlazeOpenDoor666, 4 ExitLevel.

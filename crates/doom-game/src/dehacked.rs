@@ -738,7 +738,7 @@ impl DehPatch {
                 count += 1;
             }
             if let Some(sp) = patch.speed {
-                info.speed = Fixed16_16(sp << 16);
+                info.speed = sp;
                 count += 1;
             }
             if let Some(r) = patch.radius {
@@ -1111,8 +1111,7 @@ Per ammo = 10
             .expect("apply must succeed");
 
         assert_eq!(
-            mobjinfo[1].speed,
-            Fixed16_16(16 << 16),
+            mobjinfo[1].speed, 16,
             "thing 2 (index 1) speed must be updated to fixed(16)"
         );
     }
@@ -1305,7 +1304,7 @@ PISTPISTOL
         // Frame 1: duration + next_frame = 2 fields
         assert_eq!(count, 6);
         assert_eq!(mobjinfo[0].spawn_health, 200);
-        assert_eq!(mobjinfo[0].speed, Fixed16_16(0));
+        assert_eq!(mobjinfo[0].speed, 0);
         assert_eq!(mobjinfo[1].spawn_health, 50);
         assert_eq!(mobjinfo[1].mass, 200);
         assert_eq!(states[1].tics, 20);

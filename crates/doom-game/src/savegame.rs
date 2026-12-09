@@ -40,7 +40,9 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 /// Bumped to 5 when the state table was renumbered to vanilla `info.c` order:
 /// saves store raw state numbers, so a version-4 save would restore every
 /// mobj and psprite into the wrong state.
-const SAVE_VERSION: u32 = 5;
+/// Bumped to 6 when `MobjKind` and the `MF_*` flag bits became vanilla
+/// `mobjtype_t` and `mobjflag_t` numbers: saves store both raw.
+const SAVE_VERSION: u32 = 6;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
