@@ -818,8 +818,10 @@ impl DoomGame {
                 }
                 // No WAD attached (tests): re-spawn the loaded level in place.
                 let ultimate_boss_rules = self.gs.ultimate_boss_rules;
+                let edition = self.gs.edition;
                 self.gs = GameState::new(&self.gs.level_name.clone());
                 self.gs.ultimate_boss_rules = ultimate_boss_rules;
+                self.gs.edition = edition;
                 spawn_level_things(
                     &mut self.gs,
                     &self.level,
@@ -1036,6 +1038,7 @@ impl DoomGame {
             (carry_player_state == PlayerStateCarry::Carry).then(|| self.gs.player.clone());
         let mut gs = GameState::new(&map_name);
         gs.ultimate_boss_rules = self.gs.ultimate_boss_rules;
+        gs.edition = self.gs.edition;
         let player_handle = spawn_level_things(
             &mut gs,
             &level,
@@ -2714,7 +2717,7 @@ fn verify_replay_once(
     demo_bytes: &[u8],
     rng_trace: bool,
     actor_dump: bool,
-    ultimate_boss_rules: bool,
+    game_mode: iwad::GameMode,
 ) -> Result<VerifyRun> {
     if rng_trace {
         doom_game::rng_trace_enable();
@@ -2727,7 +2730,8 @@ fn verify_replay_once(
     // only RNG advancement before the first tic comes from monster-spawn tic
     // randomization inside `spawn_level_things`, exactly as in vanilla.
     let mut gs = GameState::new(warp_str);
-    gs.ultimate_boss_rules = ultimate_boss_rules;
+    gs.ultimate_boss_rules = game_mode.uses_ultimate_boss_rules();
+    gs.edition = game_mode.edition();
 
     // Skill is driven by the demo header (0-based: 0=ITYTD .. 4=Nightmare).
     let skill = Skill::from_num(header.skill).unwrap_or(Skill::Medium);
@@ -2928,7 +2932,7 @@ fn run_verify_demo(
             &demo_bytes,
             trace,
             actor_dump,
-            game_mode.uses_ultimate_boss_rules(),
+            game_mode,
         )?);
     }
 
@@ -3663,6 +3667,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     // Create game state and spawn ALL level things (player, monsters, items, keys).
     let mut gs = GameState::new(warp_str);
     gs.ultimate_boss_rules = game_mode.uses_ultimate_boss_rules();
+    gs.edition = game_mode.edition();
     let skill = args
         .skill
         .checked_sub(1)
@@ -7090,13 +7095,14 @@ mod tests {
         let mut tables = doom_game::tables::InfoTables::vanilla();
         let summary = apply_dehacked_file(&path, &mut tables).expect("patch applies");
         assert!(
-            summary.starts_with("DeHackEd: applied 1 change(s) from "),
+            summary.starts_with("DeHackEd: applied 2 change(s) from "),
             "{summary}"
         );
         assert_eq!(
             tables.mobjinfo[doom_types::mobj_kind::MobjKind::Trooper as usize].spawn_health,
             200
         );
+        assert_eq!(tables.misc.max_health, 300);
 
         std::fs::write(&path, b"Frame 1\nNext frame = 5000\n").expect("write patch");
         let err = apply_dehacked_file(&path, &mut tables).expect_err("bad value");

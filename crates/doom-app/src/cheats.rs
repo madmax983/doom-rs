@@ -4,7 +4,6 @@
 //! keypresses for known sequences (e.g. "iddqd" for god mode).
 
 use doom_game::{GameState, flags};
-use doom_types::limits::MAX_AMMO;
 
 // ---------------------------------------------------------------------------
 // Cheat definitions
@@ -146,29 +145,20 @@ pub fn apply_cheat(gs: &mut GameState, cheat_name: &str) -> &'static str {
         "IDDQD" => {
             // God mode: restore health to full.
             // Toggle MF_SHOOTABLE so the engine can't damage the player mobj.
-            gs.player.set_health_capped(100, 100);
+            doom_game::cheats::restore_god_mode_health(gs);
             if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
                 mo.flags ^= flags::MF_SHOOTABLE;
             }
             "Degreelessness mode ON"
         }
         "IDKFA" => {
-            // Full weapons, keys, max ammo, and 200% armor.
-            gs.player.give_armor(200, 2);
-            gs.player.weapons.fill(true);
-            for (ammo_idx, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
-                gs.player.give_ammo(ammo_idx, max_ammo);
-            }
-            gs.player.keys = 0x3F; // all 6 key bits
+            // Full weapons, keys, max ammo, and the Misc table's armor.
+            doom_game::cheats::give_idkfa(gs);
             "Very Happy Ammo Added"
         }
         "IDFA" => {
             // Full ammo and armor, no keys.
-            gs.player.give_armor(200, 2);
-            gs.player.weapons.fill(true);
-            for (ammo_idx, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
-                gs.player.give_ammo(ammo_idx, max_ammo);
-            }
+            doom_game::cheats::give_idfa(gs);
             "Ammo (no keys) Added"
         }
         "IDCLIP" | "IDSPISPOPD" => {

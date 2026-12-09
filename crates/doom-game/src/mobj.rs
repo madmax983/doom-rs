@@ -140,6 +140,12 @@ pub struct MobjStateEntry {
     pub next_state: StateNum,
     /// Action function index (0 = none; dispatched in `actions.rs`).
     pub action: u8,
+    /// Vanilla `misc1` (`DeHackEd` "Unknown 1"). Zero in every vanilla state;
+    /// when a patch sets it on a weapon state, `P_SetPsprite` moves the
+    /// psprite to (`misc1`, `misc2`).
+    pub misc1: i32,
+    /// Vanilla `misc2` (`DeHackEd` "Unknown 2").
+    pub misc2: i32,
 }
 
 impl MobjStateEntry {
@@ -153,6 +159,8 @@ impl MobjStateEntry {
         tics: -1,
         next_state: StateNum::NULL,
         action: 0,
+        misc1: 0,
+        misc2: 0,
     };
 }
 
