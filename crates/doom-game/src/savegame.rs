@@ -37,7 +37,10 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 ///
 /// Bumped to 4 for the fixed-point plane-mover conversion: mover height/speed
 /// fields are now serialized as raw `i32` fixed-point bits (was `i16` map units).
-const SAVE_VERSION: u32 = 4;
+/// Bumped to 5 when the state table was renumbered to vanilla `info.c` order:
+/// saves store raw state numbers, so a version-4 save would restore every
+/// mobj and psprite into the wrong state.
+const SAVE_VERSION: u32 = 5;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2081,7 +2084,7 @@ mod tests {
             sy: 34,
         };
         gs.player.psprites[1] = PspriteState {
-            state: StateNum(crate::states::ids::S_SGUN_FLASH1),
+            state: StateNum(crate::states::ids::S_SGUNFLASH1),
             tics: 2,
             sx: -3,
             sy: 99,
@@ -2115,9 +2118,9 @@ mod tests {
 
         // Skip the fixed header (magic + version + 8-byte header level name) so
         // the scan targets the length-prefixed body level-name string rather
-        // than the header. Since SAVE_VERSION==4, the version field's bytes are
-        // `04 00 00 00` immediately followed by the header's "E1M1", which would
-        // otherwise be corrupted first and trip a BadVersion error instead.
+        // than the header. The header's "E1M1" is preceded by
+        // the version field, not a length prefix, but skipping it keeps the scan
+        // on the body string whatever SAVE_VERSION is.
         let header_skip = SAVE_MAGIC.len() + 4 + 8;
         for i in header_skip..(data.len() - 4) {
             // Find the string length

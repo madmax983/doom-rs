@@ -161,4 +161,36 @@ mod tests {
         let wad = WadStack::new();
         assert!(cache.get("NOTEXIST", &wad).is_none());
     }
+
+    #[test]
+    fn peek_sees_only_loaded_patches() {
+        use crate::finale::tests::{iwad, patch};
+        let wad = iwad(&[("STBAR", patch(8, 4, 7, 0, 0))]);
+        let mut cache = PatchCache::new();
+        assert!(
+            cache.peek("STBAR").is_none(),
+            "peek must not load from the WAD"
+        );
+
+        let loaded: *const PatchImage = cache.get("STBAR", &wad).expect("STBAR loads");
+        let peeked = cache
+            .peek("stbar")
+            .expect("peek is case-insensitive like get");
+        assert!(
+            std::ptr::eq(loaded, peeked),
+            "peek borrows the cached patch, not a copy"
+        );
+        assert_eq!((peeked.width, peeked.height), (8, 4));
+        assert!(cache.peek("NOTEXIST").is_none());
+    }
+
+    #[test]
+    fn get_returns_the_same_cached_patch_every_call() {
+        use crate::finale::tests::{iwad, patch};
+        let wad = iwad(&[("STTNUM0", patch(3, 5, 9, 0, 0))]);
+        let mut cache = PatchCache::new();
+        let first: *const PatchImage = cache.get("STTNUM0", &wad).expect("loads");
+        let second: *const PatchImage = cache.get("STTNUM0", &wad).expect("cached");
+        assert!(std::ptr::eq(first, second), "draws borrow one parsed patch");
+    }
 }

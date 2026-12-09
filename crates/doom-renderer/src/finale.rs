@@ -125,8 +125,7 @@ fn draw_art_screen(fb: &mut Framebuffer, assets: &mut FinaleAssets<'_>, finale: 
     match art_screen(finale.episode(), assets.ultimate) {
         ArtScreen::Patch(name) => {
             if let Some(p) = assets.cache.get(name, assets.wad) {
-                let p = p.clone();
-                fb.draw_patch_vanilla(0, 0, &p);
+                fb.draw_patch_vanilla(0, 0, p);
             }
         }
         ArtScreen::Bunny => draw_bunny(fb, assets, finale.count()),
@@ -152,15 +151,18 @@ fn draw_patch_column(fb: &mut Framebuffer, x: usize, patch: &PatchImage, col: us
 
 /// `F_BunnyScroll`: the `PFUB2`/`PFUB1` panorama and the "THE END" stamp.
 fn draw_bunny(fb: &mut Framebuffer, assets: &mut FinaleAssets<'_>, count: u32) {
-    let p1 = assets.cache.get("PFUB2", assets.wad).cloned();
-    let p2 = assets.cache.get("PFUB1", assets.wad).cloned();
+    // Load both halves, then borrow them together without cloning.
+    assets.cache.get("PFUB2", assets.wad);
+    assets.cache.get("PFUB1", assets.wad);
+    let p1 = assets.cache.peek("PFUB2");
+    let p2 = assets.cache.peek("PFUB1");
     let scrolled = bunny_scrolled(count);
     for x in 0..SCREEN_W {
         let src = x + scrolled;
         let (patch, col) = if src < SCREEN_W {
-            (p1.as_ref(), src)
+            (p1, src)
         } else {
-            (p2.as_ref(), src - SCREEN_W)
+            (p2, src - SCREEN_W)
         };
         if let Some(patch) = patch {
             draw_patch_column(fb, x as usize, patch, col as usize);
@@ -169,8 +171,7 @@ fn draw_bunny(fb: &mut Framebuffer, assets: &mut FinaleAssets<'_>, count: u32) {
     if let Some(stage) = bunny_end_stage(count) {
         let name = format!("END{stage}");
         if let Some(p) = assets.cache.get(&name, assets.wad) {
-            let p = p.clone();
-            fb.draw_patch_vanilla((SCREEN_W - 13 * 8) / 2, (200 - 8 * 8) / 2, &p);
+            fb.draw_patch_vanilla((SCREEN_W - 13 * 8) / 2, (200 - 8 * 8) / 2, p);
         }
     }
 }
@@ -179,8 +180,7 @@ fn draw_bunny(fb: &mut Framebuffer, assets: &mut FinaleAssets<'_>, count: u32) {
 fn draw_cast(fb: &mut Framebuffer, assets: &mut FinaleAssets<'_>, finale: &Finale) {
     match assets.cache.get("BOSSBACK", assets.wad) {
         Some(p) => {
-            let p = p.clone();
-            fb.draw_patch_vanilla(0, 0, &p);
+            fb.draw_patch_vanilla(0, 0, p);
         }
         None => fb.clear(0),
     }

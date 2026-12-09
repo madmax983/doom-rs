@@ -2395,15 +2395,15 @@ fn psprite_transition(weapon: WeaponType, state: doom_game::StateNum) -> WeaponT
     use doom_game::states::ids;
 
     let (up, down) = match weapon {
-        WeaponType::Fist => (ids::S_PUNCH_UP, ids::S_PUNCH_DOWN),
-        WeaponType::Pistol => (ids::S_PISTOL_UP, ids::S_PISTOL_DOWN),
-        WeaponType::Shotgun => (ids::S_SGUN_UP, ids::S_SGUN_DOWN),
-        WeaponType::Chaingun => (ids::S_CHAIN_UP, ids::S_CHAIN_DOWN),
-        WeaponType::RocketLauncher => (ids::S_MISSILE_UP, ids::S_MISSILE_DOWN),
-        WeaponType::PlasmaRifle => (ids::S_PLASMA_UP, ids::S_PLASMA_DOWN),
-        WeaponType::Bfg => (ids::S_BFG_UP, ids::S_BFG_DOWN),
-        WeaponType::Chainsaw => (ids::S_SAW_UP, ids::S_SAW_DOWN),
-        WeaponType::SuperShotgun => (ids::S_DSGUN_UP, ids::S_DSGUN_DOWN),
+        WeaponType::Fist => (ids::S_PUNCHUP, ids::S_PUNCHDOWN),
+        WeaponType::Pistol => (ids::S_PISTOLUP, ids::S_PISTOLDOWN),
+        WeaponType::Shotgun => (ids::S_SGUNUP, ids::S_SGUNDOWN),
+        WeaponType::Chaingun => (ids::S_CHAINUP, ids::S_CHAINDOWN),
+        WeaponType::RocketLauncher => (ids::S_MISSILEUP, ids::S_MISSILEDOWN),
+        WeaponType::PlasmaRifle => (ids::S_PLASMAUP, ids::S_PLASMADOWN),
+        WeaponType::Bfg => (ids::S_BFGUP, ids::S_BFGDOWN),
+        WeaponType::Chainsaw => (ids::S_SAWUP, ids::S_SAWDOWN),
+        WeaponType::SuperShotgun => (ids::S_DSGUNUP, ids::S_DSGUNDOWN),
     };
 
     if state == doom_game::StateNum(up) {
@@ -5922,8 +5922,8 @@ mod tests {
             "player attack should drive the overlay flash from the game psprite state"
         );
         assert_eq!(
-            game.weapon_anim.current.flash_sprite, *b"PISGD0\0\0",
-            "pistol flash should come from the current psprite frame, not a hard-coded patch name"
+            game.weapon_anim.current.flash_sprite, *b"PISFA0\0\0",
+            "pistol flash should be vanilla S_PISTOLFLASH (SPR_PISF frame A) from the current psprite frame"
         );
     }
 
