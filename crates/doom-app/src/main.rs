@@ -913,11 +913,21 @@ impl DoomGame {
             doom_game::menu::MenuResult::MessagesToggled(on) => {
                 // `M_ChangeMessages`: MSGON/MSGOFF shows even when turning
                 // messages off.
-                self.show_forced_hud_message(if on { "Messages ON" } else { "Messages OFF" });
+                let note = if on {
+                    doom_game::strings::MSGON
+                } else {
+                    doom_game::strings::MSGOFF
+                };
+                self.show_forced_hud_message(doom_game::tables::deh_string(note));
             }
             doom_game::menu::MenuResult::DetailToggled(low) => {
                 // `M_ChangeDetail` (DETAILLO/DETAILHI).
-                self.show_forced_hud_message(if low { "Low detail" } else { "High detail" });
+                let note = if low {
+                    doom_game::strings::DETAILLO
+                } else {
+                    doom_game::strings::DETAILHI
+                };
+                self.show_forced_hud_message(doom_game::tables::deh_string(note));
             }
             // Kept in the menu's settings and saved to `default.cfg`.
             doom_game::menu::MenuResult::ScreenSizeChanged(_)
