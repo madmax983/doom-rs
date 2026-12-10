@@ -228,10 +228,12 @@ pub fn p_fire_chaingun(gs: &mut GameState, level: Option<&Level>) {
 ///
 /// Damage `(P_Random()%10+1)<<1`, ×10 with Berserk.  Aims with
 /// `P_AimLineAttack` at the spread angle, then turns to face a hit target.
-pub fn p_fire_fist(gs: &mut GameState, level: Option<&Level>) {
+/// Returns whether the aim found a target (vanilla `linetarget`), which is
+/// when `A_Punch` plays `sfx_punch`.
+pub fn p_fire_fist(gs: &mut GameState, level: Option<&Level>) -> bool {
     let handle = gs.player.handle;
     let Some(base) = player_angle(gs) else {
-        return;
+        return false;
     };
 
     let mut damage = (i32::from(gs.p_random()) % 10 + 1) << 1;
@@ -245,17 +247,21 @@ pub fn p_fire_fist(gs: &mut GameState, level: Option<&Level>) {
 
     if let Some(target_handle) = slope.linetarget {
         face_target_after_melee(gs, target_handle);
+        return true;
     }
+    false
 }
 
 /// Fire the chainsaw (`A_Saw`, `p_pspr.c:490`).
 ///
 /// Damage `2*(P_Random()%10+1)` at `MELEERANGE+1`; marks the actor
-/// `MF_JUSTATTACKED` and swivels toward a hit target.
-pub fn p_fire_chainsaw(gs: &mut GameState, level: Option<&Level>) {
+/// `MF_JUSTATTACKED` and swivels toward a hit target. Returns whether the
+/// aim found a target (vanilla `linetarget`): `A_Saw` plays `sfx_sawhit` on
+/// a hit and `sfx_sawful` on a miss.
+pub fn p_fire_chainsaw(gs: &mut GameState, level: Option<&Level>) -> bool {
     let handle = gs.player.handle;
     let Some(base) = player_angle(gs) else {
-        return;
+        return false;
     };
 
     let damage = 2 * (i32::from(gs.p_random()) % 10 + 1);
@@ -275,7 +281,7 @@ pub fn p_fire_chainsaw(gs: &mut GameState, level: Option<&Level>) {
     );
 
     let Some(target_handle) = slope.linetarget else {
-        return;
+        return false;
     };
 
     // Swivel toward the target and flag the attack (p_pspr.c:512-527).
@@ -309,6 +315,7 @@ pub fn p_fire_chainsaw(gs: &mut GameState, level: Option<&Level>) {
             mo.flags |= flags::MF_JUSTATTACKED;
         }
     }
+    true
 }
 
 // ---------------------------------------------------------------------------

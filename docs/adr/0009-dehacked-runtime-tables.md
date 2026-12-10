@@ -91,4 +91,6 @@ three things kept patches from ever taking effect:
   pickups and locked doors show the vanilla messages on the HUD.
 - M12f: `Cheat` applies; `doom_game::cheats` is the one vanilla cheat
   detector and reads the live sequences.
-- Follow-up: monster sounds read from `mobjinfo` sound fields.
+- M12g: monster, missile and weapon sounds read the live `mobjinfo` sound
+  fields; `SoundRequest` carries vanilla `SfxId` numbers instead of thing
+  kinds, so doom-app no longer keeps its own per-monster sound tables.

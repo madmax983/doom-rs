@@ -20,9 +20,10 @@ use crate::actions::{
 };
 use crate::geom::{fine_cosine, fine_sine, fixed_mul, p_aprox_distance, r_point_to_angle2};
 use crate::mobj::{MobjHandle, StateNum, flags};
-use crate::sound_prop::{ActorSfx, SoundRequest};
+use crate::sound_prop::start_sound;
 use crate::state::GameState;
 use crate::states::ids;
+use doom_types::sfx::SfxId;
 
 /// `FRACUNIT` as a raw 16.16 value.
 const FRACUNIT: i32 = 1 << 16;
@@ -42,16 +43,6 @@ const FLOORSPEED: Fixed16_16 = Fixed16_16(FRACUNIT);
 const XSPEED: [i32; 8] = [FRACUNIT, 47000, 0, -47000, -FRACUNIT, -47000, 0, 47000];
 /// See [`XSPEED`].
 const YSPEED: [i32; 8] = [0, 47000, FRACUNIT, 47000, 0, -47000, -FRACUNIT, -47000];
-
-/// Queue a fixed sound emitted by `handle` (vanilla `S_StartSound(mo, sfx)`).
-fn start_sound(gs: &mut GameState, handle: MobjHandle, sfx: ActorSfx) {
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        let (x, y) = (mo.x, mo.y);
-        gs.sound
-            .sound_queue
-            .push(SoundRequest::ActorSfx(sfx, handle, x, y));
-    }
-}
 
 /// Vanilla `P_SetMobjState`, removing the actor when it reaches `S_NULL`.
 fn set_state(gs: &mut GameState, handle: MobjHandle, state: u16, level: Option<&Level>) {
@@ -81,31 +72,36 @@ fn reaim_missile(gs: &mut GameState, missile: MobjHandle, angle: u32) {
 // Sounds-only and chase wrappers
 // ---------------------------------------------------------------------------
 
-/// `A_Pain`: play the actor's pain sound (no RNG).
+/// `A_Pain`: play the actor's live `painsound`, if any (no RNG).
 pub(crate) fn a_pain(gs: &mut GameState, handle: MobjHandle) {
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        let (kind, x, y) = (mo.kind, mo.x, mo.y);
-        gs.sound
-            .sound_queue
-            .push(SoundRequest::MonsterPain(kind, handle, x, y));
+    if let Some(kind) = gs.mobjslab.get(handle).map(|mo| mo.kind) {
+        let sfx = info_sound(kind, |info| info.pain_sound);
+        start_sound(gs, handle, sfx);
     }
+}
+
+/// One of a thing type's live (`DeHackEd`-patchable) `mobjinfo` sounds.
+fn info_sound(kind: MobjKind, field: impl Fn(&crate::mobjinfo::MobjInfo) -> SfxId) -> SfxId {
+    crate::tables::mobjinfo()
+        .get(kind as usize)
+        .map_or(SfxId::NONE, field)
 }
 
 /// `A_Metal`: Cyberdemon footstep, then `A_Chase`.
 pub(crate) fn a_metal(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    start_sound(gs, handle, ActorSfx::Metal);
+    start_sound(gs, handle, SfxId::METAL);
     a_chase(gs, handle, level);
 }
 
 /// `A_BabyMetal`: Arachnotron footstep, then `A_Chase`.
 pub(crate) fn a_baby_metal(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    start_sound(gs, handle, ActorSfx::BabyWalk);
+    start_sound(gs, handle, SfxId::BSPWLK);
     a_chase(gs, handle, level);
 }
 
 /// `A_Hoof`: Cyberdemon hoof step, then `A_Chase`.
 pub(crate) fn a_hoof(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    start_sound(gs, handle, ActorSfx::Hoof);
+    start_sound(gs, handle, SfxId::HOOF);
     a_chase(gs, handle, level);
 }
 
@@ -174,7 +170,7 @@ pub(crate) fn a_bruis_attack(gs: &mut GameState, handle: MobjHandle, level: Opti
         return;
     };
     if p_check_melee_range(gs, handle, level) {
-        start_sound(gs, handle, ActorSfx::Claw);
+        start_sound(gs, handle, SfxId::CLAW);
         let damage = (i32::from(gs.p_random()) % 8 + 1) * 10;
         crate::combat::damage_mobj(gs, target, handle, damage);
         return;
@@ -314,7 +310,7 @@ pub(crate) fn a_skel_whoosh(gs: &mut GameState, handle: MobjHandle) {
         return;
     }
     a_face_target(gs, handle);
-    start_sound(gs, handle, ActorSfx::SkelSwing);
+    start_sound(gs, handle, SfxId::SKESWG);
 }
 
 /// `A_SkelFist`: revenant punch when in melee range.
@@ -326,7 +322,7 @@ pub(crate) fn a_skel_fist(gs: &mut GameState, handle: MobjHandle, level: Option<
     a_face_target(gs, handle);
     if p_check_melee_range(gs, handle, level) {
         let damage = (i32::from(gs.p_random()) % 10 + 1) * 6;
-        start_sound(gs, handle, ActorSfx::SkelPunch);
+        start_sound(gs, handle, SfxId::SKEPCH);
         crate::combat::damage_mobj(gs, target, handle, damage);
     }
 }
@@ -334,7 +330,7 @@ pub(crate) fn a_skel_fist(gs: &mut GameState, handle: MobjHandle, level: Option<
 /// `A_FatRaise`: mancubus wind-up.
 pub(crate) fn a_fat_raise(gs: &mut GameState, handle: MobjHandle) {
     a_face_target(gs, handle);
-    start_sound(gs, handle, ActorSfx::MancubusAttack);
+    start_sound(gs, handle, SfxId::MANATK);
 }
 
 /// Which `A_FatAttack*` volley to fire.
@@ -402,7 +398,11 @@ pub(crate) fn a_skull_attack(gs: &mut GameState, handle: MobjHandle) {
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
         mo.flags |= flags::MF_SKULLFLY;
     }
-    start_sound(gs, handle, ActorSfx::SkullAttack);
+    // Vanilla plays `actor->info->attacksound` (`sfx_sklatk` unpatched).
+    if let Some(kind) = gs.mobjslab.get(handle).map(|mo| mo.kind) {
+        let sfx = info_sound(kind, |info| info.attack_sound);
+        start_sound(gs, handle, sfx);
+    }
     a_face_target(gs, handle);
     let Some(mo) = gs.mobjslab.get(handle) else {
         return;
@@ -582,7 +582,7 @@ pub(crate) fn a_vile_chase(gs: &mut GameState, handle: MobjHandle, level: Option
                 m.target = temp;
             }
             set_state(gs, handle, ids::S_VILE_HEAL1, level);
-            start_sound(gs, corpse, ActorSfx::Slop);
+            start_sound(gs, corpse, SfxId::SLOP);
             let kind = gs
                 .mobjslab
                 .get(corpse)
@@ -605,18 +605,18 @@ pub(crate) fn a_vile_chase(gs: &mut GameState, handle: MobjHandle, level: Option
 
 /// `A_VileStart`: attack wind-up sound.
 pub(crate) fn a_vile_start(gs: &mut GameState, handle: MobjHandle) {
-    start_sound(gs, handle, ActorSfx::VileAttack);
+    start_sound(gs, handle, SfxId::VILATK);
 }
 
 /// `A_StartFire`: fire ignition sound, then `A_Fire`.
 pub(crate) fn a_start_fire(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    start_sound(gs, handle, ActorSfx::FlameStart);
+    start_sound(gs, handle, SfxId::FLAMST);
     a_fire(gs, handle, level);
 }
 
 /// `A_FireCrackle`: fire crackle sound, then `A_Fire`.
 pub(crate) fn a_fire_crackle(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    start_sound(gs, handle, ActorSfx::Flame);
+    start_sound(gs, handle, SfxId::FLAME);
     a_fire(gs, handle, level);
 }
 
@@ -681,7 +681,7 @@ pub(crate) fn a_vile_attack(gs: &mut GameState, handle: MobjHandle, level: Optio
     if !sight_or_local(gs, handle, target, level) {
         return;
     }
-    start_sound(gs, handle, ActorSfx::BarrelExplode);
+    start_sound(gs, handle, SfxId::BAREXP);
     crate::combat::damage_mobj(gs, target, handle, 20);
     if let Some(t) = gs.mobjslab.get_mut(target) {
         let mass = crate::tables::mobjinfo()[t.kind as usize].mass.max(1);
@@ -903,6 +903,7 @@ mod tests {
     use super::*;
     use crate::mobj::Mobj;
     use crate::player::PlayerState;
+    use crate::sound_prop::SoundRequest;
     use crate::state::ExitRequest;
 
     /// A game state with a live player at the origin.
@@ -964,11 +965,11 @@ mod tests {
         gs.mobjslab.get(h).expect("mobj must exist").health
     }
 
-    fn queued_actor_sfx(gs: &GameState, sfx: ActorSfx) -> bool {
+    fn queued_actor_sfx(gs: &GameState, sfx: SfxId) -> bool {
         gs.sound
             .sound_queue
             .iter()
-            .any(|r| matches!(r, SoundRequest::ActorSfx(s, ..) if *s == sfx))
+            .any(|r| matches!(r, SoundRequest::Sfx(s, ..) if *s == sfx))
     }
 
     /// Point the RNG at the first index whose next draw satisfies `pred`.
@@ -1157,11 +1158,11 @@ mod tests {
         let vile = spawn(&mut gs, MobjKind::ArchVile, 0, 400);
         a_vile_start(&mut gs, vile);
         for sfx in [
-            ActorSfx::Metal,
-            ActorSfx::Hoof,
-            ActorSfx::BabyWalk,
-            ActorSfx::MancubusAttack,
-            ActorSfx::VileAttack,
+            SfxId::METAL,
+            SfxId::HOOF,
+            SfxId::BSPWLK,
+            SfxId::MANATK,
+            SfxId::VILATK,
         ] {
             assert!(queued_actor_sfx(&gs, sfx), "{sfx:?} not queued");
         }
@@ -1174,7 +1175,7 @@ mod tests {
         a_pain(&mut gs, imp);
         assert!(gs.sound.sound_queue.iter().any(|r| matches!(
             r,
-            SoundRequest::MonsterPain(MobjKind::Imp, h, ..) if *h == imp
+            SoundRequest::Sfx(SfxId::POPAIN, h, ..) if *h == imp
         )));
     }
 
@@ -1253,7 +1254,7 @@ mod tests {
         let player = gs.player.handle;
         a_bruis_attack(&mut gs, baron, None);
         assert!(health_of(&gs, player) < 100);
-        assert!(queued_actor_sfx(&gs, ActorSfx::Claw));
+        assert!(queued_actor_sfx(&gs, SfxId::CLAW));
         assert_eq!(count(&gs, MobjKind::BaronBall), 0);
 
         let knight = spawn(&mut gs, MobjKind::HellKnight, 600, 0);
@@ -1352,14 +1353,14 @@ mod tests {
         let far = spawn(&mut gs, MobjKind::Revenant, 600, 0);
         a_skel_fist(&mut gs, far, None);
         assert_eq!(health_of(&gs, player), 100);
-        assert!(!queued_actor_sfx(&gs, ActorSfx::SkelPunch));
+        assert!(!queued_actor_sfx(&gs, SfxId::SKEPCH));
 
         let near = spawn(&mut gs, MobjKind::Revenant, 40, 0);
         a_skel_whoosh(&mut gs, near);
         a_skel_fist(&mut gs, near, None);
         assert!(health_of(&gs, player) < 100);
-        assert!(queued_actor_sfx(&gs, ActorSfx::SkelSwing));
-        assert!(queued_actor_sfx(&gs, ActorSfx::SkelPunch));
+        assert!(queued_actor_sfx(&gs, SfxId::SKESWG));
+        assert!(queued_actor_sfx(&gs, SfxId::SKEPCH));
     }
 
     /// Fire one volley; return `(aim, facing_after, shot_angles)` where `aim`
@@ -1428,7 +1429,7 @@ mod tests {
             m.momx.raw() > 19 * FRACUNIT,
             "charges east at ~20 units/tic"
         );
-        assert!(queued_actor_sfx(&gs, ActorSfx::SkullAttack));
+        assert!(queued_actor_sfx(&gs, SfxId::SKLATK));
     }
 
     #[test]
@@ -1519,7 +1520,7 @@ mod tests {
         assert_eq!(c.health, info.spawn_health);
         assert_eq!(c.flags, info.flags);
         assert_eq!(c.target, MobjHandle::NULL);
-        assert!(queued_actor_sfx(&gs, ActorSfx::Slop));
+        assert!(queued_actor_sfx(&gs, SfxId::SLOP));
     }
 
     #[test]
@@ -1578,8 +1579,8 @@ mod tests {
         a_start_fire(&mut gs, fire, None);
         a_fire_crackle(&mut gs, fire, None);
         assert_eq!(gs.mobjslab.get(fire).expect("fire").x, ahead(0).0);
-        assert!(queued_actor_sfx(&gs, ActorSfx::FlameStart));
-        assert!(queued_actor_sfx(&gs, ActorSfx::Flame));
+        assert!(queued_actor_sfx(&gs, SfxId::FLAMST));
+        assert!(queued_actor_sfx(&gs, SfxId::FLAME));
     }
 
     #[test]
@@ -1610,7 +1611,7 @@ mod tests {
             gs.mobjslab.get(player).expect("player").momz,
             Fixed16_16::from_raw(1000 * FRACUNIT / mass)
         );
-        assert!(queued_actor_sfx(&gs, ActorSfx::BarrelExplode));
+        assert!(queued_actor_sfx(&gs, SfxId::BAREXP));
         // The fire is moved between the vile and its victim: 24 units back
         // from the victim along the vile's facing (west, so it lands east).
         let fire = of_kind(&gs, MobjKind::VileFire)[0];

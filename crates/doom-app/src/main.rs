@@ -1326,21 +1326,18 @@ impl DoomGame {
             .get(self.gs.player.handle)
             .map(|mo| (mo.x, mo.y, mo.angle))
             .unwrap_or_default();
-        let player_origin = Some(self.gs.player.handle);
-
         for ev in events {
-            let Some((lump, priority)) = sound_request_sfx(ev) else {
+            let Some((sfx, priority)) = sound_request_sfx(ev) else {
+                continue;
+            };
+            let Some(vanilla_lump) = sfx.lump() else {
                 continue;
             };
 
-            let emitter = ev.emitter(pl_x, pl_y);
-            let origin = ev.origin_handle(player_origin);
+            let emitter = ev.emitter();
+            let origin = ev.origin_handle();
 
-            if lump.is_empty() {
-                continue;
-            }
-
-            let lump = doom_game::tables::deh_lump_name("DS", lump);
+            let lump = doom_game::tables::deh_lump_name("DS", vanilla_lump.as_str());
             if let Some(&id) = self
                 .sfx_lookup
                 .get(&doom_wad::lump::LumpName::from_str(&lump))
@@ -7631,12 +7628,8 @@ mod tests {
         // We just use the player's handle instead since it already exists.
 
         // Enqueue a weapon fire sound.
-        game.gs
-            .sound
-            .sound_queue
-            .push(doom_game::SoundRequest::PlayerWeaponFire(
-                doom_types::weapons::WeaponType::Pistol,
-            ));
+        let player = game.gs.player.handle;
+        doom_game::sound_prop::start_sound(&mut game.gs, player, doom_types::sfx::SfxId::PISTOL);
 
         // Open menu to pause the game, so `gs.tick()` doesn't clear the sound queue we just pushed!
         game.menu.open();

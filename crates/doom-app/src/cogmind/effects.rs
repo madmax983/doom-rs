@@ -268,14 +268,12 @@ impl EffectLayer {
 
         for ev in events {
             let player_mo = gs.mobjslab.get(gs.player.handle);
-            let player_x = player_mo.map_or(doom_types::Fixed16_16::ZERO, |mo| mo.x);
-            let player_y = player_mo.map_or(doom_types::Fixed16_16::ZERO, |mo| mo.y);
 
-            let Some((origin_x, origin_y)) = ev.emitter(player_x, player_y) else {
+            let Some((origin_x, origin_y)) = ev.emitter() else {
                 continue;
             };
 
-            let is_player = ev.origin_handle(Some(gs.player.handle)) == Some(gs.player.handle);
+            let is_player = ev.origin_handle() == Some(gs.player.handle);
 
             if is_player && player_mo.is_none() {
                 continue;
