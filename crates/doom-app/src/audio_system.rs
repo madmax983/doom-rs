@@ -413,83 +413,66 @@ fn channel_for_origin(
 // Weapon → SFX lump name mapping
 // ---------------------------------------------------------------------------
 
-/// Map a `WeaponType` to the Doom DS* lump name for its fire sound.
+/// The mixer priority of a vanilla sound.
 ///
-/// Returns the canonical lump name so the caller can resolve it via
-/// `sfx_lookup` — the same map used for monster sounds.  This avoids the
-/// fragile hardcoded-integer approach that assumed a specific WAD lump order.
-pub const fn weapon_fire_sfx_lump(weapon: doom_types::weapons::WeaponType) -> &'static str {
-    use doom_types::weapons::WeaponType;
-    match weapon {
-        WeaponType::Fist => "DSPUNCH",
-        WeaponType::Chainsaw => "DSSAWFUL",
-        WeaponType::Pistol | WeaponType::Chaingun => "DSPISTOL",
-        WeaponType::Shotgun | WeaponType::SuperShotgun => "DSSHOTGN",
-        WeaponType::RocketLauncher => "DSRLAUNC",
-        WeaponType::PlasmaRifle => "DSPLASMA",
-        WeaponType::Bfg => "DSBFG",
+/// Player weapon sounds rank highest, then sight and death cries and the
+/// player-facing cues (pickups, switches, teleports, `noway`/`oof`), then
+/// ordinary actor and sector sounds; monster idle (`active`) sounds rank
+/// lowest so they never steal a channel from anything that matters.
+#[must_use]
+pub const fn sfx_priority(sfx: doom_types::sfx::SfxId) -> SfxPriority {
+    use doom_types::sfx::SfxId;
+    match sfx {
+        SfxId::PISTOL
+        | SfxId::SHOTGN
+        | SfxId::SGCOCK
+        | SfxId::DSHTGN
+        | SfxId::DBOPN
+        | SfxId::DBCLS
+        | SfxId::DBLOAD
+        | SfxId::PLASMA
+        | SfxId::BFG
+        | SfxId::SAWUP
+        | SfxId::SAWIDL
+        | SfxId::SAWFUL
+        | SfxId::SAWHIT
+        | SfxId::RLAUNC
+        | SfxId::PUNCH
+        | SfxId::PLDETH
+        | SfxId::PDIEHI => SfxPriority::Weapon,
+        SfxId(36..=74)
+        | SfxId::SSSIT
+        | SfxId::SSDTH
+        | SfxId::MANDTH
+        | SfxId::KEENDT
+        | SfxId::SKESIT
+        | SfxId::BOSSIT
+        | SfxId::BOSDTH
+        | SfxId::BOSPN
+        | SfxId::BOSPIT
+        | SfxId::SWTCHN
+        | SfxId::SWTCHX
+        | SfxId::ITEMUP
+        | SfxId::WPNUP
+        | SfxId::GETPOW
+        | SfxId::TELEPT
+        | SfxId::NOWAY
+        | SfxId::OOF => SfxPriority::High,
+        SfxId(75..=80) | SfxId::SKEACT => SfxPriority::Low,
+        _ => SfxPriority::Medium,
     }
 }
 
-/// Map a game sound request to its Doom DS* lump name and priority.
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "callers treat None as no sound; new requests may have no lump"
-)]
-pub const fn sound_request_sfx(
+/// Map a game sound request to its vanilla sound and mixer priority.
+///
+/// The `DS*` lump is [`doom_types::sfx::SfxId::lump`], renamed by any
+/// `DeHackEd` patch. Returns `None` for a request with no sound.
+#[must_use]
+pub fn sound_request_sfx(
     req: doom_game::SoundRequest,
-) -> Option<(&'static str, SfxPriority)> {
-    match req {
-        doom_game::SoundRequest::MonsterWake(kind, _, _, _) => {
-            Some((monster_wake_lump(kind), SfxPriority::High))
-        }
-        doom_game::SoundRequest::MonsterAttack(kind, _, _, _) => {
-            Some((monster_attack_lump(kind), SfxPriority::Medium))
-        }
-        doom_game::SoundRequest::MonsterPain(kind, _, _, _) => {
-            Some((monster_pain_lump(kind), SfxPriority::Medium))
-        }
-        doom_game::SoundRequest::ActorSfx(sfx, _, _, _) => Some((sfx.lump(), SfxPriority::Medium)),
-        doom_game::SoundRequest::GlobalSfx(sfx) => Some((sfx.lump(), SfxPriority::High)),
-        doom_game::SoundRequest::MonsterDie(kind, _, _, _) => {
-            Some((monster_death_lump(kind), SfxPriority::High))
-        }
-        doom_game::SoundRequest::PlayerWeaponFire(weapon) => {
-            Some((weapon_fire_sfx_lump(weapon), SfxPriority::Weapon))
-        }
-        doom_game::SoundRequest::PlayerSuperShotgunOpen => Some(("DSDBOPN", SfxPriority::Weapon)),
-        doom_game::SoundRequest::PlayerSuperShotgunLoad => Some(("DSDBLOAD", SfxPriority::Weapon)),
-        doom_game::SoundRequest::PlayerSuperShotgunClose => Some(("DSDBCLS", SfxPriority::Weapon)),
-        doom_game::SoundRequest::PlayerDie => Some(("DSPLDETH", SfxPriority::Weapon)),
-        doom_game::SoundRequest::PlayerUseFail => Some(("DSNOWAY", SfxPriority::High)),
-        doom_game::SoundRequest::PlayerUseLockedDoor(_) => Some(("DSOOF", SfxPriority::High)),
-        doom_game::SoundRequest::DoorOpen(fast, _, _) => Some((
-            if fast { "DSBDOPN" } else { "DSDOROPN" },
-            SfxPriority::Medium,
-        )),
-        doom_game::SoundRequest::DoorClose(fast, _, _) => Some((
-            if fast { "DSBDCLS" } else { "DSDORCLS" },
-            SfxPriority::Medium,
-        )),
-        doom_game::SoundRequest::PlatformStart(_, _) => Some(("DSPSTART", SfxPriority::Medium)),
-        doom_game::SoundRequest::PlatformStop(_, _) => Some(("DSPSTOP", SfxPriority::Medium)),
-        doom_game::SoundRequest::SwitchPressed(is_exit, _, _) => Some((
-            if is_exit { "DSSWTCHX" } else { "DSSWTCHN" },
-            SfxPriority::High,
-        )),
-        doom_game::SoundRequest::ItemPickup(class, _, _) => {
-            use doom_game::PickupClass;
-            Some((
-                match class {
-                    PickupClass::Item => "DSITEMUP",
-                    PickupClass::Weapon => "DSWPNUP",
-                    PickupClass::Powerup => "DSGETPOW",
-                },
-                SfxPriority::High,
-            ))
-        }
-        doom_game::SoundRequest::Teleport(_, _) => Some(("DSTELEPT", SfxPriority::High)),
-    }
+) -> Option<(doom_types::sfx::SfxId, SfxPriority)> {
+    let sfx = req.sfx();
+    (sfx != doom_types::sfx::SfxId::NONE).then(|| (sfx, sfx_priority(sfx)))
 }
 
 /// Build a name → SFX ID lookup map over all DS* lumps in `wad`.
@@ -518,113 +501,6 @@ fn sfx_candidate_names(wad: &WadStack) -> impl Iterator<Item = doom_wad::lump::L
     wad.all_lumps()
         .filter(|(_, l)| l.size > 0 && l.name.as_str().starts_with("DS"))
         .map(|(_, l)| doom_wad::lump::LumpName::from_str(&l.name.as_str().to_ascii_uppercase()))
-}
-
-/// Return the Doom DS* lump name for a monster's wake (see) sound.
-///
-/// Returns `""` for kinds that have no wake sound (projectiles, pickups, etc.).
-pub const fn monster_wake_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
-    use doom_types::mobj_kind::MobjKind;
-    match kind {
-        MobjKind::Trooper => "DSPOSIT1",
-        MobjKind::Sergeant | MobjKind::Chaingunner => "DSPOSIT2",
-        MobjKind::Imp => "DSBGSIT1",
-        MobjKind::Demon | MobjKind::Spectre => "DSSGTSIT",
-        MobjKind::Cacodemon => "DSCACSIT",
-        MobjKind::BaronOfHell => "DSBRSSIT",
-        MobjKind::HellKnight => "DSKNTSIT",
-        MobjKind::Arachnotron => "DSBSPSIT",
-        MobjKind::PainElemental => "DSPESIT",
-        MobjKind::Revenant => "DSSKESIT",
-        MobjKind::Mancubus => "DSMANSIT",
-        MobjKind::ArchVile => "DSVILSIT",
-        MobjKind::SpiderMastermind => "DSSPISIT",
-        MobjKind::Cyberdemon => "DSCYBSIT",
-        MobjKind::WolfSS => "DSSSSIT",
-        _ => "",
-    }
-}
-
-/// Return the Doom DS* lump name for a monster's attack sound.
-///
-/// Returns `""` for kinds that have no dedicated attack sound.
-pub const fn monster_attack_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
-    use doom_types::mobj_kind::MobjKind;
-    match kind {
-        MobjKind::Trooper | MobjKind::WolfSS => "DSPISTOL",
-        MobjKind::Sergeant | MobjKind::Chaingunner => "DSSHOTGN",
-        MobjKind::Imp => "DSCLAW",
-        MobjKind::Demon | MobjKind::Spectre => "DSSGTATK",
-        MobjKind::Cacodemon => "DSCLAW1",
-        MobjKind::BaronOfHell | MobjKind::HellKnight => "DSBAREXP",
-        MobjKind::Revenant => "DSSKEATK",
-        MobjKind::Mancubus => "DSFIRSHT",
-        MobjKind::ArchVile => "DSVILATK",
-        MobjKind::Arachnotron => "DSBSPIT",
-        MobjKind::Cyberdemon => "DSRLAUNC",
-        MobjKind::SpiderMastermind => "DSSHOTGN",
-        _ => "",
-    }
-}
-
-/// Return the Doom DS* lump name for a monster's pain sound (`info->painsound`).
-///
-/// Returns `""` for kinds that have no pain sound.
-pub const fn monster_pain_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
-    use doom_types::mobj_kind::MobjKind;
-    match kind {
-        MobjKind::Trooper
-        | MobjKind::Sergeant
-        | MobjKind::Imp
-        | MobjKind::Revenant
-        | MobjKind::WolfSS
-        | MobjKind::Chaingunner => "DSPOPAIN",
-        MobjKind::Demon
-        | MobjKind::Spectre
-        | MobjKind::LostSoul
-        | MobjKind::Cacodemon
-        | MobjKind::BaronOfHell
-        | MobjKind::HellKnight
-        | MobjKind::Arachnotron
-        | MobjKind::SpiderMastermind
-        | MobjKind::Cyberdemon => "DSDMPAIN",
-        MobjKind::PainElemental => "DSPEPAIN",
-        MobjKind::Mancubus => "DSMNPAIN",
-        MobjKind::ArchVile => "DSVIPAIN",
-        MobjKind::CommanderKeen => "DSKEENPN",
-        MobjKind::BossBrain => "DSBOSPN",
-        _ => "",
-    }
-}
-
-/// Return the Doom DS* lump name for a monster's death sound.
-///
-/// Returns `""` for kinds that have no death sound.
-pub const fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'static str {
-    use doom_types::mobj_kind::MobjKind;
-    match kind {
-        MobjKind::Trooper => "DSPODTH1",
-        MobjKind::Sergeant | MobjKind::Chaingunner => "DSPODTH2",
-        MobjKind::Imp => "DSBGDTH1",
-        MobjKind::Demon | MobjKind::Spectre => "DSSGTDTH",
-        MobjKind::LostSoul => "DSFIRXPL",
-        MobjKind::Cacodemon => "DSCACDTH",
-        MobjKind::BaronOfHell => "DSBRSDTH",
-        MobjKind::HellKnight => "DSKNTDTH",
-        MobjKind::Arachnotron => "DSBSPDTH",
-        MobjKind::PainElemental => "DSPEDTH",
-        MobjKind::Revenant => "DSSKEDTH",
-        MobjKind::Mancubus => "DSMANDTH",
-        MobjKind::ArchVile => "DSVILDTH",
-        MobjKind::SpiderMastermind => "DSSPIDTH",
-        MobjKind::Cyberdemon => "DSCYBDTH",
-        MobjKind::WolfSS => "DSSSDTH",
-        MobjKind::CommanderKeen => "DSKEENDT",
-        MobjKind::BossBrain => "DSBOSDTH",
-        // A barrel's "death" is its explosion.
-        MobjKind::Barrel => "DSBAREXP",
-        _ => "",
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -883,73 +759,52 @@ mod tests {
     }
 
     #[test]
-    fn weapon_fire_sfx_lump_pistol() {
-        assert_eq!(
-            weapon_fire_sfx_lump(doom_types::weapons::WeaponType::Pistol),
-            "DSPISTOL"
-        );
-    }
-
-    #[test]
-    fn weapon_fire_sfx_lump_bfg() {
-        assert_eq!(
-            weapon_fire_sfx_lump(doom_types::weapons::WeaponType::Bfg),
-            "DSBFG"
-        );
-    }
-
-    #[test]
-    fn weapon_fire_sfx_lump_chaingun_same_as_pistol() {
-        assert_eq!(
-            weapon_fire_sfx_lump(doom_types::weapons::WeaponType::Chaingun),
-            weapon_fire_sfx_lump(doom_types::weapons::WeaponType::Pistol)
-        );
-    }
-
-    #[test]
-    fn sound_request_sfx_maps_player_weapon_fire_to_weapon_lump() {
-        assert_eq!(
-            sound_request_sfx(doom_game::SoundRequest::PlayerWeaponFire(
-                doom_types::weapons::WeaponType::Shotgun
-            )),
-            Some(("DSSHOTGN", doom_audio::SfxPriority::Weapon))
-        );
-    }
-
-    #[test]
-    fn sound_request_sfx_maps_ssg_mechanism_sounds() {
-        assert_eq!(
-            sound_request_sfx(doom_game::SoundRequest::PlayerSuperShotgunOpen),
-            Some(("DSDBOPN", doom_audio::SfxPriority::Weapon))
-        );
-        assert_eq!(
-            sound_request_sfx(doom_game::SoundRequest::PlayerSuperShotgunLoad),
-            Some(("DSDBLOAD", doom_audio::SfxPriority::Weapon))
-        );
-        assert_eq!(
-            sound_request_sfx(doom_game::SoundRequest::PlayerSuperShotgunClose),
-            Some(("DSDBCLS", doom_audio::SfxPriority::Weapon))
-        );
-    }
-
-    #[test]
-    #[cfg(not(feature = "loom"))]
-    fn sound_request_sfx_maps_player_use_fail_to_noway() {
+    fn sound_request_sfx_maps_fixed_requests() {
+        use doom_types::sfx::SfxId;
         assert_eq!(
             sound_request_sfx(doom_game::SoundRequest::PlayerUseFail),
-            Some(("DSNOWAY", doom_audio::SfxPriority::High))
+            Some((SfxId::NOWAY, SfxPriority::High))
+        );
+        assert_eq!(
+            sound_request_sfx(doom_game::SoundRequest::PlayerUseLockedDoor(
+                doom_game::LockedDoorColor::Blue
+            )),
+            Some((SfxId::OOF, SfxPriority::High))
+        );
+        assert_eq!(
+            sound_request_sfx(doom_game::SoundRequest::GlobalSfx(SfxId::NONE)),
+            None
         );
     }
 
     #[test]
-    #[cfg(not(feature = "loom"))]
-    fn sound_request_sfx_maps_locked_door_feedback_to_oof() {
-        assert_eq!(
-            sound_request_sfx(doom_game::SoundRequest::PlayerUseLockedDoor(
-                doom_game::LockedDoorColor::Blue,
-            )),
-            Some(("DSOOF", doom_audio::SfxPriority::High))
+    fn sound_request_sfx_keeps_the_actor_sound() {
+        use doom_types::Fixed16_16;
+        use doom_types::sfx::SfxId;
+        let req = doom_game::SoundRequest::Sfx(
+            SfxId::DSHTGN,
+            doom_game::MobjHandle::NULL,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
         );
+        assert_eq!(
+            sound_request_sfx(req),
+            Some((SfxId::DSHTGN, SfxPriority::Weapon))
+        );
+    }
+
+    #[test]
+    fn sfx_priority_ranks_weapons_cries_and_idle_sounds() {
+        use doom_types::sfx::SfxId;
+        assert_eq!(sfx_priority(SfxId::SAWIDL), SfxPriority::Weapon);
+        assert_eq!(sfx_priority(SfxId::PUNCH), SfxPriority::Weapon);
+        assert_eq!(sfx_priority(SfxId::POSIT3), SfxPriority::High);
+        assert_eq!(sfx_priority(SfxId::SKEDTH), SfxPriority::High);
+        assert_eq!(sfx_priority(SfxId::BOSSIT), SfxPriority::High);
+        assert_eq!(sfx_priority(SfxId::POSACT), SfxPriority::Low);
+        assert_eq!(sfx_priority(SfxId::SKEACT), SfxPriority::Low);
+        assert_eq!(sfx_priority(SfxId::DMPAIN), SfxPriority::Medium);
+        assert_eq!(sfx_priority(SfxId::DOROPN), SfxPriority::Medium);
     }
 
     #[test]

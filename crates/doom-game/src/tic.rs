@@ -1788,8 +1788,9 @@ fn missile_check_things(
 
 /// Vanilla `P_ExplodeMissile` (`p_mobj.c`): stop the missile, switch it to its
 /// death animation (which fires the death-state action, e.g. `A_Explode` for a
-/// rocket), randomize the first death frame's duration by `P_Random()&3`, and
-/// clear `MF_MISSILE` so it is no longer treated as a projectile.
+/// rocket), randomize the first death frame's duration by `P_Random()&3`,
+/// clear `MF_MISSILE` so it is no longer treated as a projectile, and play the
+/// missile's live `deathsound` (`sfx_barexp`, `sfx_firxpl`, `sfx_rxplod`).
 fn p_explode_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
     let death_state = {
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
@@ -1813,6 +1814,12 @@ fn p_explode_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&Leve
             mo.tics = 1;
         }
         mo.flags &= !flags::MF_MISSILE;
+    }
+
+    // if (mo->info->deathsound) S_StartSound (mo, mo->info->deathsound);
+    if let Some(kind) = gs.mobjslab.get(handle).map(|mo| mo.kind) {
+        let sfx = crate::tables::mobjinfo()[kind as usize].death_sound;
+        crate::sound_prop::start_sound(gs, handle, sfx);
     }
 }
 
@@ -2022,6 +2029,27 @@ mod tests {
             "tics {} in [1,{base}]",
             mo.tics
         );
+    }
+
+    #[test]
+    fn p_explode_missile_plays_the_missile_death_sound() {
+        let mut gs = make_game_state();
+        let mut mo = Mobj::new(
+            MobjKind::Rocket,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            Bam::ZERO,
+        );
+        mo.flags = flags::MF_MISSILE | flags::MF_NOGRAVITY;
+        mo.health = 1000;
+        let handle = gs.mobjslab.alloc(mo);
+        gs.sound.sound_queue.clear();
+        p_explode_missile(&mut gs, handle, None);
+        assert!(gs.sound.sound_queue.iter().any(|r| matches!(
+            r,
+            crate::sound_prop::SoundRequest::Sfx(doom_types::sfx::SfxId::BAREXP, h, ..)
+                if *h == handle
+        )));
     }
 
     /// Regression pinning the `PIT_CheckThing` missile branch: a missile

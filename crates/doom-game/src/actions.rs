@@ -888,24 +888,9 @@ fn a_look(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
     transition_to_see_state(gs, handle, mo_kind, player_handle, level);
 }
 
-/// Number of sound variants for a monster's `seesound`, i.e. the modulus `N`
-/// in vanilla `A_Look`'s `sfx_posit1 + P_Random()%N` style selection.
-///
-/// Returns `0` when the monster's `seesound` is a single fixed sound (no
-/// `P_Random` draw) or absent — this is what governs whether `A_Look` consumes
-/// an RNG byte, so it must match `info.c` exactly for demo sync.
-const fn see_sound_variants(kind: MobjKind) -> u8 {
-    match kind {
-        // seesound sfx_posit1 / sfx_posit2 -> P_Random()%3
-        MobjKind::Trooper | MobjKind::Sergeant | MobjKind::Chaingunner => 3,
-        // seesound sfx_bgsit1 -> P_Random()%2
-        MobjKind::Imp => 2,
-        _ => 0,
-    }
-}
-
 /// Transition a monster to its `see_state`, matching vanilla `A_Look`'s `seeyou:`
-/// tail: consume the `seesound` selection `P_Random` (posit%3 / bgsit%2), then
+/// tail: play the live `seesound` (drawing the posit%3 / bgsit%2 variant pick;
+/// the Spider Mastermind and Cyberdemon at full volume), then
 /// `P_SetMobjState(seestate)` — which fires the see-state action (`A_Chase`) on
 /// entry, exactly as vanilla's `P_SetMobjState` do/while loop does.
 fn transition_to_see_state(
@@ -916,8 +901,8 @@ fn transition_to_see_state(
     level: Option<&Level>,
 ) {
     // Resolve see_state from mobjinfo.
-    let see_sn = match crate::tables::mobjinfo().get(kind as usize) {
-        Some(info) if info.see_state.0 != 0 => info.see_state,
+    let (see_sn, info_see_sound) = match crate::tables::mobjinfo().get(kind as usize) {
+        Some(info) if info.see_state.0 != 0 => (info.see_state, info.see_sound),
         _ => return,
     };
 
@@ -926,21 +911,13 @@ fn transition_to_see_state(
         mo.target = target;
     }
 
-    // Emit wake sound event with emitter position for spatial attenuation.
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterWake(
-                kind, handle, mo.x, mo.y,
-            ));
-    }
-
-    // Vanilla `seeyou:` — consume the seesound-selection P_Random for monsters
-    // whose seesound is a posit/bgsit family (all other seesounds, and a zero
-    // seesound, draw nothing).
-    let variants = see_sound_variants(kind);
-    if variants > 0 {
-        let _ = gs.p_random();
+    // Vanilla `seeyou:` — play `info->seesound`, drawing the variant pick for
+    // the posit/bgsit families (any other seesound, and none, draws nothing).
+    let sound = crate::sound_prop::pick_variant_sound(gs, info_see_sound);
+    if crate::sound_prop::is_full_volume_boss(kind) {
+        crate::sound_prop::start_global_sound(gs, sound);
+    } else {
+        crate::sound_prop::start_sound(gs, handle, sound);
     }
 
     // P_SetMobjState(seestate): fires A_Chase immediately when the see-state has
@@ -1245,7 +1222,7 @@ pub(crate) fn a_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
 
     // --- check for melee attack ---
     if info.melee_state != crate::mobj::StateNum::NULL && p_check_melee_range(gs, handle, level) {
-        // attacksound would play here (no RNG)
+        crate::sound_prop::start_sound(gs, handle, info.attack_sound);
         // Vanilla `P_SetMobjState(actor, actor->info->meleestate)` fires the
         // melee state's entry action (A_FaceTarget) immediately, so the monster
         // snaps to face its target on the attack transition.
@@ -1286,9 +1263,10 @@ pub(crate) fn a_chase(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
     }
 
     // --- make active sound ---
-    // Every monster has a nonzero activesound, so this draw always happens.
-    if gs.p_random() < 3 {
-        // activesound would play here (decoupled audio)
+    // Vanilla `if (actor->info->activesound && P_Random() < 3)`: the draw is
+    // skipped for a thing with no active sound (only possible when patched).
+    if info.active_sound != doom_types::sfx::SfxId::NONE && gs.p_random() < 3 {
+        crate::sound_prop::start_sound(gs, handle, info.active_sound);
     }
 }
 
@@ -1505,39 +1483,28 @@ pub(crate) fn a_fall(gs: &mut GameState, handle: MobjHandle) {
 // A_Scream (death sound on first death frame)
 // ---------------------------------------------------------------------------
 
-/// Port of `A_Scream` from Doom's `p_enemy.c`.
+/// Port of `A_Scream` from Doom's `p_enemy.c`: play the live
+/// `info->deathsound` on the first death frame.
 ///
-/// Fires on the first death frame; in the original engine this played
-/// the monster-specific death sound.  Here we set a flag so the app
-/// layer can trigger audio, matching the vanilla pattern without
-/// hard-coding a sound ID in the game crate.
-///
-/// Demo-sync critical: vanilla `A_Scream` draws `P_Random` to pick a random
-/// death-sound *variant* for monsters whose `info->deathsound` has multiple
-/// variants — `sfx_podth1/2/3` (`P_Random()%3`) and `sfx_bgdth1/2`
-/// (`P_Random()%2`). That draw is on the playsim `prndindex` stream and so
-/// advances the shared RNG ordinal for every later consumer. Monsters with a
-/// single (or no) death sound do not draw. Omitting it drifts the whole RNG
-/// stream from the first monster death onward.
+/// Demo-sync critical: vanilla draws `P_Random` to pick a death-sound
+/// *variant* when the deathsound is `sfx_podth1/2/3` (`P_Random()%3`) or
+/// `sfx_bgdth1/2` (`P_Random()%2`). That draw is on the playsim `prndindex`
+/// stream, so omitting it drifts the whole RNG stream from the first monster
+/// death onward. A thing with any other (or no) death sound draws nothing.
+/// The Spider Mastermind and the Cyberdemon scream at full volume.
 fn a_scream(gs: &mut GameState, handle: MobjHandle) {
     let _rng_ctx = crate::random::rng_ctx("A_Scream");
-    let kind = gs.mobjslab.get(handle).map(|mo| mo.kind);
-    // Number of death-sound variants that triggers a `P_Random()%n` draw.
-    // Mirrors the `switch (info->deathsound)` groups in vanilla `A_Scream`.
-    let variants = match kind {
-        // sfx_podth1/2/3 -> P_Random()%3
-        //   Trooper  = MT_POSSESSED (sfx_podth1)
-        //   Sergeant = MT_SHOTGUY   (sfx_podth2)
-        //   Chaingunner = MT_CHAINGUY (sfx_podth2)
-        Some(MobjKind::Trooper | MobjKind::Sergeant | MobjKind::Chaingunner) => 3,
-        // sfx_bgdth1/2 -> P_Random()%2
-        //   Imp = MT_TROOP (sfx_bgdth2)
-        Some(MobjKind::Imp) => 2,
-        // All other monsters have a single death sound (default case): no draw.
-        _ => 0,
+    let Some(kind) = gs.mobjslab.get(handle).map(|mo| mo.kind) else {
+        return;
     };
-    if variants != 0 {
-        let _ = gs.p_random() % variants;
+    let death_sound = crate::tables::mobjinfo()
+        .get(kind as usize)
+        .map_or(doom_types::sfx::SfxId::NONE, |info| info.death_sound);
+    let sound = crate::sound_prop::pick_variant_sound(gs, death_sound);
+    if crate::sound_prop::is_full_volume_boss(kind) {
+        crate::sound_prop::start_global_sound(gs, sound);
+    } else {
+        crate::sound_prop::start_sound(gs, handle, sound);
     }
 
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
@@ -1560,11 +1527,12 @@ fn a_scream(gs: &mut GameState, handle: MobjHandle) {
 /// a single fixed sound (`sfx_slop`) and draws NO `P_Random` — so the gib death
 /// path advances the shared RNG stream one draw *less* than the normal death
 /// path. Omitting this branch (running the normal `A_Scream` instead) drifts the
-/// whole RNG stream from the first over-kill onward. We mark `MF_SCREAMED` for
-/// parity with `a_scream` so the app-layer sound trigger fires exactly once.
+/// whole RNG stream from the first over-kill onward. `MF_SCREAMED` is marked
+/// as `a_scream` does.
 fn a_xscream(gs: &mut GameState, handle: MobjHandle) {
     let _rng_ctx = crate::random::rng_ctx("A_XScream");
     // No P_Random draw — vanilla only calls S_StartSound(actor, sfx_slop).
+    crate::sound_prop::start_sound(gs, handle, doom_types::sfx::SfxId::SLOP);
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
         mo.flags |= crate::mobj::flags::MF_SCREAMED;
     }
@@ -1585,18 +1553,16 @@ fn a_xscream(gs: &mut GameState, handle: MobjHandle) {
 ///
 /// Draws no `P_Random`. Doom II maps are the `MAPxx` levels.
 fn a_player_scream(gs: &mut GameState, handle: MobjHandle) {
-    let Some((health, x, y)) = gs.mobjslab.get(handle).map(|mo| (mo.health, mo.x, mo.y)) else {
+    let Some(health) = gs.mobjslab.get(handle).map(|mo| mo.health) else {
         return;
     };
     let commercial = crate::phase::MapId::from_name(&gs.level_name).is_some_and(|m| m.is_doom2());
     let sfx = if commercial && health < -50 {
-        crate::sound_prop::ActorSfx::PlayerDeathHigh
+        doom_types::sfx::SfxId::PDIEHI
     } else {
-        crate::sound_prop::ActorSfx::PlayerDeath
+        doom_types::sfx::SfxId::PLDETH
     };
-    gs.sound
-        .sound_queue
-        .push(crate::state::SoundRequest::ActorSfx(sfx, handle, x, y));
+    crate::sound_prop::start_sound(gs, handle, sfx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1619,6 +1585,7 @@ fn a_pos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
         return;
     };
     let base_angle = mo.angle;
+    crate::sound_prop::start_sound(gs, handle, doom_types::sfx::SfxId::PISTOL);
 
     // Vanilla A_PosAttack: slope = P_AimLineAttack(actor, angle, MISSILERANGE)
     // (no RNG); then `angle += P_SubRandom()<<20; damage = (P_Random()%5+1)*3;`.
@@ -1640,16 +1607,6 @@ fn a_pos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
         damage,
         level,
     );
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Trooper,
-                handle,
-                mo.x,
-                mo.y,
-            ));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1670,6 +1627,7 @@ fn a_spos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
         return;
     };
     let bangle = Bam(mo.angle.0);
+    crate::sound_prop::start_sound(gs, handle, doom_types::sfx::SfxId::SHOTGN);
 
     // Vanilla A_SPosAttack: slope = P_AimLineAttack(actor, bangle, MISSILERANGE)
     // once (no RNG); then 3 pellets each `angle = bangle + (P_SubRandom()<<20);
@@ -1688,16 +1646,6 @@ fn a_spos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
             damage,
             level,
         );
-    }
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Sergeant,
-                handle,
-                mo.x,
-                mo.y,
-            ));
     }
 }
 
@@ -1719,20 +1667,11 @@ fn a_troo_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
 
     // Vanilla A_TroopAttack: melee if P_CheckMeleeRange, else launch a missile.
     if p_check_melee_range(gs, handle, level) {
+        crate::sound_prop::start_sound(gs, handle, doom_types::sfx::SfxId::CLAW);
         let damage = (i32::from(gs.p_random()) % 8 + 1) * 3;
         crate::combat::damage_mobj(gs, target, handle, damage);
     } else {
         crate::projectile::p_spawn_missile(gs, handle, target, MobjKind::ImpFireball);
-    }
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Imp,
-                handle,
-                mo.x,
-                mo.y,
-            ));
     }
 }
 
@@ -1758,16 +1697,6 @@ fn a_sarg_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
 
     let damage = (i32::from(gs.p_random()) % 10 + 1) * 4;
     crate::combat::damage_mobj(gs, target, handle, damage);
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                MobjKind::Demon,
-                handle,
-                mo.x,
-                mo.y,
-            ));
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1788,6 +1717,8 @@ fn a_cpos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
         return;
     };
     let bangle = mo.angle;
+    // Vanilla `A_CPosAttack` plays `sfx_shotgn`, not the pistol.
+    crate::sound_prop::start_sound(gs, handle, doom_types::sfx::SfxId::SHOTGN);
 
     // Vanilla A_CPosAttack: slope = P_AimLineAttack(actor, bangle, MISSILERANGE)
     // (no RNG); `angle = bangle + (P_SubRandom()<<20); damage = (P_Random()%5+1)*3;`.
@@ -1795,10 +1726,6 @@ fn a_cpos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
         crate::combat::p_aim_line_attack(gs, handle, bangle, crate::combat::MISSILERANGE, level);
     let shot_angle = Bam(bangle.0.wrapping_add((gs.p_subrandom() << 20) as u32));
     let damage = (i32::from(gs.p_random()) % 5 + 1) * 3;
-    let cpos_kind = gs
-        .mobjslab
-        .get(handle)
-        .map_or(MobjKind::Trooper, |mo| mo.kind);
     crate::combat::p_line_attack(
         gs,
         handle,
@@ -1808,13 +1735,6 @@ fn a_cpos_attack(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) 
         damage,
         level,
     );
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterAttack(
-                cpos_kind, handle, mo.x, mo.y,
-            ));
-    }
 }
 
 /// Port of vanilla `A_Explode` (`p_enemy.c`): the rocket's death state deals
@@ -1845,6 +1765,7 @@ mod tests {
     use crate::state::GameState;
     use doom_types::TicCmd;
     use doom_types::mobj_kind::MobjKind;
+    use doom_types::sfx::SfxId;
     use doom_types::{Bam, Fixed16_16};
 
     fn make_game_state() -> GameState {
@@ -1862,7 +1783,7 @@ mod tests {
         gs
     }
 
-    fn player_scream_sfx(level: &str, health: i32) -> crate::sound_prop::ActorSfx {
+    fn player_scream_sfx(level: &str, health: i32) -> SfxId {
         let mut gs = make_game_state();
         gs.level_name = level.into();
         let handle = gs.player.handle;
@@ -1872,7 +1793,7 @@ mod tests {
         gs.sound.sound_queue.clear();
         dispatch_action(&mut gs, handle, Action::PlayerScream as u8, None);
         match gs.sound.sound_queue.as_slice() {
-            [crate::state::SoundRequest::ActorSfx(sfx, origin, _, _)] => {
+            [crate::state::SoundRequest::Sfx(sfx, origin, _, _)] => {
                 assert_eq!(*origin, handle);
                 *sfx
             }
@@ -1882,11 +1803,10 @@ mod tests {
 
     #[test]
     fn player_scream_uses_pdiehi_only_for_doom2_overkill() {
-        use crate::sound_prop::ActorSfx;
-        assert_eq!(player_scream_sfx("E1M1", -60), ActorSfx::PlayerDeath);
-        assert_eq!(player_scream_sfx("MAP01", -10), ActorSfx::PlayerDeath);
-        assert_eq!(player_scream_sfx("MAP01", -50), ActorSfx::PlayerDeath);
-        assert_eq!(player_scream_sfx("MAP01", -51), ActorSfx::PlayerDeathHigh);
+        assert_eq!(player_scream_sfx("E1M1", -60), SfxId::PLDETH);
+        assert_eq!(player_scream_sfx("MAP01", -10), SfxId::PLDETH);
+        assert_eq!(player_scream_sfx("MAP01", -50), SfxId::PLDETH);
+        assert_eq!(player_scream_sfx("MAP01", -51), SfxId::PDIEHI);
     }
 
     #[test]
@@ -1902,10 +1822,12 @@ mod tests {
         for _ in 0..20 {
             crate::tic::tick_player(&mut gs, TicCmd::default(), None);
         }
-        assert!(gs.sound.sound_queue.iter().any(|r| matches!(
-            r,
-            crate::state::SoundRequest::ActorSfx(crate::sound_prop::ActorSfx::PlayerDeath, ..)
-        )));
+        assert!(
+            gs.sound
+                .sound_queue
+                .iter()
+                .any(|r| matches!(r, crate::state::SoundRequest::Sfx(SfxId::PLDETH, ..)))
+        );
 
         // An over-kill past -spawnhealth gibs: S_PLAY_XDIE1.
         let mut gs = make_game_state();
@@ -3441,6 +3363,121 @@ mod tests {
             0,
             "A_Scream must set MF_SCREAMED"
         );
+    }
+
+    /// The sounds `handle` queued, and any full-volume ones.
+    fn sounds_of(gs: &GameState, handle: MobjHandle) -> (Vec<SfxId>, Vec<SfxId>) {
+        let mut actor = Vec::new();
+        let mut global = Vec::new();
+        for r in &gs.sound.sound_queue {
+            match *r {
+                crate::state::SoundRequest::Sfx(sfx, h, ..) if h == handle => actor.push(sfx),
+                crate::state::SoundRequest::GlobalSfx(sfx) => global.push(sfx),
+                _ => {}
+            }
+        }
+        (actor, global)
+    }
+
+    #[test]
+    fn a_look_plays_a_zombie_sight_variant() {
+        let mut gs = make_game_state();
+        let trooper = spawn_trooper(&mut gs, 100, 0);
+        dispatch_action(&mut gs, trooper, Action::Look as u8, None);
+        let (actor, global) = sounds_of(&gs, trooper);
+        assert!(
+            matches!(
+                actor.first(),
+                Some(&(SfxId::POSIT1 | SfxId::POSIT2 | SfxId::POSIT3))
+            ),
+            "{actor:?}"
+        );
+        assert_eq!(global, Vec::<SfxId>::new());
+    }
+
+    #[test]
+    fn bosses_sight_and_death_sounds_are_full_volume() {
+        let mut gs = make_game_state();
+        let cyber = spawn_monster_chasing(&mut gs, MobjKind::Cyberdemon, 100, 0, 4000);
+        if let Some(mo) = gs.mobjslab.get_mut(cyber) {
+            mo.target = MobjHandle::NULL;
+            mo.angle = Bam(0x8000_0000);
+        }
+        dispatch_action(&mut gs, cyber, Action::Look as u8, None);
+        let (_, global) = sounds_of(&gs, cyber);
+        assert_eq!(global.first(), Some(&SfxId::CYBSIT));
+
+        gs.sound.sound_queue.clear();
+        dispatch_action(&mut gs, cyber, Action::Scream as u8, None);
+        assert_eq!(sounds_of(&gs, cyber), (vec![], vec![SfxId::CYBDTH]));
+    }
+
+    #[test]
+    fn a_scream_and_a_xscream_play_death_sounds() {
+        let mut gs = make_game_state();
+        let trooper = spawn_trooper(&mut gs, 100, 0);
+        dispatch_action(&mut gs, trooper, Action::Scream as u8, None);
+        let (actor, _) = sounds_of(&gs, trooper);
+        assert!(
+            matches!(
+                actor.as_slice(),
+                [SfxId::PODTH1 | SfxId::PODTH2 | SfxId::PODTH3]
+            ),
+            "{actor:?}"
+        );
+
+        let demon = spawn_monster_chasing(&mut gs, MobjKind::Demon, 100, 0, 150);
+        dispatch_action(&mut gs, demon, Action::Scream as u8, None);
+        assert_eq!(sounds_of(&gs, demon).0, vec![SfxId::SGTDTH]);
+
+        let gibbed = spawn_monster_chasing(&mut gs, MobjKind::Imp, 100, 0, 60);
+        dispatch_action(&mut gs, gibbed, Action::XScream as u8, None);
+        assert_eq!(sounds_of(&gs, gibbed).0, vec![SfxId::SLOP]);
+    }
+
+    #[test]
+    fn hitscan_monsters_play_their_gun_sounds() {
+        let mut gs = make_game_state();
+        let zombie = spawn_monster_chasing(&mut gs, MobjKind::Trooper, 100, 0, 20);
+        a_pos_attack(&mut gs, zombie, None);
+        assert_eq!(sounds_of(&gs, zombie).0, vec![SfxId::PISTOL]);
+
+        let sergeant = spawn_monster_chasing(&mut gs, MobjKind::Sergeant, 100, 50, 30);
+        a_spos_attack(&mut gs, sergeant, None);
+        assert_eq!(sounds_of(&gs, sergeant).0, vec![SfxId::SHOTGN]);
+
+        let chaingunner = spawn_monster_chasing(&mut gs, MobjKind::Chaingunner, 100, -50, 70);
+        a_cpos_attack(&mut gs, chaingunner, None);
+        assert_eq!(sounds_of(&gs, chaingunner).0, vec![SfxId::SHOTGN]);
+    }
+
+    #[test]
+    fn a_chase_melee_plays_the_attack_sound() {
+        let mut gs = make_game_state();
+        let demon = spawn_monster_chasing(&mut gs, MobjKind::Demon, 30, 0, 150);
+        if let Some(mo) = gs.mobjslab.get_mut(demon) {
+            mo.reactiontime = 0;
+        }
+        a_chase(&mut gs, demon, None);
+        assert_eq!(sounds_of(&gs, demon).0.first(), Some(&SfxId::SGTATK));
+    }
+
+    #[test]
+    fn a_chase_sometimes_plays_the_active_sound() {
+        let mut gs = make_game_state();
+        // Far enough away that the zombie mostly walks rather than shoots.
+        let zombie = spawn_monster_chasing(&mut gs, MobjKind::Trooper, 3000, 0, 20);
+        let mut active = 0;
+        for _ in 0..2000 {
+            gs.sound.sound_queue.clear();
+            a_chase(&mut gs, zombie, None);
+            active += sounds_of(&gs, zombie)
+                .0
+                .iter()
+                .filter(|&&s| s == SfxId::POSACT)
+                .count();
+        }
+        assert!(active > 0, "2/256 of idle chase steps should grunt");
     }
 
     /// Demo-sync regression: vanilla `A_Scream` (`p_enemy.c`) draws a

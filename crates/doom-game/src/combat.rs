@@ -410,11 +410,6 @@ pub fn damage_mobj_source(
             }
         }
 
-        let (sx, sy) = gs
-            .mobjslab
-            .get(target)
-            .map(|mo| (mo.x, mo.y))
-            .unwrap_or_default();
         #[cfg(feature = "style_meter")]
         if source == gs.player.handle {
             gs.style.register_kill(gs.tic_num);
@@ -422,6 +417,11 @@ pub fn damage_mobj_source(
 
         #[cfg(feature = "telemetry")]
         if source == gs.player.handle {
+            let (sx, sy) = gs
+                .mobjslab
+                .get(target)
+                .map(|mo| (mo.x, mo.y))
+                .unwrap_or_default();
             let name = format!("{kind:?}");
             gs.telemetry.record(
                 gs.tic_num,
@@ -430,9 +430,6 @@ pub fn damage_mobj_source(
                 crate::telemetry::TelemetryKind::MonsterKill(name),
             );
         }
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::MonsterDie(kind, target, sx, sy));
     } else {
         // -------------------------------------------------------------------
         // Pain transition. Vanilla: `if ((P_Random() < info->painchance) &&

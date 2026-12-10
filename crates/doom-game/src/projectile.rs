@@ -142,6 +142,14 @@ pub fn p_spawn_missile(
 
     let handle = gs.mobjslab.alloc(proj);
 
+    // Vanilla: `if (th->info->seesound) S_StartSound (th, th->info->seesound);`
+    // — the launch sound comes from the missile itself (`sfx_rlaunc`,
+    // `sfx_plasma`, `sfx_firsht`, ...), from its live `mobjinfo`.
+    let launch = crate::tables::mobjinfo()
+        .get(kind as usize)
+        .map_or(doom_types::sfx::SfxId::NONE, |i| i.see_sound);
+    crate::sound_prop::start_sound(gs, handle, launch);
+
     // P_CheckMissileSpawn (p_mobj.c): `th->tics -= P_Random()&3; if (th->tics <
     // 1) th->tics = 1;`. Randomizes the missile's initial animation phase; the
     // draw advances the shared RNG ordinal exactly as the oracle's
@@ -262,6 +270,14 @@ pub fn p_spawn_player_missile(
     proj.target = source;
 
     let handle = gs.mobjslab.alloc(proj);
+
+    // Vanilla: `if (th->info->seesound) S_StartSound (th, th->info->seesound);`
+    // — the launch sound comes from the missile itself (`sfx_rlaunc`,
+    // `sfx_plasma`, `sfx_firsht`, ...), from its live `mobjinfo`.
+    let launch = crate::tables::mobjinfo()
+        .get(kind as usize)
+        .map_or(doom_types::sfx::SfxId::NONE, |i| i.see_sound);
+    crate::sound_prop::start_sound(gs, handle, launch);
 
     // P_CheckMissileSpawn: randomize the initial animation phase and nudge the
     // missile forward by half its momentum.

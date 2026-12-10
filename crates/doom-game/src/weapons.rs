@@ -9,8 +9,9 @@ use doom_map::Level;
 
 use crate::mobj::StateNum;
 use crate::player::{PlayerState, PspriteState, psprite_slots};
-use crate::state::{GameState, SoundRequest};
+use crate::state::GameState;
 use crate::states::ids;
+use doom_types::sfx::SfxId;
 use doom_types::weapons::WeaponType;
 use doom_types::{TicCmd, bt};
 
@@ -158,13 +159,13 @@ fn check_ammo(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) -> bool {
     false
 }
 
-fn queue_weapon_sound_and_noise(gs: &mut GameState, weapon: WeaponType, _level: Option<&Level>) {
-    // The muzzle-flash frame only plays the fire SFX.  Monster alerting
-    // (`P_NoiseAlert`) happens earlier, in `p_fire_weapon` (vanilla
-    // `P_FireWeapon`), the tic the trigger is pulled — not here.
-    gs.sound
-        .sound_queue
-        .push(SoundRequest::PlayerWeaponFire(weapon));
+/// Vanilla `S_StartSound(player->mo, sfx)` from a weapon action.
+///
+/// Only the sound: monster alerting (`P_NoiseAlert`) happens earlier, in
+/// `p_fire_weapon` (vanilla `P_FireWeapon`), the tic the trigger is pulled.
+fn player_sound(gs: &mut GameState, sfx: SfxId) {
+    let handle = gs.player.handle;
+    crate::sound_prop::start_sound(gs, handle, sfx);
 }
 
 fn set_player_mobj_state(gs: &mut GameState, state: StateNum) {
@@ -234,6 +235,13 @@ fn apply_pending_weapon_change(gs: &mut GameState, cmd: TicCmd) {
 fn a_weapon_ready(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     ensure_player_mobj_state(gs);
     restore_player_ready_state(gs);
+
+    // The chainsaw's idle rumble, once per pass through its first ready frame.
+    if gs.player.weapon == WeaponType::Chainsaw
+        && gs.player.psprites[psprite_slots::WEAPON].state == StateNum(ids::S_SAW)
+    {
+        player_sound(gs, SfxId::SAWIDL);
+    }
 
     // Vanilla lowers only for a pending change or a dead player; running out
     // of ammo is caught by `P_CheckAmmo` when the trigger is pulled.
@@ -330,6 +338,11 @@ fn a_lower(gs: &mut GameState) {
         gs.player.psprites[psprite_slots::WEAPON].tics = 0;
         return;
     }
+    // Vanilla `P_BringUpWeapon`: `if (player->pendingweapon == wp_chainsaw)
+    // S_StartSound (player->mo, sfx_sawup);`
+    if gs.player.pending_weapon == Some(WeaponType::Chainsaw) {
+        player_sound(gs, SfxId::SAWUP);
+    }
     bring_up_weapon(&mut gs.player);
 }
 
@@ -366,21 +379,15 @@ fn a_check_reload(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
 }
 
 fn a_open_shotgun2(gs: &mut GameState) {
-    gs.sound
-        .sound_queue
-        .push(SoundRequest::PlayerSuperShotgunOpen);
+    player_sound(gs, SfxId::DBOPN);
 }
 
 fn a_load_shotgun2(gs: &mut GameState) {
-    gs.sound
-        .sound_queue
-        .push(SoundRequest::PlayerSuperShotgunLoad);
+    player_sound(gs, SfxId::DBLOAD);
 }
 
 fn a_close_shotgun2(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    gs.sound
-        .sound_queue
-        .push(SoundRequest::PlayerSuperShotgunClose);
+    player_sound(gs, SfxId::DBCLS);
     a_refire(gs, cmd, level);
 }
 
@@ -396,9 +403,11 @@ const fn a_light2(gs: &mut GameState) {
     gs.player.extra_light = 2;
 }
 
+/// Vanilla `A_Punch`: the punch sound plays only when the fist connects.
 fn a_punch(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
-    crate::weapon_fire::p_fire_fist(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::Fist, level);
+    if crate::weapon_fire::p_fire_fist(gs, level) {
+        player_sound(gs, SfxId::PUNCH);
+    }
 }
 
 /// Vanilla `DecreaseAmmo(player, weaponinfo[readyweapon].ammo, amount)`.
@@ -412,12 +421,12 @@ fn decrease_ammo(gs: &mut GameState, amount: u32) {
 /// muzzle flash, all before the shot itself.
 fn begin_hitscan_shot(
     gs: &mut GameState,
-    sound: WeaponType,
+    sound: SfxId,
     ammo_used: u32,
     cmd: TicCmd,
     level: Option<&Level>,
 ) {
-    queue_weapon_sound_and_noise(gs, sound, level);
+    player_sound(gs, sound);
     set_player_mobj_state(gs, StateNum(ids::S_PLAY_ATK2));
     decrease_ammo(gs, ammo_used);
     let flash = weapon_info(gs.player.weapon).flashstate;
@@ -426,19 +435,19 @@ fn begin_hitscan_shot(
 
 /// Vanilla `A_FirePistol`.
 fn a_fire_pistol(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    begin_hitscan_shot(gs, WeaponType::Pistol, 1, cmd, level);
+    begin_hitscan_shot(gs, SfxId::PISTOL, 1, cmd, level);
     crate::weapon_fire::p_fire_pistol(gs, level);
 }
 
 /// Vanilla `A_FireShotgun`.
 fn a_fire_shotgun(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    begin_hitscan_shot(gs, WeaponType::Shotgun, 1, cmd, level);
+    begin_hitscan_shot(gs, SfxId::SHOTGN, 1, cmd, level);
     crate::weapon_fire::p_fire_shotgun(gs, level);
 }
 
 /// Vanilla `A_FireShotgun2`.
 fn a_fire_shotgun2(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    begin_hitscan_shot(gs, WeaponType::SuperShotgun, 2, cmd, level);
+    begin_hitscan_shot(gs, SfxId::DSHTGN, 2, cmd, level);
     crate::weapon_fire::p_fire_super_shotgun(gs, level);
 }
 
@@ -446,7 +455,7 @@ fn a_fire_shotgun2(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
 /// ready weapon's ammo is empty. The flash frame follows the firing frame:
 /// `flashstate + (psp->state - S_CHAIN1)`.
 fn a_fire_cgun(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
-    queue_weapon_sound_and_noise(gs, WeaponType::Chaingun, level);
+    player_sound(gs, SfxId::PISTOL);
     let ammo = crate::weapon_fire::weapon_ammo(gs.player.weapon);
     if gs.player.ammo_slot(ammo) == 0 {
         return;
@@ -463,11 +472,10 @@ fn a_fire_cgun(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
 }
 
 /// Vanilla `A_FireMissile`: no flash of its own (the launcher's `A_GunFlash`
-/// frame comes first).
+/// frame comes first) and no sound (the rocket's `seesound` plays on spawn).
 fn a_fire_missile(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
     decrease_ammo(gs, 1);
     crate::weapon_fire::p_fire_rocket(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::RocketLauncher, level);
 }
 
 /// Vanilla `A_FirePlasma`: the flash frame is `flashstate + (P_Random()&1)`,
@@ -478,11 +486,11 @@ fn a_fire_plasma(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     let flash = flash_state_plus(gs, offset);
     set_flash(gs, flash, cmd, level);
     crate::weapon_fire::p_fire_plasma(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::PlasmaRifle, level);
 }
 
-fn a_bfg_sound(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
-    queue_weapon_sound_and_noise(gs, WeaponType::Bfg, level);
+/// Vanilla `A_BFGsound`: the BFG's charge-up sound.
+fn a_bfg_sound(gs: &mut GameState) {
+    player_sound(gs, SfxId::BFG);
 }
 
 /// Vanilla `A_FireBFG`: uses `BFG cells/shot` from the Misc table and sets
@@ -493,9 +501,14 @@ fn a_fire_bfg(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
     crate::weapon_fire::p_fire_bfg(gs, level);
 }
 
+/// Vanilla `A_Saw`: `sfx_sawful` on a miss, `sfx_sawhit` on a hit.
 fn a_saw(gs: &mut GameState, _cmd: TicCmd, level: Option<&Level>) {
-    crate::weapon_fire::p_fire_chainsaw(gs, level);
-    queue_weapon_sound_and_noise(gs, WeaponType::Chainsaw, level);
+    let sound = if crate::weapon_fire::p_fire_chainsaw(gs, level) {
+        SfxId::SAWHIT
+    } else {
+        SfxId::SAWFUL
+    };
+    player_sound(gs, sound);
 }
 
 fn dispatch_psprite_action(gs: &mut GameState, action: u8, cmd: TicCmd, level: Option<&Level>) {
@@ -512,7 +525,7 @@ fn dispatch_psprite_action(gs: &mut GameState, action: u8, cmd: TicCmd, level: O
             crate::actions::Action::FireCgun => a_fire_cgun(gs, cmd, level),
             crate::actions::Action::FireMissile => a_fire_missile(gs, cmd, level),
             crate::actions::Action::FirePlasma => a_fire_plasma(gs, cmd, level),
-            crate::actions::Action::BfgSound => a_bfg_sound(gs, cmd, level),
+            crate::actions::Action::BfgSound => a_bfg_sound(gs),
             crate::actions::Action::FireBfg => a_fire_bfg(gs, cmd, level),
             crate::actions::Action::Saw => a_saw(gs, cmd, level),
             crate::actions::Action::Refire => a_refire(gs, cmd, level),
@@ -661,6 +674,84 @@ mod tests {
         assert_eq!(flash_state(&gs), StateNum(ids::S_PISTOLFLASH));
         let mobj_state = gs.mobjslab.get(gs.player.handle).map(|mo| mo.state);
         assert_eq!(mobj_state, Some(StateNum(ids::S_PLAY_ATK2)));
+    }
+
+    /// The sounds the player's mobj queued.
+    fn player_sounds(gs: &GameState) -> Vec<SfxId> {
+        let player = gs.player.handle;
+        gs.sound
+            .sound_queue
+            .iter()
+            .filter(|r| r.origin_handle() == Some(player))
+            .map(crate::sound_prop::SoundRequest::sfx)
+            .collect()
+    }
+
+    #[test]
+    fn hitscan_weapons_play_their_vanilla_sounds() {
+        for (fire, sfx) in [
+            (
+                a_fire_pistol as fn(&mut GameState, TicCmd, Option<&Level>),
+                SfxId::PISTOL,
+            ),
+            (a_fire_shotgun, SfxId::SHOTGN),
+            (a_fire_shotgun2, SfxId::DSHTGN),
+            (a_fire_cgun, SfxId::PISTOL),
+        ] {
+            let mut gs = make_game_state();
+            gs.player.give_ammo(AmmoType::Shells as usize, 4);
+            fire(&mut gs, TicCmd::default(), None);
+            assert_eq!(player_sounds(&gs).first(), Some(&sfx));
+        }
+    }
+
+    #[test]
+    fn missile_weapons_leave_the_sound_to_the_missile() {
+        let mut gs = make_game_state();
+        gs.player.give_ammo(AmmoType::Rockets as usize, 2);
+        gs.player.give_ammo(AmmoType::Cells as usize, 40);
+        a_fire_missile(&mut gs, TicCmd::default(), None);
+        a_fire_plasma(&mut gs, TicCmd::default(), None);
+        assert_eq!(player_sounds(&gs), Vec::<SfxId>::new());
+        let launched: Vec<SfxId> = gs
+            .sound
+            .sound_queue
+            .iter()
+            .map(crate::sound_prop::SoundRequest::sfx)
+            .collect();
+        assert_eq!(launched, vec![SfxId::RLAUNC, SfxId::PLASMA]);
+        a_bfg_sound(&mut gs);
+        assert_eq!(player_sounds(&gs), vec![SfxId::BFG]);
+    }
+
+    #[test]
+    fn melee_misses_play_only_the_chainsaw_whine() {
+        let mut gs = make_game_state();
+        a_punch(&mut gs, TicCmd::default(), None);
+        assert_eq!(
+            player_sounds(&gs),
+            Vec::<SfxId>::new(),
+            "a missed punch is silent"
+        );
+        a_saw(&mut gs, TicCmd::default(), None);
+        assert_eq!(player_sounds(&gs), vec![SfxId::SAWFUL]);
+    }
+
+    #[test]
+    fn chainsaw_revs_up_on_switch_and_idles_when_ready() {
+        let mut gs = make_game_state();
+        gs.player.weapons[WeaponType::Chainsaw as usize] = true;
+        ready_player_psprites(&mut gs);
+        gs.sound.sound_queue.clear();
+        gs.player.pending_weapon = Some(WeaponType::Chainsaw);
+        let mut heard = Vec::new();
+        for _ in 0..60 {
+            tick_psprites(&mut gs, TicCmd::default(), None);
+            heard.append(&mut player_sounds(&gs));
+            gs.sound.sound_queue.clear();
+        }
+        assert_eq!(heard.first(), Some(&SfxId::SAWUP));
+        assert!(heard.contains(&SfxId::SAWIDL), "{heard:?}");
     }
 
     #[test]
@@ -1359,17 +1450,13 @@ mod tests {
 
         // Vanilla S_DSGUN1..10 tics 3,7,7,7,7,7,7,6,6,5: the open, load and
         // close actions start 24, 38 and 51 tics after the trigger.
-        let reload = [
-            SoundRequest::PlayerSuperShotgunOpen,
-            SoundRequest::PlayerSuperShotgunLoad,
-            SoundRequest::PlayerSuperShotgunClose,
-        ];
+        let reload = [SfxId::DBOPN, SfxId::DBLOAD, SfxId::DBCLS];
         let mut heard = Vec::new();
         for tic in 1..=60 {
             tick_psprites(&mut gs, TicCmd::default(), None);
             for request in gs.sound.sound_queue.drain(..) {
-                if reload.contains(&request) {
-                    heard.push((tic, request));
+                if reload.contains(&request.sfx()) {
+                    heard.push((tic, request.sfx()));
                 }
             }
         }

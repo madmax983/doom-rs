@@ -17,10 +17,11 @@ use doom_types::Fixed16_16;
 use doom_types::mobj_kind::MobjKind;
 
 use crate::mobj::{MobjHandle, StateNum, flags};
-use crate::sound_prop::{ActorSfx, SoundRequest};
+use crate::sound_prop::SoundRequest;
 use crate::spawn::Skill;
 use crate::state::GameState;
 use crate::states::{STATES, ids};
+use doom_types::sfx::SfxId;
 
 /// `FRACUNIT` as a raw 16.16 value.
 const FRACUNIT: i32 = 1 << 16;
@@ -30,8 +31,8 @@ const MAXRADIUS: i32 = 32 * FRACUNIT;
 const MAPBLOCKSHIFT: i32 = 16 + 7;
 
 /// Queue an origin-less sound (vanilla `S_StartSound(NULL, sfx)`).
-fn global_sound(gs: &mut GameState, sfx: ActorSfx) {
-    gs.sound.sound_queue.push(SoundRequest::GlobalSfx(sfx));
+fn global_sound(gs: &mut GameState, sfx: SfxId) {
+    crate::sound_prop::start_global_sound(gs, sfx);
 }
 
 /// `A_BrainAwake`: collect every `MT_BOSSTARGET` in thinker order and shriek.
@@ -51,12 +52,12 @@ pub(crate) fn a_brain_awake(gs: &mut GameState) {
     targets.sort_by_key(|h| h.generation);
     gs.brain_targets = targets;
     gs.brain_target_on = 0;
-    global_sound(gs, ActorSfx::BossSight);
+    global_sound(gs, SfxId::BOSSIT);
 }
 
 /// `A_BrainPain`: the pain shriek, heard everywhere.
 pub(crate) fn a_brain_pain(gs: &mut GameState) {
-    global_sound(gs, ActorSfx::BossPain);
+    global_sound(gs, SfxId::BOSPN);
 }
 
 /// Spawn one brain-death explosion: a rocket set straight to
@@ -100,7 +101,7 @@ pub(crate) fn a_brain_scream(gs: &mut GameState, handle: MobjHandle, level: Opti
         spawn_brain_explosion(gs, x, y, level);
         x += 8 * FRACUNIT;
     }
-    global_sound(gs, ActorSfx::BossDeath);
+    global_sound(gs, SfxId::BOSDTH);
 }
 
 /// `A_BrainExplode`: one more explosion at a random spot along the brain.
@@ -156,17 +157,12 @@ pub(crate) fn a_brain_spit(gs: &mut GameState, handle: MobjHandle) {
         let steps = (ty - my).checked_div(c.momy.raw()).unwrap_or(0);
         c.reactiontime = steps / state_tics;
     }
-    global_sound(gs, ActorSfx::BossSpit);
+    global_sound(gs, SfxId::BOSPIT);
 }
 
 /// `A_SpawnSound`: the cube's flight hum, then `A_SpawnFly`.
 pub(crate) fn a_spawn_sound(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    if let Some(mo) = gs.mobjslab.get(handle) {
-        let (x, y) = (mo.x, mo.y);
-        gs.sound
-            .sound_queue
-            .push(SoundRequest::ActorSfx(ActorSfx::BossCube, handle, x, y));
-    }
+    crate::sound_prop::start_sound(gs, handle, SfxId::BOSCUB);
     a_spawn_fly(gs, handle, level);
 }
 
@@ -318,7 +314,7 @@ mod tests {
             .collect()
     }
 
-    fn queued_global(gs: &GameState, sfx: ActorSfx) -> bool {
+    fn queued_global(gs: &GameState, sfx: SfxId) -> bool {
         gs.sound.sound_queue.contains(&SoundRequest::GlobalSfx(sfx))
     }
 
@@ -366,14 +362,14 @@ mod tests {
         a_brain_awake(&mut gs);
         assert_eq!(gs.brain_targets, targets);
         assert_eq!(gs.brain_target_on, 0);
-        assert!(queued_global(&gs, ActorSfx::BossSight));
+        assert!(queued_global(&gs, SfxId::BOSSIT));
     }
 
     #[test]
     fn brain_pain_and_die() {
         let mut gs = game("MAP30");
         a_brain_pain(&mut gs);
-        assert!(queued_global(&gs, ActorSfx::BossPain));
+        assert!(queued_global(&gs, SfxId::BOSPN));
         a_brain_die(&mut gs);
         assert_eq!(gs.exit_request, Some(ExitRequest::Normal));
     }
@@ -396,7 +392,7 @@ mod tests {
             assert!((1..=10).contains(&m.tics));
             assert!(m.momz.raw() >= 0);
         }
-        assert!(queued_global(&gs, ActorSfx::BossDeath));
+        assert!(queued_global(&gs, SfxId::BOSDTH));
     }
 
     #[test]
@@ -434,7 +430,7 @@ mod tests {
             assert!(c.reactiontime > 0);
         }
         assert_eq!(of_kind(&gs, MobjKind::BossCube).len(), 4);
-        assert!(queued_global(&gs, ActorSfx::BossSpit));
+        assert!(queued_global(&gs, SfxId::BOSPIT));
     }
 
     #[test]
@@ -471,7 +467,7 @@ mod tests {
         assert!(gs.mobjslab.get(cube).is_some(), "still flying");
         assert!(gs.sound.sound_queue.iter().any(|r| matches!(
             r,
-            SoundRequest::ActorSfx(ActorSfx::BossCube, h, ..) if *h == cube
+            SoundRequest::Sfx(SfxId::BOSCUB, h, ..) if *h == cube
         )));
     }
 
