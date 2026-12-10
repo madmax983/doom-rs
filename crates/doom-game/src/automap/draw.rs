@@ -174,20 +174,19 @@ impl Frame<'_> {
                 x += sx;
                 d += ay;
             }
-        } else {
-            let mut d = ax - ay / 2;
-            loop {
-                self.put(x, y, color);
-                if y == b.1 {
-                    return;
-                }
-                if d >= 0 {
-                    x += sx;
-                    d -= ay;
-                }
-                y += sy;
-                d += ax;
+        }
+        let mut d = ax - ay / 2;
+        loop {
+            self.put(x, y, color);
+            if y == b.1 {
+                return;
             }
+            if d >= 0 {
+                x += sx;
+                d -= ay;
+            }
+            y += sy;
+            d += ax;
         }
     }
 }

@@ -139,7 +139,7 @@ fn mapped_one_sided_line_is_red_and_horizontal() {
     let am = opened(&lvl);
     let fb = render(&am, &lvl, &gs);
     let red: Vec<usize> = (0..FB_LEN).filter(|&i| fb[i] == WALLCOLORS).collect();
-    assert!(!red.is_empty());
+    assert_ne!(red, [] as [usize; 0]);
     // One row, above the centre (y = 32 is north), symmetric about x = 160.
     let row = red[0] / 320;
     assert!(red.iter().all(|&i| i / 320 == row));
@@ -185,7 +185,7 @@ fn color_of_mapped(l: Linedef, cheating: u8) -> Vec<u8> {
 #[test]
 fn two_sided_line_colors_follow_am_draw_walls() {
     // Same heights: hidden unless cheating, then gray.
-    assert!(color_of_mapped(line(0, 1, 4, 0, 0, 0), 0).is_empty());
+    assert_eq!(color_of_mapped(line(0, 1, 4, 0, 0, 0), 0), [] as [u8; 0]);
     assert_eq!(color_of_mapped(line(0, 1, 4, 0, 0, 0), 1), [TSWALLCOLORS]);
     // Floor change: brown. Ceiling change: yellow.
     assert_eq!(color_of_mapped(line(0, 1, 4, 0, 0, 1), 0), [FDWALLCOLORS]);
@@ -205,7 +205,10 @@ fn back_sector_comes_from_the_second_sidedef_not_the_flag() {
 
 #[test]
 fn dont_draw_lines_show_only_with_iddt() {
-    assert!(color_of_mapped(line(0, 1, 0x80, 0, 0, SIDE_NONE), 0).is_empty());
+    assert_eq!(
+        color_of_mapped(line(0, 1, 0x80, 0, 0, SIDE_NONE), 0),
+        [] as [u8; 0]
+    );
     assert_eq!(
         color_of_mapped(line(0, 1, 0x80, 0, 0, SIDE_NONE), 1),
         [WALLCOLORS]
@@ -567,7 +570,7 @@ fn marks_fill_ten_slots_and_clear() {
     let r = am.responder(AmKey::ClearMarks, (0, 0));
     assert_eq!(r.message.as_deref(), Some("All Marks Cleared"));
     assert!(am.marks().iter().all(Option::is_none));
-    assert!(am.mark_positions().is_empty());
+    assert_eq!(am.mark_positions(), []);
 }
 
 #[test]
@@ -580,7 +583,7 @@ fn marks_off_screen_are_not_placed() {
         am.ticker((0, 0));
     }
     am.ticker((fixed(250), fixed(250)));
-    assert!(am.mark_positions().is_empty());
+    assert_eq!(am.mark_positions(), []);
 }
 
 #[test]

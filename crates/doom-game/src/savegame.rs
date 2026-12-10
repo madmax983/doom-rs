@@ -1482,7 +1482,7 @@ mod tests {
         // No mapped lines at all is an empty list.
         let empty = save_game(&test_game_state(), &test_level_name(), 2, "none");
         let loaded = load_game(&empty).expect("load");
-        assert!(loaded.state.mapped_lines.is_empty());
+        assert_eq!(loaded.state.mapped_lines, [] as [bool; 0]);
     }
 
     #[test]
