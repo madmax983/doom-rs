@@ -2,7 +2,7 @@
 //! `Unknown 1`/`Unknown 2`, change how the playsim plays once installed.
 //! Install is write-once per process, so this file holds a single test.
 
-use doom_game::cheats::{CheatCode, apply_cheat};
+use doom_game::cheats::CheatState;
 use doom_game::dehacked::DehPatch;
 use doom_game::mobj::{Mobj, flags};
 use doom_game::player::{PlayerState, psprite_slots};
@@ -99,6 +99,9 @@ fn installed_weapon_ammo_and_misc_sections_drive_play() {
 
     // Misc God Mode Health: IDDQD restores the patched value.
     gs.player.apply_damage(100);
-    apply_cheat(&mut gs, CheatCode::GodMode);
+    let mut cheats = CheatState::new();
+    for &key in b"iddqd" {
+        cheats.st_responder(&mut gs, key);
+    }
     assert_eq!(gs.player.health(), 250);
 }

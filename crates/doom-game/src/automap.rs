@@ -98,6 +98,19 @@ pub const ZOOM_MIN: f32 = 0.1;
 pub const ZOOM_FACTOR: f32 = 1.2;
 
 impl AutomapState {
+    /// Vanilla `iddt` (`AM_Responder`): `cheating = (cheating + 1) % 3`.
+    /// Level 1 shows every line, level 2 every thing as well, and the next
+    /// step turns both off.
+    pub const fn cycle_cheat(&mut self) {
+        let (lines, things) = match (self.show_all_lines, self.show_all_things) {
+            (false, _) => (true, false),
+            (true, false) => (true, true),
+            (true, true) => (false, false),
+        };
+        self.show_all_lines = lines;
+        self.show_all_things = things;
+    }
+
     /// Create a new `AutomapState` with sensible defaults.
     ///
     /// Starts inactive, zoom 0.5, follow-player enabled, center at origin,

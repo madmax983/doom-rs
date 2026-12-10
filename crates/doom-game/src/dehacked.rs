@@ -22,6 +22,9 @@
 //!   [`InfoTables::strings`] and are read back through
 //!   [`crate::tables::deh_string`].
 //!
+//! - `Cheat` lines (`God mode = iddqd`) replace a cheat's sequence, cut at
+//!   the vanilla length unless a `*allow-long-cheats*` comment came first.
+//!
 //! The BEX extensions `[CODEPTR]` (`FRAME n = A_Name`) and `[STRINGS]`
 //! (`MNEMONIC = text`, `\` continues a line) are understood too.
 //!
@@ -30,6 +33,7 @@
 //! assignment wins exactly as it does in vanilla.
 
 use crate::actions::Action;
+use crate::cheats::{CheatId, MAX_CHEAT_LEN};
 use crate::mobj::{MobjStateEntry, StateNum, flags};
 use crate::mobjinfo::MobjInfo;
 use crate::states::STATES;
@@ -71,6 +75,13 @@ pub enum DehError {
         line: usize,
         /// What was wrong.
         reason: &'static str,
+    },
+    /// A `Cheat` sequence and its parameters do not fit `MAX_CHEAT_LEN`
+    /// (Chocolate Doom's "Cheat sequence too long!").
+    #[error("line {line}: cheat sequence too long")]
+    CheatTooLong {
+        /// 1-based line number.
+        line: usize,
     },
     /// A value is out of range for the field it is assigned to.
     #[error("{what} {index}: {field} = {value} is out of range")]
@@ -432,12 +443,13 @@ pub enum DehOp {
         /// The replacement.
         to: String,
     },
-    /// `Cheat`: set a cheat code.
+    /// `Cheat`: replace a cheat's sequence.
     Cheat {
-        /// The cheat's `DeHackEd` name, such as `"God mode"`.
-        name: String,
-        /// The new code.
-        value: String,
+        /// The cheat.
+        cheat: CheatId,
+        /// The new sequence, already cut at the vanilla length unless
+        /// `*allow-long-cheats*` came first.
+        sequence: Vec<u8>,
     },
     /// BEX `[STRINGS]`: replace the string named `mnemonic`.
     BexString {
@@ -449,13 +461,6 @@ pub enum DehOp {
 }
 
 impl DehOp {
-    /// Whether [`DehPatch::apply`] applies this op to the info tables today.
-    /// Only `Cheat` is parsed but not applied yet.
-    #[must_use]
-    pub const fn applies_to_info_tables(&self) -> bool {
-        !matches!(self, Self::Cheat { .. })
-    }
-
     /// The section name this op came from, for reports.
     #[must_use]
     pub const fn section(&self) -> &'static str {
@@ -490,6 +495,9 @@ pub struct DehPatch {
     /// need it, lifting doom.exe's replacement length limit (Chocolate Doom's
     /// Chex Quest escape hatch).
     pub allow_long_strings: bool,
+    /// A `*allow-long-cheats*` comment came before the `Cheat` lines that
+    /// need it, so sequences may outgrow the vanilla ones.
+    pub allow_long_cheats: bool,
 }
 
 /// What [`DehPatch::apply`] did.
@@ -660,6 +668,9 @@ impl DehPatch {
                 if trimmed.contains("*allow-long-strings*") {
                     patch.allow_long_strings = true;
                 }
+                if trimmed.contains("*allow-long-cheats*") {
+                    patch.allow_long_cheats = true;
+                }
                 continue;
             }
             if trimmed.is_empty() {
@@ -710,6 +721,7 @@ impl DehPatch {
                         patch.warn(line_no, "expected MNEMONIC = text");
                     }
                 }
+                Section::Cheat => patch.cheat_line(trimmed, line_no)?,
                 _ => patch.field_line(section, trimmed, line_no),
             }
         }
@@ -885,18 +897,49 @@ impl DehPatch {
                 })
             }
             Section::Misc => MiscField::from_key(key).map(|field| DehOp::Misc { field, value: v }),
-            Section::Cheat => Some(DehOp::Cheat {
-                name: key.to_owned(),
-                value: value.to_owned(),
-            }),
             // Chocolate Doom ignores every Sound field.
             Section::Sound => return,
-            Section::None | Section::CodePtr | Section::Strings | Section::Skip => None,
+            Section::Cheat
+            | Section::None
+            | Section::CodePtr
+            | Section::Strings
+            | Section::Skip => None,
         };
         match op {
             Some(op) => self.ops.push(op),
             None => self.warn(line_no, format_args!("unknown or invalid field: {line}")),
         }
+    }
+
+    /// A `Cheat` line, as Chocolate Doom's `DEH_CheatParseLine`: the value
+    /// runs to a NUL or `0xff`; past the vanilla sequence length it is cut
+    /// with a warning (unless `*allow-long-cheats*`), and past
+    /// `MAX_CHEAT_LEN` it is an error.
+    fn cheat_line(&mut self, line: &str, line_no: usize) -> Result<(), DehError> {
+        let Some((key, value)) = assignment(line) else {
+            self.warn(line_no, "failed to parse assignment");
+            return Ok(());
+        };
+        let Some(cheat) = CheatId::from_deh_name(key) else {
+            self.warn(line_no, format_args!("unknown cheat '{key}'"));
+            return Ok(());
+        };
+        let mut sequence = Vec::new();
+        for c in value.chars().take_while(|c| !matches!(c, '\0' | '\u{ff}')) {
+            if !self.allow_long_cheats && sequence.len() >= cheat.vanilla_sequence().len() {
+                self.warn(
+                    line_no,
+                    "cheat sequence longer than supported by vanilla dehacked",
+                );
+                break;
+            }
+            sequence.push(u8::try_from(u32::from(c)).unwrap_or(b'?'));
+            if sequence.len() >= MAX_CHEAT_LEN - cheat.parameter_chars() {
+                return Err(DehError::CheatTooLong { line: line_no });
+            }
+        }
+        self.ops.push(DehOp::Cheat { cheat, sequence });
+        Ok(())
     }
 
     /// BEX `[CODEPTR]`: `FRAME n = A_Name`.
@@ -919,8 +962,8 @@ impl DehPatch {
 
     /// Replay the patch over `tables`, in file order.
     ///
-    /// Every op changes the tables except `Cheat` and a `[STRINGS]` line whose
-    /// mnemonic is not in [`BEX_STRINGS`]; those are counted in
+    /// Every op changes the tables except a `[STRINGS]` line whose mnemonic
+    /// is not in [`BEX_STRINGS`]; those are counted in
     /// [`ApplyReport::not_applied`].
     ///
     /// # Errors
@@ -994,6 +1037,10 @@ impl DehPatch {
                     *slot = value;
                 }
                 DehOp::Misc { field, value } => apply_misc(&mut tables.misc, field, value),
+                DehOp::Cheat {
+                    cheat,
+                    ref sequence,
+                } => tables.cheats[cheat.index()].clone_from(sequence),
                 DehOp::Text { ref from, ref to } => {
                     tables.strings.insert(from.clone(), to.clone());
                 }
@@ -1007,7 +1054,8 @@ impl DehPatch {
                         tables.strings.insert((*original).to_owned(), value.clone());
                     }
                 }
-                _ => {
+                // An unknown mnemonic: Chocolate ignores it.
+                DehOp::BexString { .. } => {
                     let name = op.section();
                     match report.not_applied.iter_mut().find(|(n, _)| *n == name) {
                         Some((_, count)) => *count += 1,

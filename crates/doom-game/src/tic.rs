@@ -505,6 +505,17 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
 /// - Checks for item pickups
 /// - Checks for secret sector discovery
 pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>) {
+    // Vanilla `P_PlayerThink` opens by mirroring the `CF_NOCLIP` cheat flag
+    // onto the player mobj, dead or alive.
+    let noclip = gs.player.noclip;
+    if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
+        if noclip {
+            mo.flags |= crate::mobj::flags::MF_NOCLIP;
+        } else {
+            mo.flags &= !crate::mobj::flags::MF_NOCLIP;
+        }
+    }
+
     if gs.player.is_dead() {
         gs.player.attack_down = false;
         gs.player.extra_light = 0;

@@ -331,7 +331,7 @@ fn comments_are_skipped() {
 }
 
 #[test]
-fn weapon_ammo_misc_and_strings_apply_and_cheats_are_reported_not_applied() {
+fn weapon_ammo_misc_strings_and_cheats_all_apply() {
     let p = parse(
         "Weapon 1 (Pistol)\n\
          Ammo type = 0\n\
@@ -377,8 +377,8 @@ fn weapon_ammo_misc_and_strings_apply_and_cheats_are_reported_not_applied() {
         value: 202
     }));
     assert!(p.ops.contains(&DehOp::Cheat {
-        name: "God mode".into(),
-        value: "iddqd".into()
+        cheat: CheatId::God,
+        sequence: b"iddqd".to_vec()
     }));
     assert!(p.ops.contains(&DehOp::BexString {
         mnemonic: "GOTARMOR".into(),
@@ -391,8 +391,8 @@ fn weapon_ammo_misc_and_strings_apply_and_cheats_are_reported_not_applied() {
 
     let mut t = InfoTables::vanilla();
     let report = p.apply(&mut t).expect("apply");
-    assert_eq!(report.applied, 13);
-    assert_eq!(report.not_applied, vec![("Cheat", 1)]);
+    assert_eq!(report.applied, 14);
+    assert_eq!(report.not_applied, Vec::new());
     assert_eq!(
         t.strings.get(crate::strings::GOTARMOR).map(String::as_str),
         Some("You got the armor!")
@@ -448,19 +448,11 @@ fn field_and_section_names() {
         to: String::new(),
     };
     assert_eq!(op.section(), "Text");
-    assert!(op.applies_to_info_tables());
     let cheat = DehOp::Cheat {
-        name: String::new(),
-        value: String::new(),
+        cheat: CheatId::God,
+        sequence: Vec::new(),
     };
-    assert!(!cheat.applies_to_info_tables());
-    assert!(
-        DehOp::Pointer {
-            frame: 1,
-            codep_frame: 2
-        }
-        .applies_to_info_tables()
-    );
+    assert_eq!(cheat.section(), "Cheat");
 }
 
 #[test]
@@ -637,4 +629,69 @@ fn bex_string_table_matches_chocolate_doom() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(names.len(), BEX_STRINGS.len(), "mnemonics are unique");
+}
+
+#[test]
+fn cheat_lines_follow_chocolate_doom() {
+    let p = parse(
+        "Cheat 0\n\
+         god MODE = xyzzy\n\
+         Ammo & Keys = abcdefgh\n\
+         Level Warp = wp\n\
+         Chainsaw = saw\u{ff}junk\n\
+         Nonsense = x\n",
+    );
+    assert_eq!(p.warnings.len(), 2, "{:?}", p.warnings);
+    assert!(p.warnings[0].contains("longer than supported"));
+    assert!(p.warnings[1].contains("unknown cheat"));
+    assert_eq!(
+        p.ops,
+        vec![
+            DehOp::Cheat {
+                cheat: CheatId::God,
+                sequence: b"xyzzy".to_vec()
+            },
+            // "idkfa" is five characters: the rest is cut.
+            DehOp::Cheat {
+                cheat: CheatId::AmmoAndKeys,
+                sequence: b"abcde".to_vec()
+            },
+            DehOp::Cheat {
+                cheat: CheatId::LevelWarp,
+                sequence: b"wp".to_vec()
+            },
+            // 0xff ends the value.
+            DehOp::Cheat {
+                cheat: CheatId::Choppers,
+                sequence: b"saw".to_vec()
+            },
+        ]
+    );
+    let mut t = InfoTables::vanilla();
+    let report = p.apply(&mut t).expect("apply");
+    assert_eq!(report.applied, 4);
+    assert_eq!(t.cheats[CheatId::God.index()], b"xyzzy");
+    assert_eq!(t.cheats[CheatId::Ammo.index()], b"idfa");
+}
+
+#[test]
+fn allow_long_cheats_lifts_the_vanilla_length_but_not_max_cheat_len() {
+    let p = parse("# *allow-long-cheats*\nCheat 0\nGod mode = abcdefghij\n");
+    assert!(p.allow_long_cheats);
+    assert_eq!(
+        p.ops,
+        vec![DehOp::Cheat {
+            cheat: CheatId::God,
+            sequence: b"abcdefghij".to_vec()
+        }]
+    );
+    // 23 characters plus `idclev`'s two parameters reach MAX_CHEAT_LEN.
+    assert!(matches!(
+        DehPatch::parse("# *allow-long-cheats*\nCheat 0\nLevel Warp = abcdefghijklmnopqrstuvw\n"),
+        Err(DehError::CheatTooLong { line: 3 })
+    ));
+    assert!(
+        DehPatch::parse("# *allow-long-cheats*\nCheat 0\nLevel Warp = abcdefghijklmnopqrstuv\n")
+            .is_ok()
+    );
 }

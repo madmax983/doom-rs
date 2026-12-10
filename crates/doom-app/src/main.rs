@@ -26,7 +26,6 @@
 //! Usage: doom-app --iwad doom1.wad [--pwad mod.wad] [--warp E1M1]
 
 mod audio_system;
-mod cheats;
 mod cogmind;
 mod config;
 mod console;
@@ -41,7 +40,6 @@ use clap::{Parser, ValueEnum};
 use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
 use doom_game::FaceState;
 use doom_game::STATES;
-use doom_game::cheats as game_cheats;
 use doom_game::dehacked::DehPatch;
 use doom_game::{
     AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen, init_conveyors,
@@ -350,10 +348,9 @@ struct Args {
 pub(crate) struct DoomGame {
     pub(crate) gs: GameState,
     pub(crate) level: Level,
-    cheat_detector: cheats::CheatDetector,
-    /// Chatchar-based cheat buffer (doom-game's ring-buffer cheat detector).
-    /// Processes raw `chatchar` bytes from `TicInput` for classic Doom cheat entry.
-    cheat_buffer: game_cheats::CheatBuffer,
+    /// Vanilla cheat match state (`cheatseq_t` for every cheat), fed each
+    /// typed key during play.
+    cheats: doom_game::CheatState,
     /// Timed HUD message queue: (pickup notifications, level names, etc.).
     /// Displayed at the top of the screen and ticks down each frame.
     hud_messages: doom_renderer::HudMessageQueue,
@@ -362,8 +359,6 @@ pub(crate) struct DoomGame {
     save_path: std::path::PathBuf,
     /// Stateful automap with zoom/pan/follow support.
     automap: AutomapState,
-    /// Whether the IDDT cheat has toggled full automap reveal.
-    automap_full_reveal: bool,
     /// Optional audio subsystem.  `None` when no audio device is available.
     audio: Option<AudioSystem>,
     /// Non-player mobjs whose active sounds need per-tic spatial refresh.
@@ -587,13 +582,11 @@ impl DoomGame {
         let mut game = Self {
             gs,
             level,
-            cheat_detector: cheats::CheatDetector::new(),
-            cheat_buffer: game_cheats::CheatBuffer::new(),
+            cheats: doom_game::CheatState::new(),
             hud_messages: doom_renderer::HudMessageQueue::new(4),
             console: console::Console::new(),
             save_path: std::path::PathBuf::from("doom_save.bin"),
             automap: AutomapState::new(),
-            automap_full_reveal: false,
             audio,
             live_sound_origins: Vec::new(),
             music_library,
@@ -670,25 +663,17 @@ impl DoomGame {
         let _ = self.start_music_lump(&music_lump);
     }
 
+    /// `WI_Start`: `D_DM2INT` for Doom II, else `D_INTER`.
     fn start_intermission_music(&self, next_map: doom_game::MapId) {
-        let primary = if next_map.is_doom2() {
-            "D_DM2INT"
-        } else {
-            "D_INTER"
-        };
-        let fallback = if next_map.is_doom2() {
-            Some("D_INTER")
-        } else {
-            None
-        };
+        let tune = doom_game::music::intermission_music(next_map.is_doom2());
+        let _ = self.start_tune(tune);
+    }
 
-        if self.start_music_lump(primary) {
-            return;
-        }
-
-        if let Some(fallback) = fallback {
-            let _ = self.start_music_lump(fallback);
-        }
+    /// Start tune `tune` (an index into `S_music[]`).
+    fn start_tune(&self, tune: usize) -> bool {
+        doom_game::music::MUSIC_NAMES
+            .get(tune)
+            .is_some_and(|name| self.start_music_lump(&doom_game::music::vanilla_lump_name(name)))
     }
 
     fn map_id_from_level_name(level_name: &str) -> doom_game::MapId {
@@ -806,13 +791,11 @@ impl DoomGame {
         }
     }
 
-    /// Start the title-screen music (`D_INTRO` for Doom 1, `D_INTROA` for
-    /// Doom 2), falling back to silence if neither lump is loaded.
+    /// Start the title-screen music (`D_DoAdvanceDemo`): `D_DM2TTL` for
+    /// Doom II, `D_INTRO` otherwise.
     fn start_title_music(&self) {
-        if self.start_music_lump("D_INTROA") {
-            return;
-        }
-        let _ = self.start_music_lump("D_INTRO");
+        let tune = doom_game::music::title_music(self.gs.edition.is_commercial());
+        let _ = self.start_tune(tune);
     }
 
     fn handle_menu_result(&mut self, result: doom_game::menu::MenuResult) {
@@ -1258,12 +1241,77 @@ impl DoomGame {
 }
 
 impl DoomGame {
+    /// Offer one typed key to the cheats in `cheats` (`ST_Responder`, then
+    /// `AM_Responder` while the automap is up) and carry out what they ask.
+    /// Returns whether a cheat fired.
+    fn cheat_key(&mut self, cheats: &mut doom_game::CheatState, key: u8) -> bool {
+        let key = key.to_ascii_lowercase();
+        let message_before = self.gs.player.message.clone();
+        let mut events = Vec::with_capacity(2);
+        events.extend(cheats.st_responder(&mut self.gs, key));
+        if self.automap.active {
+            events.extend(cheats.am_responder(key));
+        }
+        let fired = !events.is_empty() || self.gs.player.message != message_before;
+        for event in events {
+            match event {
+                doom_game::CheatEvent::ChangeMusic(tune) => {
+                    let _ = self.start_tune(tune);
+                }
+                doom_game::CheatEvent::Warp { episode, map } => self.cheat_warp(episode, map),
+                doom_game::CheatEvent::AutomapCheat => self.automap.cycle_cheat(),
+            }
+        }
+        fired
+    }
+
+    /// A console line typed as a cheat: its keys go through a fresh cheat
+    /// state, so half-typed cheats in play are not disturbed. Returns the
+    /// message to print, or `None` when no cheat fired.
+    fn console_cheat(&mut self, line: &str) -> Option<String> {
+        self.gs.player.message = None;
+        let mut cheats = doom_game::CheatState::new();
+        let mut fired = false;
+        for key in line.bytes() {
+            fired |= self.cheat_key(&mut cheats, key);
+        }
+        fired.then(|| {
+            self.gs
+                .player
+                .message
+                .as_deref()
+                .unwrap_or("done")
+                .to_owned()
+        })
+    }
+
+    /// `idclev`: `G_DeferedInitNew` on the same skill, if the map exists.
+    fn cheat_warp(&mut self, episode: u8, map: u8) {
+        let id = if self.gs.edition.is_commercial() {
+            doom_game::MapId::doom2(map)
+        } else {
+            doom_game::MapId::new(episode, map)
+        };
+        if !self.wad_stack.has_iwad()
+            || self.wad_stack.find_map_lump_group(&id.map_name()).is_none()
+        {
+            return;
+        }
+        // Show "Changing Level..." before the new game replaces the player.
+        self.show_player_message();
+        self.menu.close();
+        self.title_screen = None;
+        self.intermission_renderer = None;
+        self.phase_controller.start_new_game(id);
+        self.load_map_after_intermission(id, PlayerStateCarry::Reset);
+    }
+
     /// Vanilla `HU_Ticker`: move `player->message` onto the HUD for
     /// `HU_MSGTIMEOUT` (4 seconds) and clear it.
     fn show_player_message(&mut self) {
         const HU_MSGTIMEOUT: u32 = 4 * 35;
         if let Some(msg) = self.gs.player.message.take() {
-            self.hud_messages.push(msg.to_owned(), HU_MSGTIMEOUT);
+            self.hud_messages.push(msg.into_owned(), HU_MSGTIMEOUT);
         }
     }
 
@@ -1615,30 +1663,14 @@ impl DoomApp for DoomGame {
                     // Enter: submit the line, try to apply as a cheat.
                     let line = self.console.submit();
                     if !line.is_empty() {
-                        let upper = line.to_uppercase();
-                        let msg = cheats::apply_cheat(&mut self.gs, &upper);
-                        let display = if msg.is_empty() {
-                            format!("(ERR) UNKNOWN COMMAND {line}")
-                        } else {
-                            format!("(OK) {msg}")
-                        };
+                        let display = self.console_cheat(&line).map_or_else(
+                            || format!("(ERR) UNKNOWN COMMAND {line}"),
+                            |msg| format!("(OK) {msg}"),
+                        );
                         self.console.print(display);
                     }
                 } else {
                     self.console.type_char(ch);
-                }
-            } else {
-                // Console is closed: feed character to the cheat detector.
-                if let Some(cheat_name) = self.cheat_detector.feed(ch) {
-                    let msg = cheats::apply_cheat(&mut self.gs, cheat_name);
-                    // IDDT toggles full automap reveal.
-                    if cheat_name == "IDDT" {
-                        self.automap_full_reveal = !self.automap_full_reveal;
-                    }
-                    if !msg.is_empty() {
-                        self.hud_messages.push(msg.to_string(), 105); // 3 sec @ 35 tics/sec
-                        self.console.print(msg.to_string());
-                    }
                 }
             }
         }
@@ -1662,17 +1694,16 @@ impl DoomApp for DoomGame {
             }
         }
 
-        // Feed typed characters from chatchar to the ring-buffer cheat detector.
-        // This is the classic Doom cheat entry path: typed characters during
-        // gameplay are matched against known sequences (iddqd, idkfa, etc.).
-        if input.chatchar != 0 {
-            self.cheat_buffer.push(input.chatchar);
-            if let Some(code) = game_cheats::check_cheats(&self.cheat_buffer) {
-                game_cheats::apply_cheat(&mut self.gs, code);
-                let msg = game_cheats::cheat_message(code).to_string();
-                self.hud_messages.push(msg, 105); // 3 seconds at 35 tics/sec
-                self.cheat_buffer.clear();
-            }
+        // `ST_Responder` / `AM_Responder`: every key typed during play is
+        // offered to the vanilla cheats (one detector, one state).
+        if input.chatchar != 0
+            && !self.console.visible
+            && self.title_screen.is_none()
+            && matches!(self.phase_controller.phase(), GamePhase::Playing)
+        {
+            let mut cheats = std::mem::take(&mut self.cheats);
+            self.cheat_key(&mut cheats, input.chatchar);
+            self.cheats = cheats;
         }
 
         // Tick down HUD messages (and drop them while messages are off).
@@ -1902,9 +1933,9 @@ impl DoomApp for DoomGame {
 
         if self.automap.active {
             // Draw the overhead automap using the stateful AutomapState
-            // (supports zoom/pan/follow). automap_full_reveal (toggled by
-            // IDDT) is wired for future use; the current automap
-            // implementation already shows all linedefs.
+            // (supports zoom/pan/follow). The IDDT level lives in its
+            // `show_all_lines`/`show_all_things`; this automap still draws
+            // every linedef.
             draw_automap_ex(fb, &self.level, &self.automap, px, py, angle);
         } else {
             // Draw the first-person 3D view.
@@ -2426,51 +2457,16 @@ fn load_music_library(
     wad: &WadStack,
 ) -> std::collections::HashMap<doom_wad::lump::LumpName, std::sync::Arc<[u8]>> {
     let mut music_library = std::collections::HashMap::new();
-
-    for episode in 1..=4 {
-        for map in 1..=9 {
-            let map_name = format!("E{episode}M{map}");
-            let Some(music_lump) = music_lump_for_map(&map_name) else {
-                continue;
-            };
-            if let Some(mus_data) =
-                wad.lump_data(&doom_game::tables::deh_lump_name("D_", &music_lump))
-            {
-                music_library.insert(
-                    doom_wad::lump::LumpName::from_str(&music_lump),
-                    std::sync::Arc::<[u8]>::from(mus_data),
-                );
-            }
-        }
-    }
-
-    for map in 1..=32 {
-        let map_name = format!("MAP{map:02}");
-        let Some(music_lump) = music_lump_for_map(&map_name) else {
-            continue;
-        };
-        if let Some(mus_data) = wad.lump_data(&doom_game::tables::deh_lump_name("D_", &music_lump))
-        {
+    // Every tune in `S_music[]`, as vanilla can reach any of them (`idmus`
+    // included).
+    for name in doom_game::music::MUSIC_NAMES.iter().skip(1) {
+        if let Some(mus_data) = wad.lump_data(&doom_game::music::lump_name(name)) {
             music_library.insert(
-                doom_wad::lump::LumpName::from_str(&music_lump),
+                doom_wad::lump::LumpName::from_str(&doom_game::music::vanilla_lump_name(name)),
                 std::sync::Arc::<[u8]>::from(mus_data),
             );
         }
     }
-
-    // Intermission, title and finale tunes (`F_StartFinale`, the cast call
-    // and the bunny scroll).
-    for lump in [
-        "D_INTER", "D_DM2INT", "D_INTRO", "D_INTROA", "D_VICTOR", "D_READ_M", "D_BUNNY", "D_EVIL",
-    ] {
-        if let Some(mus_data) = wad.lump_data(&doom_game::tables::deh_lump_name("D_", lump)) {
-            music_library.insert(
-                doom_wad::lump::LumpName::from_str(lump),
-                std::sync::Arc::<[u8]>::from(mus_data),
-            );
-        }
-    }
-
     music_library
 }
 
@@ -4769,7 +4765,6 @@ fn parse_warp_episode_map(warp: &str) -> (u8, u8) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use doom_game::cheats as game_cheats;
     use doom_game::{GameState, Mobj, PlayerState, flags};
     use doom_map::{Blockmap, Level, Reject, Sector};
     use doom_types::mobj_kind::MobjKind;
@@ -5820,42 +5815,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Test 3: CheatBuffer integration (from doom-game)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn cheat_buffer_detects_god_mode() {
-        let mut buf = game_cheats::CheatBuffer::new();
-        for &ch in b"iddqd" {
-            buf.push(ch);
-        }
-        let result = game_cheats::check_cheats(&buf);
-        assert_eq!(
-            result,
-            Some(game_cheats::CheatCode::GodMode),
-            "CheatBuffer must detect IDDQD sequence"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 4: CheatBuffer clears after cheat detection
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn cheat_buffer_clears_after_detection() {
-        let mut buf = game_cheats::CheatBuffer::new();
-        for &ch in b"iddqd" {
-            buf.push(ch);
-        }
-        assert!(game_cheats::check_cheats(&buf).is_some());
-        buf.clear();
-        assert!(
-            game_cheats::check_cheats(&buf).is_none(),
-            "CheatBuffer must return None after clear"
-        );
-    }
-
-    // -----------------------------------------------------------------------
     // Test 5: StatusBarData from default PlayerState
     // -----------------------------------------------------------------------
 
@@ -5907,8 +5866,8 @@ mod tests {
         let game = make_doom_game();
         assert!(!game.automap.active, "automap must start inactive");
         assert!(
-            !game.automap_full_reveal,
-            "automap_full_reveal must start false"
+            !game.automap.show_all_lines && !game.automap.show_all_things,
+            "the automap cheat must start off"
         );
         assert!(
             game.hud_messages.is_empty(),
@@ -6230,6 +6189,67 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
+    fn a_typed_cheat_fires_once_through_the_single_detector() {
+        // Real key input fills both `console_char` and `chatchar`; before
+        // M12f two detectors both applied the cheat.
+        let mut game = make_doom_game();
+        for ch in "iddqd".chars() {
+            game.tick(TicInput {
+                console_char: Some(ch),
+                chatchar: u8::try_from(ch).unwrap_or(0),
+                ..TicInput::default()
+            });
+        }
+        assert!(game.gs.player.god_mode, "one toggle, not two");
+        let shown: Vec<_> = game
+            .hud_messages
+            .active_messages()
+            .iter()
+            .map(doom_renderer::HudMessage::text)
+            .collect();
+        assert_eq!(shown, [doom_game::strings::STSTR_DQDON]);
+    }
+
+    #[test]
+    fn console_lines_run_vanilla_cheats() {
+        let mut game = make_doom_game();
+        assert_eq!(
+            game.console_cheat("IDDQD").as_deref(),
+            Some(doom_game::strings::STSTR_DQDON)
+        );
+        assert!(game.gs.player.god_mode);
+        assert_eq!(game.console_cheat("hello"), None);
+        // A warp to a map the WAD lacks changes nothing.
+        assert_eq!(
+            game.console_cheat("idclev19").as_deref(),
+            Some(doom_game::strings::STSTR_CLEV)
+        );
+        assert_eq!(game.gs.level_name, make_doom_game().gs.level_name);
+    }
+
+    #[test]
+    fn iddt_only_works_with_the_automap_up() {
+        let mut game = make_doom_game();
+        let type_iddt = |game: &mut DoomGame| {
+            for &ch in b"iddt" {
+                game.tick(TicInput {
+                    chatchar: ch,
+                    ..TicInput::default()
+                });
+            }
+        };
+        type_iddt(&mut game);
+        assert!(!game.automap.show_all_lines);
+        game.automap.active = true;
+        type_iddt(&mut game);
+        assert!(game.automap.show_all_lines && !game.automap.show_all_things);
+        type_iddt(&mut game);
+        assert!(game.automap.show_all_things);
+        type_iddt(&mut game);
+        assert!(!game.automap.show_all_lines && !game.automap.show_all_things);
+    }
+
+    #[test]
     fn chatchar_cheat_sets_god_mode() {
         let mut game = make_doom_game();
         assert!(!game.gs.player.god_mode, "god_mode must start false");
@@ -6257,7 +6277,7 @@ mod tests {
     fn player_message_moves_onto_the_hud_once() {
         let mut game = make_doom_game();
 
-        game.gs.player.message = Some(doom_game::strings::PD_BLUEK);
+        game.gs.player.message = Some(doom_game::strings::PD_BLUEK.into());
         game.show_player_message();
         game.show_player_message();
 
@@ -6270,7 +6290,7 @@ mod tests {
             "locked door feedback should surface the classic Doom HUD message"
         );
         assert_eq!(game.hud_messages.active_messages().len(), 1);
-        assert_eq!(game.gs.player.message, None);
+        assert_eq!(game.gs.player.message.as_deref(), None);
     }
 
     #[test]

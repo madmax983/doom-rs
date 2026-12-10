@@ -1,259 +1,398 @@
-//! Cheat code detection and application.
+//! Vanilla cheat codes: `m_cheat.c` matching, the `st_stuff.c`
+//! `ST_Responder` effects and the automap's `iddt`.
 //!
-//! Tracks typed characters in a ring buffer and matches against classic Doom
-//! cheat sequences. When a cheat is detected, `apply_cheat` modifies the
-//! `GameState` accordingly.
-//!
-//! # Supported cheats
-//! | Code       | Sequence     | Effect                             |
-//! |------------|--------------|------------------------------------|
-//! | GodMode    | `iddqd`      | Toggle invincibility               |
-//! | IDKFA      | `idkfa`      | All weapons, ammo, and keys        |
-//! | IDFA       | `idfa`       | All weapons and ammo (no keys)     |
-//! | NoClip     | `idclip`     | Toggle noclip (Doom 2)             |
-//! | NoClip     | `idspispopd` | Toggle noclip (Doom 1)             |
-//! | IDBEHOLDX  | `idbeholdX`  | Toggle power-up X (V/S/I/R/A/L)   |
-//! | LevelWarp  | `idclev`     | Level warp (caller reads digits)   |
-//! | MusicChange| `idmus`      | Change music (caller reads digits) |
+//! Every cheat keeps its own match state, as vanilla's `cheatseq_t` does,
+//! and every typed key is offered to the cheats in `ST_Responder`'s order.
+//! The sequences come from the live tables ([`crate::tables::cheat_sequence`])
+//! so a `DeHackEd` `Cheat` section can change them. Effects set
+//! `player.message` to the `STSTR_*` text; warps, music changes and the
+//! automap cheat are returned as a [`CheatEvent`] for the app to carry out.
 
+use std::borrow::Cow;
+
+use crate::music::{self, IdmusResult};
 use crate::player::powers;
+use crate::spawn::Skill;
 use crate::state::GameState;
+use crate::strings;
+use crate::tables::{self, deh_string};
 
-// ---------------------------------------------------------------------------
-// Cheat sequences (lowercase)
-// ---------------------------------------------------------------------------
+/// `MAX_CHEAT_LEN`: room for a sequence and its parameters.
+pub const MAX_CHEAT_LEN: usize = 25;
 
-/// God mode: IDDQD
-pub const CHEAT_GOD: &[u8] = b"iddqd";
-/// All weapons + ammo + keys: IDKFA
-pub const CHEAT_IDKFA: &[u8] = b"idkfa";
-/// All weapons + ammo (no keys): IDFA
-pub const CHEAT_IDFA: &[u8] = b"idfa";
-/// Noclip (Doom 2): IDCLIP
-pub const CHEAT_NOCLIP: &[u8] = b"idclip";
-/// Noclip (Doom 1): IDSPISPOPD
-pub const CHEAT_NOCLIP_DOOM1: &[u8] = b"idspispopd";
-/// IDBEHOLD prefix (followed by V, S, I, R, A, or L)
-pub const CHEAT_BEHOLD_PREFIX: &[u8] = b"idbehold";
-/// Level warp prefix: IDCLEV (followed by 2 digits)
-pub const CHEAT_LEVELWARP: &[u8] = b"idclev";
-/// Music change prefix: IDMUS (followed by 2 digits)
-pub const CHEAT_MUSIC: &[u8] = b"idmus";
-
-// ---------------------------------------------------------------------------
-// CheatCode enum
-// ---------------------------------------------------------------------------
-
-/// Recognized cheat codes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CheatCode {
-    /// IDDQD -- toggle god mode.
-    GodMode,
-    /// IDKFA -- give all weapons, ammo, and keys.
-    AllWeaponsAmmoKeys,
-    /// IDFA -- give all weapons and ammo.
-    AllWeaponsAmmo,
-    /// IDCLIP / IDSPISPOPD -- toggle noclip.
+/// The vanilla cheats, in Chocolate Doom's `deh_cheat.c` order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CheatId {
+    /// `idmus` + 2 digits: change music.
+    Music,
+    /// `idchoppers`: chainsaw and a tic of invulnerability.
+    Choppers,
+    /// `iddqd`: god mode.
+    God,
+    /// `idkfa`: weapons, ammo, armor and keys.
+    AmmoAndKeys,
+    /// `idfa`: weapons, ammo and armor.
+    Ammo,
+    /// `idspispopd`: no clipping (Doom 1).
     NoClip,
-    /// IDBEHOLDV -- toggle invulnerability.
-    Invulnerability,
-    /// IDBEHOLDS -- toggle strength / berserk.
-    Strength,
-    /// IDBEHOLDI -- toggle invisibility.
-    Invisibility,
-    /// IDBEHOLDR -- toggle radiation suit.
-    RadSuit,
-    /// IDBEHOLDA -- toggle all-map.
-    AllMap,
-    /// IDBEHOLDL -- toggle light amplification.
-    LightAmp,
-    /// IDCLEV + 2 digits -- warp to level.
+    /// `idclip`: no clipping (Doom II).
+    CommercialNoClip,
+    /// `idbeholdv`.
+    BeholdInvulnerability,
+    /// `idbeholds`.
+    BeholdStrength,
+    /// `idbeholdi`.
+    BeholdInvisibility,
+    /// `idbeholdr`.
+    BeholdIronFeet,
+    /// `idbeholda`.
+    BeholdAllMap,
+    /// `idbeholdl`.
+    BeholdInfrared,
+    /// `idbehold`: the power-up menu message.
+    BeholdMenu,
+    /// `idclev` + 2 digits: warp.
     LevelWarp,
-    /// IDMUS + 2 digits -- change music.
-    MusicChange,
+    /// `idmypos`: show the player position.
+    MyPos,
+    /// `iddt`: the automap cheat (only while the automap is up).
+    Automap,
 }
 
-// ---------------------------------------------------------------------------
-// CheatBuffer
-// ---------------------------------------------------------------------------
+/// Number of vanilla cheats.
+pub const CHEAT_COUNT: usize = 17;
 
-/// Ring buffer of recently typed characters for cheat detection.
-///
-/// Characters are pushed one at a time as the player types. After each push
-/// the caller should invoke `check_cheats` to see if a cheat sequence has
-/// been completed.
-#[derive(Debug, Clone)]
-pub struct CheatBuffer {
-    /// Ring buffer of recent characters.
-    buffer: [u8; 32],
-    /// Number of characters currently stored (capped at 32).
-    len: usize,
-}
+impl CheatId {
+    /// Every cheat, in [`CheatId::index`] order.
+    pub const ALL: [Self; CHEAT_COUNT] = [
+        Self::Music,
+        Self::Choppers,
+        Self::God,
+        Self::AmmoAndKeys,
+        Self::Ammo,
+        Self::NoClip,
+        Self::CommercialNoClip,
+        Self::BeholdInvulnerability,
+        Self::BeholdStrength,
+        Self::BeholdInvisibility,
+        Self::BeholdIronFeet,
+        Self::BeholdAllMap,
+        Self::BeholdInfrared,
+        Self::BeholdMenu,
+        Self::LevelWarp,
+        Self::MyPos,
+        Self::Automap,
+    ];
 
-impl CheatBuffer {
-    /// Create a new, empty cheat buffer.
+    /// Position in [`CheatId::ALL`] and in the live cheat table.
     #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            buffer: [0u8; 32],
-            len: 0,
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The `DeHackEd` `Cheat` key (matched without regard to case).
+    #[must_use]
+    pub const fn deh_name(self) -> &'static str {
+        match self {
+            Self::Music => "Change music",
+            Self::Choppers => "Chainsaw",
+            Self::God => "God mode",
+            Self::AmmoAndKeys => "Ammo & Keys",
+            Self::Ammo => "Ammo",
+            Self::NoClip => "No Clipping 1",
+            Self::CommercialNoClip => "No Clipping 2",
+            Self::BeholdInvulnerability => "Invincibility",
+            Self::BeholdStrength => "Berserk",
+            Self::BeholdInvisibility => "Invisibility",
+            Self::BeholdIronFeet => "Radiation Suit",
+            Self::BeholdAllMap => "Auto-map",
+            Self::BeholdInfrared => "Lite-Amp Goggles",
+            Self::BeholdMenu => "BEHOLD menu",
+            Self::LevelWarp => "Level Warp",
+            Self::MyPos => "Player Position",
+            Self::Automap => "Map cheat",
         }
     }
 
-    /// Push a character into the buffer.
-    ///
-    /// If the buffer is full (32 characters), the oldest character is
-    /// discarded (ring-buffer semantics).
-    pub fn push(&mut self, ch: u8) {
-        if self.len < 32 {
-            self.buffer[self.len] = ch;
-            self.len += 1;
-        } else {
-            // Shift left by 1, drop oldest.
-            self.buffer.copy_within(1..32, 0);
-            self.buffer[31] = ch;
+    /// The vanilla sequence (`CHEAT("...", n)`).
+    #[must_use]
+    pub const fn vanilla_sequence(self) -> &'static str {
+        match self {
+            Self::Music => "idmus",
+            Self::Choppers => "idchoppers",
+            Self::God => "iddqd",
+            Self::AmmoAndKeys => "idkfa",
+            Self::Ammo => "idfa",
+            Self::NoClip => "idspispopd",
+            Self::CommercialNoClip => "idclip",
+            Self::BeholdInvulnerability => "idbeholdv",
+            Self::BeholdStrength => "idbeholds",
+            Self::BeholdInvisibility => "idbeholdi",
+            Self::BeholdIronFeet => "idbeholdr",
+            Self::BeholdAllMap => "idbeholda",
+            Self::BeholdInfrared => "idbeholdl",
+            Self::BeholdMenu => "idbehold",
+            Self::LevelWarp => "idclev",
+            Self::MyPos => "idmypos",
+            Self::Automap => "iddt",
         }
     }
 
-    /// Check whether the buffer ends with the given byte sequence.
-    ///
-    /// Returns `true` if the last `code.len()` characters in the buffer
-    /// match `code` exactly.
+    /// Characters typed after the sequence (`parameter_chars`).
     #[must_use]
-    pub fn check(&self, code: &[u8]) -> bool {
-        if code.is_empty() || self.len < code.len() {
+    pub const fn parameter_chars(self) -> usize {
+        match self {
+            Self::Music | Self::LevelWarp => 2,
+            _ => 0,
+        }
+    }
+
+    /// The cheat a `DeHackEd` `Cheat` key names, without regard to case.
+    #[must_use]
+    pub fn from_deh_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|c| c.deh_name().eq_ignore_ascii_case(name))
+    }
+
+    /// The power a `idbehold?` cheat toggles.
+    const fn behold_power(self) -> Option<usize> {
+        match self {
+            Self::BeholdInvulnerability => Some(powers::PW_INVULNERABILITY),
+            Self::BeholdStrength => Some(powers::PW_STRENGTH),
+            Self::BeholdInvisibility => Some(powers::PW_INVISIBILITY),
+            Self::BeholdIronFeet => Some(powers::PW_IRONFEET),
+            Self::BeholdAllMap => Some(powers::PW_ALLMAP),
+            Self::BeholdInfrared => Some(powers::PW_INFRARED),
+            _ => None,
+        }
+    }
+}
+
+/// One cheat's match progress (the mutable half of `cheatseq_t`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Progress {
+    chars_read: usize,
+    param_chars_read: usize,
+    params: [u8; 2],
+}
+
+/// Match state for every cheat. Keep one per player for the whole game.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheatState {
+    progress: [Progress; CHEAT_COUNT],
+}
+
+/// Something a cheat asks the app to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheatEvent {
+    /// `idmus`: switch to tune `music` (an index into
+    /// [`music::MUSIC_NAMES`]).
+    ChangeMusic(usize),
+    /// `idclev`: `G_DeferedInitNew` on this episode and map, same skill.
+    /// The episode is 1 for Doom II.
+    Warp {
+        /// Episode (1 for Doom II).
+        episode: u8,
+        /// Map.
+        map: u8,
+    },
+    /// `iddt` with the automap up: step the automap cheat (`cheating = (cheating + 1) % 3`).
+    AutomapCheat,
+}
+
+impl CheatState {
+    /// A fresh state with nothing typed.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Vanilla `cht_CheckCheat`: feed `key` to cheat `id`, returning `true`
+    /// when its sequence and parameters are complete.
+    ///
+    /// A wrong key resets the cheat without retrying that key as a first
+    /// character, so vanilla's `iiddqd` does not match. A parameter cheat
+    /// whose sequence a patch shortened never matches, as in vanilla.
+    pub fn check(&mut self, id: CheatId, key: u8) -> bool {
+        let seq = tables::cheat_sequence(id);
+        let params = id.parameter_chars();
+        let p = &mut self.progress[id.index()];
+        if params > 0 && seq.len() < id.vanilla_sequence().len() {
             return false;
         }
-        let start = self.len - code.len();
-        self.buffer[start..self.len] == *code
+        if p.chars_read < seq.len() {
+            if seq.get(p.chars_read) == Some(&key) {
+                p.chars_read += 1;
+            } else {
+                p.chars_read = 0;
+            }
+            p.param_chars_read = 0;
+        } else if p.param_chars_read < params {
+            if let Some(slot) = p.params.get_mut(p.param_chars_read) {
+                *slot = key;
+            }
+            p.param_chars_read += 1;
+        }
+        if p.chars_read >= seq.len() && p.param_chars_read >= params {
+            p.chars_read = 0;
+            p.param_chars_read = 0;
+            return true;
+        }
+        false
     }
 
-    /// Reset the buffer, discarding all stored characters.
-    pub const fn clear(&mut self) {
-        self.buffer = [0u8; 32];
-        self.len = 0;
-    }
-}
-
-impl Default for CheatBuffer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Detection
-// ---------------------------------------------------------------------------
-
-/// Check the buffer against all known cheat sequences.
-///
-/// Returns the first match found, checking longest sequences first to avoid
-/// prefix conflicts (e.g. `idspispopd` is checked before `idfa`).
-#[must_use]
-pub fn check_cheats(buffer: &CheatBuffer) -> Option<CheatCode> {
-    // IDBEHOLD suffixes (9 chars each) -- check before shorter prefixes.
-    if buffer.check(b"idbeholdv") {
-        return Some(CheatCode::Invulnerability);
-    }
-    if buffer.check(b"idbeholds") {
-        return Some(CheatCode::Strength);
-    }
-    if buffer.check(b"idbeholdi") {
-        return Some(CheatCode::Invisibility);
-    }
-    if buffer.check(b"idbeholdr") {
-        return Some(CheatCode::RadSuit);
-    }
-    if buffer.check(b"idbeholda") {
-        return Some(CheatCode::AllMap);
-    }
-    if buffer.check(b"idbeholdl") {
-        return Some(CheatCode::LightAmp);
+    /// `cht_GetParam`: the parameter characters of the last match.
+    #[must_use]
+    pub const fn params(&self, id: CheatId) -> [u8; 2] {
+        self.progress[id.index()].params
     }
 
-    // IDSPISPOPD (10 chars) -- check before shorter IDCLIP.
-    if buffer.check(CHEAT_NOCLIP_DOOM1) {
-        return Some(CheatCode::NoClip);
+    /// The cheat half of vanilla `ST_Responder` for one key press, in single
+    /// player. Applies the effect, sets `player.message`, and returns what
+    /// the app must do, if anything.
+    ///
+    /// Only `idclev` works on Nightmare, as in vanilla.
+    pub fn st_responder(&mut self, gs: &mut GameState, key: u8) -> Option<CheatEvent> {
+        let mut event = None;
+        if gs.skill != Skill::Nightmare {
+            event = self.skill_cheats(gs, key);
+        }
+        if self.check(CheatId::LevelWarp, key) {
+            event = level_warp(gs, self.params(CheatId::LevelWarp)).or(event);
+        }
+        event
     }
 
-    // IDCLIP (6 chars)
-    if buffer.check(CHEAT_NOCLIP) {
-        return Some(CheatCode::NoClip);
+    /// The automap half (`AM_Responder`): `iddt` is only read while the
+    /// automap is up.
+    pub fn am_responder(&mut self, key: u8) -> Option<CheatEvent> {
+        self.check(CheatId::Automap, key)
+            .then_some(CheatEvent::AutomapCheat)
     }
 
-    // IDCLEV (6 chars) -- level warp prefix (digits handled by caller).
-    if buffer.check(CHEAT_LEVELWARP) {
-        return Some(CheatCode::LevelWarp);
-    }
-
-    // IDDQD (5 chars)
-    if buffer.check(CHEAT_GOD) {
-        return Some(CheatCode::GodMode);
-    }
-
-    // IDKFA (5 chars)
-    if buffer.check(CHEAT_IDKFA) {
-        return Some(CheatCode::AllWeaponsAmmoKeys);
-    }
-
-    // IDMUS (5 chars) -- music change prefix (digits handled by caller).
-    if buffer.check(CHEAT_MUSIC) {
-        return Some(CheatCode::MusicChange);
-    }
-
-    // IDFA (4 chars)
-    if buffer.check(CHEAT_IDFA) {
-        return Some(CheatCode::AllWeaponsAmmo);
-    }
-
-    None
-}
-
-// ---------------------------------------------------------------------------
-// Application
-// ---------------------------------------------------------------------------
-
-/// Apply the given cheat code to the game state.
-///
-/// Returns `true` if the cheat was successfully applied.
-pub fn apply_cheat(gs: &mut GameState, code: CheatCode) -> bool {
-    match code {
-        CheatCode::GodMode => {
+    /// Every cheat except `idclev`, in `ST_Responder`'s order. The
+    /// `else if` chains mean a key that completes one cheat is not offered
+    /// to the cheats after it in the same chain.
+    fn skill_cheats(&mut self, gs: &mut GameState, key: u8) -> Option<CheatEvent> {
+        let mut event = None;
+        let doom1 = !gs.edition.is_commercial();
+        if self.check(CheatId::God, key) {
             gs.player.god_mode = !gs.player.god_mode;
             if gs.player.god_mode {
                 restore_god_mode_health(gs);
+                set_message(gs, strings::STSTR_DQDON);
+            } else {
+                set_message(gs, strings::STSTR_DQDOFF);
+            }
+        } else if self.check(CheatId::Ammo, key) {
+            give_idfa(gs);
+            set_message(gs, strings::STSTR_FAADDED);
+        } else if self.check(CheatId::AmmoAndKeys, key) {
+            give_idkfa(gs);
+            set_message(gs, strings::STSTR_KFAADDED);
+        } else if self.check(CheatId::Music, key) {
+            set_message(gs, strings::STSTR_MUS);
+            let like_doom2 =
+                gs.edition.is_commercial() || !matches!(gs.edition, crate::state::Edition::Retail);
+            match music::idmus(like_doom2, self.params(CheatId::Music)) {
+                IdmusResult::Play(tune) => event = Some(CheatEvent::ChangeMusic(tune)),
+                IdmusResult::NoSuchTune => set_message(gs, strings::STSTR_NOMUS),
+                IdmusResult::Invalid => {}
+            }
+        } else if (doom1 && self.check(CheatId::NoClip, key))
+            || (!doom1 && self.check(CheatId::CommercialNoClip, key))
+        {
+            gs.player.noclip = !gs.player.noclip;
+            set_message(
+                gs,
+                if gs.player.noclip {
+                    strings::STSTR_NCON
+                } else {
+                    strings::STSTR_NCOFF
+                },
+            );
+        }
+
+        for id in [
+            CheatId::BeholdInvulnerability,
+            CheatId::BeholdStrength,
+            CheatId::BeholdInvisibility,
+            CheatId::BeholdIronFeet,
+            CheatId::BeholdAllMap,
+            CheatId::BeholdInfrared,
+        ] {
+            if self.check(id, key)
+                && let Some(power) = id.behold_power()
+            {
+                behold(gs, power);
+                set_message(gs, strings::STSTR_BEHOLDX);
             }
         }
 
-        CheatCode::AllWeaponsAmmoKeys => give_idkfa(gs),
-
-        CheatCode::AllWeaponsAmmo => give_idfa(gs),
-
-        CheatCode::NoClip => {
-            gs.player.noclip = !gs.player.noclip;
+        if self.check(CheatId::BeholdMenu, key) {
+            set_message(gs, strings::STSTR_BEHOLD);
+        } else if self.check(CheatId::Choppers, key) {
+            gs.player.weapons[doom_types::weapons::WeaponType::Chainsaw as usize] = true;
+            gs.player.powers[powers::PW_INVULNERABILITY] = 1;
+            set_message(gs, strings::STSTR_CHOPPERS);
+        } else if self.check(CheatId::MyPos, key) {
+            if let Some(mo) = gs.mobjslab.get(gs.player.handle) {
+                // Vanilla prints the raw 32-bit values in hex.
+                #[allow(clippy::cast_sign_loss, reason = "C's %x of an int")]
+                let text = format!(
+                    "ang=0x{:x};x,y=(0x{:x},0x{:x})",
+                    mo.angle.0,
+                    mo.x.raw() as u32,
+                    mo.y.raw() as u32
+                );
+                gs.player.message = Some(Cow::Owned(text));
+            }
         }
-
-        CheatCode::Invulnerability => behold(gs, powers::PW_INVULNERABILITY),
-        CheatCode::Strength => behold(gs, powers::PW_STRENGTH),
-        CheatCode::Invisibility => behold(gs, powers::PW_INVISIBILITY),
-        CheatCode::RadSuit => behold(gs, powers::PW_IRONFEET),
-        CheatCode::AllMap => behold(gs, powers::PW_ALLMAP),
-        CheatCode::LightAmp => behold(gs, powers::PW_INFRARED),
-
-        CheatCode::LevelWarp | CheatCode::MusicChange => {
-            // Caller handles the actual warp / music switch using trailing digits.
-        }
+        event
     }
-    true
 }
 
-/// The health half of vanilla IDDQD (`st_stuff.c`): the player mobj gets
-/// 100 and the player `God mode health` from the live Misc table.
+/// `idclev`: validate the digits the way vanilla does, then warp.
+fn level_warp(gs: &mut GameState, digits: [u8; 2]) -> Option<CheatEvent> {
+    let d0 = i32::from(digits[0]) - i32::from(b'0');
+    let d1 = i32::from(digits[1]) - i32::from(b'0');
+    let (episode, map) = if gs.edition.is_commercial() {
+        let map = d0 * 10 + d1;
+        if !(1..=40).contains(&map) {
+            return None;
+        }
+        (1, map)
+    } else {
+        let max_episode = if matches!(gs.edition, crate::state::Edition::Retail) {
+            4
+        } else {
+            3
+        };
+        if !(1..=max_episode).contains(&d0) || !(1..=9).contains(&d1) {
+            return None;
+        }
+        (d0, d1)
+    };
+    set_message(gs, strings::STSTR_CLEV);
+    Some(CheatEvent::Warp {
+        episode: u8::try_from(episode).ok()?,
+        map: u8::try_from(map).ok()?,
+    })
+}
+
+/// `plyr->message = DEH_String(text)`.
+fn set_message(gs: &mut GameState, text: &'static str) {
+    gs.player.message = Some(Cow::Borrowed(deh_string(text)));
+}
+
+/// The health half of vanilla IDDQD (`st_stuff.c`): the player mobj and the
+/// player both get `God mode health` from the live Misc table.
 pub fn restore_god_mode_health(gs: &mut GameState) {
-    let health = crate::tables::misc().god_mode_health;
+    let health = tables::misc().god_mode_health;
     gs.player.set_health_capped(health, health);
     if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
-        mo.health = 100;
+        mo.health = health;
     }
 }
 
@@ -261,7 +400,7 @@ pub fn restore_god_mode_health(gs: &mut GameState) {
 /// Misc table, every weapon, and every ammo count filled to the player's
 /// current maximum (so a backpack's doubling is kept).
 pub fn give_idfa(gs: &mut GameState) {
-    let misc = crate::tables::misc();
+    let misc = tables::misc();
     gs.player.set_armor(
         misc.idfa_armor,
         u8::try_from(misc.idfa_armor_class).unwrap_or(u8::MAX),
@@ -272,7 +411,7 @@ pub fn give_idfa(gs: &mut GameState) {
 /// Vanilla IDKFA: `IDKFA Armor` points of `IDKFA Armor Class` from the live
 /// Misc table, every weapon, full ammo and all six keys.
 pub fn give_idkfa(gs: &mut GameState) {
-    let misc = crate::tables::misc();
+    let misc = tables::misc();
     gs.player.set_armor(
         misc.idkfa_armor,
         u8::try_from(misc.idkfa_armor_class).unwrap_or(u8::MAX),
@@ -303,448 +442,6 @@ fn behold(gs: &mut GameState, power: usize) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Messages
-// ---------------------------------------------------------------------------
-
-/// Return the classic Doom HUD message for a cheat code.
-#[must_use]
-pub const fn cheat_message(code: CheatCode) -> &'static str {
-    match code {
-        CheatCode::GodMode => "Degreelessness Mode On",
-        CheatCode::AllWeaponsAmmoKeys => "Very Happy Ammo Added",
-        CheatCode::AllWeaponsAmmo => "Ammo (no strafe) Added",
-        CheatCode::NoClip => "No Clipping Mode ON",
-        CheatCode::Invulnerability => "Invulnerability",
-        CheatCode::Strength => "Berserk!",
-        CheatCode::Invisibility => "Partial Invisibility",
-        CheatCode::RadSuit => "Radiation Shielding Suit On",
-        CheatCode::AllMap => "Computer Area Map",
-        CheatCode::LightAmp => "Light Amplification Visor On",
-        CheatCode::LevelWarp => "Changing Level...",
-        CheatCode::MusicChange => "Music Change",
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::GameState;
-    use doom_types::limits::{MAX_AMMO, NUM_WEAPONS};
-
-    // -- Helper: feed a string into a buffer ---
-    fn feed(buf: &mut CheatBuffer, s: &[u8]) {
-        for &ch in s {
-            buf.push(ch);
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // CheatBuffer basics (tests 1-6)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn cheat_buffer_new_is_empty() {
-        let buf = CheatBuffer::new();
-        assert_eq!(buf.len, 0);
-        assert!(buf.buffer.iter().all(|&b| b == 0));
-    }
-
-    #[test]
-    fn push_adds_characters() {
-        let mut buf = CheatBuffer::new();
-        buf.push(b'i');
-        buf.push(b'd');
-        assert_eq!(buf.len, 2);
-        assert_eq!(buf.buffer[0], b'i');
-        assert_eq!(buf.buffer[1], b'd');
-    }
-
-    #[test]
-    fn check_matches_exact_sequence() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"iddqd");
-        assert!(buf.check(b"iddqd"));
-    }
-
-    #[test]
-    fn check_returns_false_for_partial_match() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"iddq");
-        assert!(!buf.check(b"iddqd"));
-    }
-
-    #[test]
-    fn check_returns_false_for_wrong_sequence() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"hello");
-        assert!(!buf.check(b"iddqd"));
-    }
-
-    #[test]
-    fn clear_resets_buffer() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"iddqd");
-        buf.clear();
-        assert_eq!(buf.len, 0);
-        assert!(!buf.check(b"iddqd"));
-    }
-
-    // -----------------------------------------------------------------------
-    // check_cheats detection (tests 7-11, 23-24)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn check_cheats_detects_god_mode() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"iddqd");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::GodMode));
-    }
-
-    #[test]
-    fn check_cheats_detects_idkfa() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idkfa");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::AllWeaponsAmmoKeys));
-    }
-
-    #[test]
-    fn check_cheats_detects_idfa() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idfa");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::AllWeaponsAmmo));
-    }
-
-    #[test]
-    fn check_cheats_detects_noclip() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idclip");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::NoClip));
-    }
-
-    #[test]
-    fn check_cheats_returns_none_for_random_chars() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"xyzzy");
-        assert_eq!(check_cheats(&buf), None);
-    }
-
-    #[test]
-    fn check_cheats_idbehold_v() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idbeholdv");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::Invulnerability));
-    }
-
-    #[test]
-    fn check_cheats_idbehold_s() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idbeholds");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::Strength));
-    }
-
-    #[test]
-    fn check_cheats_idbehold_i() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idbeholdi");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::Invisibility));
-    }
-
-    #[test]
-    fn check_cheats_idbehold_r() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idbeholdr");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::RadSuit));
-    }
-
-    #[test]
-    fn check_cheats_idbehold_a() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idbeholda");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::AllMap));
-    }
-
-    #[test]
-    fn check_cheats_idbehold_l() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idbeholdl");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::LightAmp));
-    }
-
-    #[test]
-    fn check_cheats_idspispopd_returns_noclip() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idspispopd");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::NoClip));
-    }
-
-    #[test]
-    fn check_cheats_detects_levelwarp() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idclev");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::LevelWarp));
-    }
-
-    #[test]
-    fn check_cheats_detects_music() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"idmus");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::MusicChange));
-    }
-
-    // -----------------------------------------------------------------------
-    // apply_cheat effects (tests 12-20)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn apply_god_mode_toggles_flag() {
-        let mut gs = GameState::new("E1M1");
-        assert!(!gs.player.god_mode);
-        apply_cheat(&mut gs, CheatCode::GodMode);
-        assert!(gs.player.god_mode);
-        apply_cheat(&mut gs, CheatCode::GodMode);
-        assert!(!gs.player.god_mode);
-    }
-
-    #[test]
-    fn apply_god_mode_sets_health_to_100() {
-        let mut gs = GameState::new("E1M1");
-        gs.player.apply_damage(70); // health = 30
-        assert_eq!(gs.player.health(), 30);
-        apply_cheat(&mut gs, CheatCode::GodMode);
-        assert_eq!(gs.player.health(), 100);
-    }
-
-    #[test]
-    fn apply_idkfa_gives_all_weapons() {
-        let mut gs = GameState::new("E1M1");
-        apply_cheat(&mut gs, CheatCode::AllWeaponsAmmoKeys);
-        for i in 0..NUM_WEAPONS {
-            assert!(
-                gs.player.weapons[i],
-                "weapon slot {i} should be true after IDKFA"
-            );
-        }
-    }
-
-    #[test]
-    fn apply_idkfa_gives_all_keys() {
-        let mut gs = GameState::new("E1M1");
-        apply_cheat(&mut gs, CheatCode::AllWeaponsAmmoKeys);
-        assert_eq!(gs.player.keys, 0x3F);
-    }
-
-    #[test]
-    fn apply_idkfa_maxes_all_ammo() {
-        let mut gs = GameState::new("E1M1");
-        apply_cheat(&mut gs, CheatCode::AllWeaponsAmmoKeys);
-        for (i, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
-            assert_eq!(
-                gs.player.ammo(i),
-                max_ammo,
-                "ammo[{i}] should be maxed after IDKFA"
-            );
-        }
-    }
-
-    #[test]
-    fn apply_idfa_gives_weapons_ammo_but_not_keys() {
-        let mut gs = GameState::new("E1M1");
-        apply_cheat(&mut gs, CheatCode::AllWeaponsAmmo);
-        for i in 0..NUM_WEAPONS {
-            assert!(
-                gs.player.weapons[i],
-                "weapon slot {i} should be true after IDFA"
-            );
-        }
-        for (i, max_ammo) in MAX_AMMO.iter().copied().enumerate() {
-            assert_eq!(
-                gs.player.ammo(i),
-                max_ammo,
-                "ammo[{i}] should be maxed after IDFA"
-            );
-        }
-        // Keys must NOT be affected.
-        assert_eq!(
-            gs.player.keys, 0,
-            "keys must be 0 after IDFA (no keys given)"
-        );
-    }
-
-    #[test]
-    fn apply_noclip_toggles_flag() {
-        let mut gs = GameState::new("E1M1");
-        assert!(!gs.player.noclip);
-        apply_cheat(&mut gs, CheatCode::NoClip);
-        assert!(gs.player.noclip);
-        apply_cheat(&mut gs, CheatCode::NoClip);
-        assert!(!gs.player.noclip);
-    }
-
-    #[test]
-    fn apply_invulnerability_toggles_power() {
-        let mut gs = GameState::new("E1M1");
-        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 0);
-        apply_cheat(&mut gs, CheatCode::Invulnerability);
-        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 30 * 35);
-        apply_cheat(&mut gs, CheatCode::Invulnerability);
-        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
-        assert_eq!(gs.player.powers[powers::PW_INVULNERABILITY], 1);
-    }
-
-    #[test]
-    fn apply_allmap_toggles_power() {
-        let mut gs = GameState::new("E1M1");
-        assert_eq!(gs.player.powers[powers::PW_ALLMAP], 0);
-        apply_cheat(&mut gs, CheatCode::AllMap);
-        assert_eq!(gs.player.powers[powers::PW_ALLMAP], 1);
-        apply_cheat(&mut gs, CheatCode::AllMap);
-        assert_eq!(gs.player.powers[powers::PW_ALLMAP], 1);
-    }
-
-    // -----------------------------------------------------------------------
-    // Messages (test 21)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn cheat_message_returns_nonempty_for_each_code() {
-        let codes = [
-            CheatCode::GodMode,
-            CheatCode::AllWeaponsAmmoKeys,
-            CheatCode::AllWeaponsAmmo,
-            CheatCode::NoClip,
-            CheatCode::Invulnerability,
-            CheatCode::Strength,
-            CheatCode::Invisibility,
-            CheatCode::RadSuit,
-            CheatCode::AllMap,
-            CheatCode::LightAmp,
-            CheatCode::LevelWarp,
-            CheatCode::MusicChange,
-        ];
-        for code in &codes {
-            let msg = cheat_message(*code);
-            assert!(!msg.is_empty(), "cheat_message({code:?}) must not be empty");
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Edge cases (test 22)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn buffer_overflow_does_not_panic() {
-        let mut buf = CheatBuffer::new();
-        // Push way more than 32 characters.
-        for i in 0..100u8 {
-            buf.push(b'a' + (i % 26));
-        }
-        assert_eq!(buf.len, 32);
-        // Still functional -- feed a cheat at the end.
-        feed(&mut buf, b"iddqd");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::GodMode));
-    }
-
-    // -----------------------------------------------------------------------
-    // Additional toggle tests
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn apply_strength_toggles_power() {
-        let mut gs = GameState::new("E1M1");
-        assert_eq!(gs.player.powers[powers::PW_STRENGTH], 0);
-        apply_cheat(&mut gs, CheatCode::Strength);
-        assert_eq!(gs.player.powers[powers::PW_STRENGTH], 1);
-        apply_cheat(&mut gs, CheatCode::Strength);
-        assert_eq!(gs.player.powers[powers::PW_STRENGTH], 0);
-    }
-
-    #[test]
-    fn apply_invisibility_toggles_power() {
-        let mut gs = GameState::new("E1M1");
-        assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 0);
-        apply_cheat(&mut gs, CheatCode::Invisibility);
-        assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 60 * 35);
-        apply_cheat(&mut gs, CheatCode::Invisibility);
-        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
-        assert_eq!(gs.player.powers[powers::PW_INVISIBILITY], 1);
-    }
-
-    #[test]
-    fn apply_radsuit_toggles_power() {
-        let mut gs = GameState::new("E1M1");
-        assert_eq!(gs.player.powers[powers::PW_IRONFEET], 0);
-        apply_cheat(&mut gs, CheatCode::RadSuit);
-        assert_eq!(gs.player.powers[powers::PW_IRONFEET], 60 * 35);
-        apply_cheat(&mut gs, CheatCode::RadSuit);
-        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
-        assert_eq!(gs.player.powers[powers::PW_IRONFEET], 1);
-    }
-
-    #[test]
-    fn apply_lightamp_toggles_power() {
-        let mut gs = GameState::new("E1M1");
-        assert_eq!(gs.player.powers[powers::PW_INFRARED], 0);
-        apply_cheat(&mut gs, CheatCode::LightAmp);
-        assert_eq!(gs.player.powers[powers::PW_INFRARED], 120 * 35);
-        apply_cheat(&mut gs, CheatCode::LightAmp);
-        // Vanilla IDBEHOLD sets an active power to 1: it runs out next tic.
-        assert_eq!(gs.player.powers[powers::PW_INFRARED], 1);
-    }
-
-    #[test]
-    fn apply_level_warp_returns_true() {
-        let mut gs = GameState::new("E1M1");
-        assert!(apply_cheat(&mut gs, CheatCode::LevelWarp));
-    }
-
-    #[test]
-    fn apply_music_change_returns_true() {
-        let mut gs = GameState::new("E1M1");
-        assert!(apply_cheat(&mut gs, CheatCode::MusicChange));
-    }
-
-    #[test]
-    fn check_with_prefix_chars_before_cheat() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"xyziddqd");
-        assert_eq!(check_cheats(&buf), Some(CheatCode::GodMode));
-    }
-
-    #[test]
-    fn empty_buffer_check_returns_false() {
-        let buf = CheatBuffer::new();
-        assert!(!buf.check(b"iddqd"));
-        assert_eq!(check_cheats(&buf), None);
-    }
-
-    #[test]
-    fn check_empty_code_returns_false() {
-        let mut buf = CheatBuffer::new();
-        feed(&mut buf, b"iddqd");
-        assert!(!buf.check(b""));
-    }
-
-    #[test]
-    fn god_mode_disable_does_not_change_health() {
-        let mut gs = GameState::new("E1M1");
-        // Enable god mode (health -> 100).
-        apply_cheat(&mut gs, CheatCode::GodMode);
-        assert!(gs.player.god_mode);
-        assert_eq!(gs.player.health(), 100);
-        // Disable god mode -- health stays at 100, not reset again.
-        apply_cheat(&mut gs, CheatCode::GodMode);
-        assert!(!gs.player.god_mode);
-        assert_eq!(gs.player.health(), 100);
-    }
-
-    #[test]
-    fn default_cheat_buffer_is_empty() {
-        let buf = CheatBuffer::default();
-        assert_eq!(buf.len, 0);
-    }
-}
+#[path = "cheats_tests.rs"]
+mod tests;

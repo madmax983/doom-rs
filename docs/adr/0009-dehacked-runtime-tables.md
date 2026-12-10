@@ -50,12 +50,11 @@ three things kept patches from ever taking effect:
    and sections are warnings, and bad headers are errors, as in Chocolate
    Doom. BEX `[CODEPTR]` and `[STRINGS]` are understood as well.
 
-4. **Sections without a table are reported, not dropped.** Cheat is parsed
-   into ops, and until the cheat sequences are live `apply` counts it in
-   `ApplyReport::not_applied`, and the app prints one line saying so. A
-   `[STRINGS]` line with an unknown mnemonic is counted there too (Chocolate
-   ignores it). (Weapon, Ammo and Misc were in this group until M12d, Text
-   and `[STRINGS]` until M12e.)
+4. **Nothing is dropped silently.** Every vanilla section now applies. A
+   `[STRINGS]` line with an unknown mnemonic (which Chocolate ignores) is
+   counted in `ApplyReport::not_applied`, and the app prints one line for
+   it. (Weapon, Ammo and Misc were reported there until M12d, Text and
+   `[STRINGS]` until M12e, and Cheat until M12f added `InfoTables::cheats`.)
 
 5. **Overflow is emulated, not rejected, where vanilla relies on it.** A
    weapon's `Ammo type` may be 0..8: vanilla indexes `player->ammo[]` without
@@ -90,5 +89,6 @@ three things kept patches from ever taking effect:
   start) was ported from vanilla in the same change.
 - M12e: `Text` and `[STRINGS]` apply. `player->message` exists now, so
   pickups and locked doors show the vanilla messages on the HUD.
-- Follow-ups: the Cheat section with one vanilla cheat detector (doom-app
-  still runs two), and monster sounds read from `mobjinfo` sound fields.
+- M12f: `Cheat` applies; `doom_game::cheats` is the one vanilla cheat
+  detector and reads the live sequences.
+- Follow-up: monster sounds read from `mobjinfo` sound fields.
