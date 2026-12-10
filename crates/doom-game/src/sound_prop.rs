@@ -324,7 +324,7 @@ mod tests {
         let (mut gs, handle) = state_with_actor();
         gs.mobjslab.free(handle);
         start_sound(&mut gs, handle, SfxId::PISTOL);
-        assert!(gs.sound.sound_queue.is_empty());
+        assert_eq!(gs.sound.sound_queue, Vec::new());
     }
 
     #[test]

@@ -712,7 +712,7 @@ mod tests {
         gs.player.give_ammo(AmmoType::Cells as usize, 40);
         a_fire_missile(&mut gs, TicCmd::default(), None);
         a_fire_plasma(&mut gs, TicCmd::default(), None);
-        assert!(player_sounds(&gs).is_empty());
+        assert_eq!(player_sounds(&gs), Vec::<SfxId>::new());
         let launched: Vec<SfxId> = gs
             .sound
             .sound_queue
@@ -728,7 +728,11 @@ mod tests {
     fn melee_misses_play_only_the_chainsaw_whine() {
         let mut gs = make_game_state();
         a_punch(&mut gs, TicCmd::default(), None);
-        assert!(player_sounds(&gs).is_empty(), "a missed punch is silent");
+        assert_eq!(
+            player_sounds(&gs),
+            Vec::<SfxId>::new(),
+            "a missed punch is silent"
+        );
         a_saw(&mut gs, TicCmd::default(), None);
         assert_eq!(player_sounds(&gs), vec![SfxId::SAWFUL]);
     }

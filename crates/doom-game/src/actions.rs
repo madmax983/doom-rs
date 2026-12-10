@@ -3392,7 +3392,7 @@ mod tests {
             ),
             "{actor:?}"
         );
-        assert!(global.is_empty());
+        assert_eq!(global, Vec::<SfxId>::new());
     }
 
     #[test]
