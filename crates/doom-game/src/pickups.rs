@@ -317,7 +317,7 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
         return false;
     }
     if let Some(msg) = pickup_message(sprite, had_key, gs.player.health()) {
-        gs.player.message = Some(crate::tables::deh_string(msg));
+        gs.player.message = Some(std::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
     }
 
     // Vanilla `P_TouchSpecialThing` does `player->itemcount++` for MF_COUNTITEM
@@ -576,11 +576,11 @@ mod tests {
         let mut gs = make_game_state();
         let item = spawn_item(&mut gs, MobjKind::GreenArmor, 0, 0);
         assert!(p_touch_special_thing(&mut gs, item));
-        assert_eq!(gs.player.message, Some(crate::strings::GOTARMOR));
+        assert_eq!(gs.player.message.as_deref(), Some(crate::strings::GOTARMOR));
 
         let item = spawn_item(&mut gs, MobjKind::Clip, 0, 0);
         assert!(p_touch_special_thing(&mut gs, item));
-        assert_eq!(gs.player.message, Some(crate::strings::GOTCLIP));
+        assert_eq!(gs.player.message.as_deref(), Some(crate::strings::GOTCLIP));
     }
 
     #[test]
@@ -588,7 +588,7 @@ mod tests {
         let mut gs = make_game_state();
         let item = spawn_item(&mut gs, MobjKind::Medikit, 0, 0);
         assert!(!p_touch_special_thing(&mut gs, item), "full health");
-        assert_eq!(gs.player.message, None);
+        assert_eq!(gs.player.message.as_deref(), None);
     }
 
     #[test]
@@ -598,7 +598,10 @@ mod tests {
         let item = spawn_item(&mut gs, MobjKind::Medikit, 0, 0);
         assert!(p_touch_special_thing(&mut gs, item));
         // 10 + 25 = 35: vanilla tests `health < 25` after healing.
-        assert_eq!(gs.player.message, Some(crate::strings::GOTMEDIKIT));
+        assert_eq!(
+            gs.player.message.as_deref(),
+            Some(crate::strings::GOTMEDIKIT)
+        );
         assert_eq!(
             pickup_message(crate::states::sprite_names::SPR_MEDI, false, 24),
             Some(crate::strings::GOTMEDINEED)
@@ -610,11 +613,14 @@ mod tests {
         let mut gs = make_game_state();
         let item = spawn_item(&mut gs, MobjKind::BlueCard, 0, 0);
         assert!(p_touch_special_thing(&mut gs, item));
-        assert_eq!(gs.player.message, Some(crate::strings::GOTBLUECARD));
+        assert_eq!(
+            gs.player.message.as_deref(),
+            Some(crate::strings::GOTBLUECARD)
+        );
         gs.player.message = None;
         let item = spawn_item(&mut gs, MobjKind::BlueCard, 0, 0);
         assert!(p_touch_special_thing(&mut gs, item));
-        assert_eq!(gs.player.message, None);
+        assert_eq!(gs.player.message.as_deref(), None);
     }
 
     #[test]

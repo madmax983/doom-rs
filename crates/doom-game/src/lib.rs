@@ -29,6 +29,7 @@ pub mod monster_attacks;
 pub mod movement;
 /// Mover structures and functions for things like doors, ceilings, and floors.
 pub mod movers;
+pub mod music;
 pub mod phase;
 pub mod pickups;
 pub mod player;
@@ -76,7 +77,7 @@ pub use automap::{
     draw_grid, draw_line, draw_thing_marker, init_seen_lines, line_color, mark_lines_seen,
     mark_subsector_lines_seen, thing_marker_color, world_to_screen,
 };
-pub use cheats::{CheatBuffer, CheatCode, apply_cheat, cheat_message, check_cheats};
+pub use cheats::{CheatEvent, CheatId, CheatState};
 pub use combat::{MELEERANGE, MISSILERANGE, damage_mobj, p_line_attack, p_radius_attack};
 pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
 pub use face::{FaceDir, FaceKind, FaceState, face_patch_name, health_tier};

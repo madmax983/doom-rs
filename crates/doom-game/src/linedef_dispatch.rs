@@ -940,7 +940,7 @@ fn queue_locked_door_feedback(
             (LockedDoorColor::Red, false) => s::PD_REDO,
             (LockedDoorColor::Yellow, false) => s::PD_YELLOWO,
         };
-        gs.player.message = Some(crate::tables::deh_string(msg));
+        gs.player.message = Some(std::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
         gs.sound
             .sound_queue
             .push(SoundRequest::PlayerUseLockedDoor(color));
@@ -2139,7 +2139,7 @@ mod tests {
             handle,
             0,
         );
-        assert_eq!(gs.player.message, Some(crate::strings::PD_REDK));
+        assert_eq!(gs.player.message.as_deref(), Some(crate::strings::PD_REDK));
 
         // Switched blaze door (EV_DoLockedDoor): "activate this object".
         let (mut gs, handle) = make_gs_with_player();
@@ -2154,7 +2154,10 @@ mod tests {
             handle,
             0,
         );
-        assert_eq!(gs.player.message, Some(crate::strings::PD_YELLOWO));
+        assert_eq!(
+            gs.player.message.as_deref(),
+            Some(crate::strings::PD_YELLOWO)
+        );
     }
 
     #[test]

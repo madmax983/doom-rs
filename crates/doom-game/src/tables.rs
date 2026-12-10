@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use crate::cheats::{CHEAT_COUNT, CheatId};
 use crate::mobj::{MobjStateEntry, StateNum};
 use crate::mobjinfo::{MOBJINFO, MobjInfo};
 use crate::states::{STATES, ids};
@@ -214,6 +215,8 @@ pub struct InfoTables {
     /// Text replacements from `Text` and `[STRINGS]`, keyed by the original
     /// string. Chocolate Doom's `DEH_String` table.
     pub strings: BTreeMap<String, String>,
+    /// Cheat sequences, indexed by [`CheatId::index`].
+    pub cheats: [Vec<u8>; CHEAT_COUNT],
 }
 
 impl InfoTables {
@@ -228,6 +231,7 @@ impl InfoTables {
             clip_ammo: CLIPAMMO,
             misc: MISC,
             strings: BTreeMap::new(),
+            cheats: CheatId::ALL.map(|id| id.vanilla_sequence().as_bytes().to_vec()),
         }
     }
 
@@ -416,6 +420,15 @@ pub fn deh_string(original: &str) -> &str {
         .get()
         .and_then(|t| t.strings.get(original))
         .map_or(original, String::as_str)
+}
+
+/// The live sequence of cheat `id`: the installed tables, or vanilla.
+#[must_use]
+pub fn cheat_sequence(id: CheatId) -> &'static [u8] {
+    INSTALLED.get().map_or_else(
+        || id.vanilla_sequence().as_bytes(),
+        |t| t.cheats[id.index()].as_slice(),
+    )
 }
 
 /// The live lump name for a sound (`prefix` `"DS"`) or music (`prefix`

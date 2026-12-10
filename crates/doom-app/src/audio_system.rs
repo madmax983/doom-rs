@@ -631,12 +631,14 @@ pub const fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'stat
 // Music lump name helpers
 // ---------------------------------------------------------------------------
 
-/// Build the WAD music lump name for a map identifier string.
+/// The vanilla music lump `S_Start` plays on a map, by map name.
 ///
-/// - `"E1M1"` → `"D_E1M1"`
-/// - `"MAP1"` → `"D_MAP01"`
-/// - `"MAP01"` → `"D_MAP01"`
-/// - Unknown format → `None`
+/// Doom II maps play `mus_runnin + map - 1` (`MAP01` is `D_RUNNIN`), Doom 1
+/// episodes 1-3 play their own `D_ExMy`, and episode 4 borrows earlier
+/// tunes (`E4M1` is `D_E3M4`). The name is the unpatched one; the music
+/// library maps it to any `DeHackEd` rename.
+///
+/// - Unknown format or a map without a tune → `None`
 ///
 /// ## Examples
 ///
@@ -644,14 +646,15 @@ pub const fn monster_death_lump(kind: doom_types::mobj_kind::MobjKind) -> &'stat
 /// use doom_app::audio_system::music_lump_for_map;
 ///
 /// assert_eq!(music_lump_for_map("E1M1"), Some("D_E1M1".to_string()));
-/// assert_eq!(music_lump_for_map("MAP01"), Some("D_MAP01".to_string()));
+/// assert_eq!(music_lump_for_map("E4M1"), Some("D_E3M4".to_string()));
+/// assert_eq!(music_lump_for_map("MAP01"), Some("D_RUNNIN".to_string()));
 /// assert_eq!(music_lump_for_map("INVALID"), None);
 /// ```
 pub fn music_lump_for_map(map: &str) -> Option<String> {
-    Some(format!(
-        "D_{}",
-        doom_game::MapId::from_name(map)?.map_name()
-    ))
+    use doom_game::music;
+    let id = doom_game::MapId::from_name(map)?;
+    let tune = music::level_music(id.is_doom2(), id.episode, id.map)?;
+    Some(music::vanilla_lump_name(music::MUSIC_NAMES[tune]))
 }
 
 // ---------------------------------------------------------------------------
@@ -852,13 +855,20 @@ mod tests {
     }
 
     #[test]
-    fn music_lump_for_map_map01() {
-        assert_eq!(music_lump_for_map("MAP01"), Some("D_MAP01".to_string()));
+    fn music_lump_for_map_map01_is_runnin() {
+        assert_eq!(music_lump_for_map("MAP01"), Some("D_RUNNIN".to_string()));
+        assert_eq!(music_lump_for_map("MAP30"), Some("D_OPENIN".to_string()));
     }
 
     #[test]
-    fn music_lump_for_map_map1_zero_pads() {
-        assert_eq!(music_lump_for_map("map1"), Some("D_MAP01".to_string()));
+    fn music_lump_for_map_map1_without_zero_pad() {
+        assert_eq!(music_lump_for_map("map1"), Some("D_RUNNIN".to_string()));
+    }
+
+    #[test]
+    fn music_lump_for_map_episode_4_borrows_tunes() {
+        assert_eq!(music_lump_for_map("E4M1"), Some("D_E3M4".to_string()));
+        assert_eq!(music_lump_for_map("E4M9"), Some("D_E1M9".to_string()));
     }
 
     #[test]

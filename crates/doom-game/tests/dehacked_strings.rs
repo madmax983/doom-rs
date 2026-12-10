@@ -91,9 +91,9 @@ fn installed_text_and_strings_reach_names_messages_finale_and_menu() {
     // Pickup message through the BEX mnemonic.
     let mut gs = game_with_player();
     assert!(touch(&mut gs, MobjKind::GreenArmor));
-    assert_eq!(gs.player.message, Some("Shiny!"));
+    assert_eq!(gs.player.message.as_deref(), Some("Shiny!"));
     assert!(touch(&mut gs, MobjKind::Clip));
-    assert_eq!(gs.player.message, Some(strings::GOTCLIP));
+    assert_eq!(gs.player.message.as_deref(), Some(strings::GOTCLIP));
 
     // Finale: the text, and the flat renamed by plain Text.
     let finale = Finale::start(FinaleMission::Doom, 1, 8);
