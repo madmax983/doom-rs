@@ -350,6 +350,18 @@ pub struct RenderOut<'a> {
     pub clip_bot_history: [crate::sprite_clip::SpriteClipHistory; SCREEN_W],
     /// Deferred masked midtexture columns to interleave with sprite rendering.
     pub masked_columns: Vec<MaskedColumnDraw<'a>>,
+    /// Linedefs with at least one wall column drawn this frame, each once
+    /// per seg: vanilla's `R_StoreWallRange` sets `ML_MAPPED` on them, and
+    /// the automap draws only mapped lines.
+    pub mapped_lines: Vec<usize>,
+}
+
+/// Record `linedef` as mapped the first time its seg draws a column.
+fn map_line(mapped_lines: &mut Vec<usize>, seg_mapped: &mut bool, linedef: u16) {
+    if !*seg_mapped {
+        *seg_mapped = true;
+        mapped_lines.push(usize::from(linedef));
+    }
 }
 
 /// Render a Doom level into `fb` and return occlusion data for sprite clipping.
@@ -564,6 +576,8 @@ pub fn render_level_in_view<'a>(
     // One screen width of masked columns covers a typical frame, so the
     // per-frame list rarely reallocates on the render hot path.
     let mut masked_columns = Vec::with_capacity(SCREEN_W);
+    // Linedefs whose walls reached the screen (`ML_MAPPED`).
+    let mut mapped_lines = Vec::new();
 
     // Doom-style open column tracking for inline visplane emission.
     // open_top[x]  = first unclaimed row for ceiling spans (initially 0).
@@ -788,6 +802,7 @@ pub fn render_level_in_view<'a>(
         let seg_dy = f32::from(v2_pos.y) - f32::from(v1_pos.y);
         let seg_world_len = (seg_dx * seg_dx + seg_dy * seg_dy).sqrt();
 
+        let mut seg_mapped = false;
         for x in col_start..=col_end {
             let t = (x as i64 - sx_left).max(0);
             let t_screen = (t as f32) / (span_w as f32).max(1.0);
@@ -830,6 +845,7 @@ pub fn render_level_in_view<'a>(
                 if depth_f32 >= z_buf[x] {
                     continue;
                 }
+                map_line(&mut mapped_lines, &mut seg_mapped, seg.linedef);
 
                 // Project front sector ceiling/floor against camera height.
                 let mut w_top = project_wall_y(cy, ceil_h - view_z, scale);
@@ -1227,6 +1243,7 @@ pub fn render_level_in_view<'a>(
                 if depth_f32 >= z_buf[x] {
                     continue;
                 }
+                map_line(&mut mapped_lines, &mut seg_mapped, seg.linedef);
 
                 // Write depth immediately: solid walls always occlude sprites
                 // even when their visible column is clipped away by a portal.
@@ -1423,6 +1440,7 @@ pub fn render_level_in_view<'a>(
             clip_top_history: wall_clip_top_history,
             clip_bot_history: wall_clip_bot_history,
             masked_columns,
+            mapped_lines,
         };
     };
 
@@ -1497,6 +1515,7 @@ pub fn render_level_in_view<'a>(
         clip_top_history: wall_clip_top_history,
         clip_bot_history: wall_clip_bot_history,
         masked_columns,
+        mapped_lines,
     }
 }
 
@@ -3036,6 +3055,39 @@ mod tests {
             0,
             view,
         )
+    }
+
+    #[test]
+    fn drawn_walls_are_reported_as_mapped_once() {
+        let mut fb = Framebuffer::new();
+        let out = render_wall_in(&ViewWindow::new(11, doom_types::Detail::High), &mut fb);
+        assert_eq!(out.mapped_lines, vec![0]);
+    }
+
+    #[test]
+    fn walls_behind_the_player_are_not_mapped() {
+        use doom_types::ANG270;
+        init_trig();
+        let level = make_minimal_level();
+        let mut fb = Framebuffer::new();
+        let out = render_level_in_view(
+            &level,
+            64,
+            0,
+            ANG270,
+            PLAYER_HEIGHT,
+            &mut fb,
+            &PaletteLut::grayscale(),
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            0,
+            &ViewWindow::new(11, doom_types::Detail::High),
+        );
+        assert!(out.mapped_lines.is_empty(), "{:?}", out.mapped_lines);
     }
 
     fn wall_rows_at(fb: &Framebuffer, x: usize) -> Option<(usize, usize)> {

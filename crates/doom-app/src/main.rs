@@ -42,8 +42,8 @@ use doom_game::FaceState;
 use doom_game::STATES;
 use doom_game::dehacked::DehPatch;
 use doom_game::{
-    AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen, init_conveyors,
-    init_scrolling_walls, init_sector_lights, spawn_level_things,
+    AmKey, AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen,
+    init_conveyors, init_scrolling_walls, init_sector_lights, spawn_level_things,
 };
 use doom_map::Level;
 use doom_renderer::IDENTITY_COLORMAP;
@@ -51,9 +51,9 @@ use doom_renderer::{
     ActorRenderInfo, AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
     IntermissionRenderer, PLAYER_HEIGHT, PaletteFlash, PaletteLut, PatchCache, RenderOut,
     SpriteCache, SpriteClip, TextureCache, WadFont, WeaponAnimState, WeaponTransition,
-    draw_automap_ex, draw_finale, draw_intermission, draw_intermission_wad, draw_menu_message,
-    draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad, draw_weapon_in_view,
-    render_actors_in_view, render_flag_from_state, render_level_in_view,
+    draw_automap, draw_automap_title, draw_finale, draw_intermission, draw_intermission_wad,
+    draw_menu_message, draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad,
+    draw_weapon_in_view, render_actors_in_view, render_flag_from_state, render_level_in_view,
 };
 use doom_tui::{DoomApp, DoomEventLoop, RendererMode, TicInput};
 use doom_types::weapons::WeaponType;
@@ -357,7 +357,7 @@ pub(crate) struct DoomGame {
     console: console::Console,
     /// Path used for quick save (F5) and quick load (F9).
     save_path: std::path::PathBuf,
-    /// Stateful automap with zoom/pan/follow support.
+    /// The vanilla automap (`am_map.c`).
     automap: AutomapState,
     /// Optional audio subsystem.  `None` when no audio device is available.
     audio: Option<AudioSystem>,
@@ -817,6 +817,7 @@ impl DoomGame {
                 let ultimate_boss_rules = self.gs.ultimate_boss_rules;
                 let edition = self.gs.edition;
                 self.gs = GameState::new(&self.gs.level_name.clone());
+                self.automap.stop();
                 self.gs.ultimate_boss_rules = ultimate_boss_rules;
                 self.gs.edition = edition;
                 spawn_level_things(
@@ -1144,6 +1145,8 @@ impl DoomGame {
 
         self.gs = gs;
         self.level = level;
+        // `G_DoCompleted` stops the automap and `G_InitNew` clears it.
+        self.automap.stop();
         self.player_view_height = PLAYER_HEIGHT;
         self.prev_health = self.gs.player.health();
         self.phase_controller.clear_load_request();
@@ -1282,6 +1285,22 @@ impl DoomGame {
                 .as_deref()
                 .unwrap_or("done")
                 .to_owned()
+        })
+    }
+
+    /// The console player's position in map units (fixed point), for the
+    /// automap; the origin when there is no player mobj.
+    fn player_map_pos(&self) -> (i32, i32) {
+        self.gs
+            .mobjslab
+            .get(self.gs.player.handle)
+            .map_or((0, 0), |mo| (mo.x.0, mo.y.0))
+    }
+
+    /// `HU_Start`'s automap title for the current level.
+    fn level_title(&self) -> &'static str {
+        doom_game::MapId::from_name(self.gs.level_name.as_str()).map_or("", |map| {
+            doom_game::automap::level_title(self.phase_controller.mission(), map)
         })
     }
 
@@ -1548,7 +1567,7 @@ impl DoomApp for DoomGame {
         self.quit_requested
     }
 
-    fn tick(&mut self, input: TicInput) {
+    fn tick(&mut self, mut input: TicInput) {
         let transition_pressed = self.transition_input_pressed(&input);
         self.tick_quit_countdown();
         self.update_menu_game_status();
@@ -1672,9 +1691,17 @@ impl DoomApp for DoomGame {
             }
         }
 
-        // Toggle automap on Tab (stateful — each press flips visibility).
+        // `AM_Responder`: Tab opens the automap or closes it.
         if input.tab_pressed {
-            self.automap.toggle();
+            if self.automap.active {
+                self.automap.responder(AmKey::Toggle, self.player_map_pos());
+            } else if matches!(self.phase_controller.phase(), GamePhase::Playing)
+                && self.title_screen.is_none()
+            {
+                let pos = self.player_map_pos();
+                self.automap
+                    .start(self.gs.level_name.as_str(), &self.level, pos);
+            }
         }
 
         // `M_Responder`: `-` / `=` shrink / grow the view outside the automap
@@ -1701,6 +1728,32 @@ impl DoomApp for DoomGame {
             let mut cheats = std::mem::take(&mut self.cheats);
             self.cheat_key(&mut cheats, input.chatchar);
             self.cheats = cheats;
+        }
+
+        // `AM_Responder`'s map keys while the automap is up. Pan keys are
+        // used up outside follow mode, so the player does not walk.
+        if self.automap.active && !self.console.visible && !self.menu.is_active() {
+            let pan = [
+                (input.menu_right, AmKey::PanEast),
+                (input.menu_left, AmKey::PanWest),
+                (input.menu_up, AmKey::PanNorth),
+                (input.menu_down, AmKey::PanSouth),
+            ];
+            let keys = AmKey::from_char(input.chatchar).into_iter().chain(
+                pan.into_iter()
+                    .filter_map(|(down, key)| down.then_some(key)),
+            );
+            let pos = self.player_map_pos();
+            for key in keys {
+                let response = self.automap.responder(key, pos);
+                if let Some(message) = response.message {
+                    self.gs.player.message = Some(message);
+                }
+            }
+            if !self.automap.follow {
+                input.forward_move = 0;
+                input.angle_turn = 0;
+            }
         }
 
         // Tick down HUD messages (and drop them while messages are off).
@@ -1844,12 +1897,9 @@ impl DoomApp for DoomGame {
             self.prev_health = cur_health;
         }
 
-        // Update automap center to follow the player position.
-        if self.automap.active {
-            if let Some(mo) = self.gs.mobjslab.get(self.gs.player.handle) {
-                self.automap.update_center(mo.x.to_int(), mo.y.to_int());
-            }
-        }
+        // `AM_Ticker`: follow the player, zoom and pan.
+        let pos = self.player_map_pos();
+        self.automap.ticker(pos);
     }
 
     fn render(&mut self, fb: &mut Framebuffer) {
@@ -1928,12 +1978,20 @@ impl DoomApp for DoomGame {
         let colormap_cache = self.colormap_cache.as_ref();
         let fixed_colormap = self.current_fixed_colormap();
 
+        let mut frame_mapped = Vec::new();
         if self.automap.active {
-            // Draw the overhead automap using the stateful AutomapState
-            // (supports zoom/pan/follow). The IDDT level lives in its
-            // `show_all_lines`/`show_all_things`; this automap still draws
-            // every linedef.
-            draw_automap_ex(fb, &self.level, &self.automap, px, py, angle);
+            // `AM_Drawer`, then `HU_Drawer`'s level title.
+            draw_automap(
+                fb,
+                &self.automap,
+                &self.level,
+                &self.gs,
+                &mut self.patch_cache,
+                &self.wad_stack,
+            );
+            if let Some(font) = self.wad_font.as_ref() {
+                draw_automap_title(fb, font, self.level_title());
+            }
         } else {
             // Draw the first-person 3D view.
             // We pass a grayscale palette; render_level currently ignores it
@@ -1965,7 +2023,9 @@ impl DoomApp for DoomGame {
                 clip_top_history,
                 clip_bot_history,
                 masked_columns,
+                mapped_lines,
             } = render_out;
+            frame_mapped = mapped_lines;
 
             // Project live mobj positions as state-driven billboard sprites.
             // Uses ActorRenderInfo so animations play correctly.
@@ -2046,6 +2106,8 @@ impl DoomApp for DoomGame {
             doom_renderer::blit_view(fb, &view_fb, &view);
         }
         self.view_fb = Some(view_fb);
+        // `R_StoreWallRange` sets `ML_MAPPED` on every wall it draws.
+        self.gs.map_lines(frame_mapped, self.level.linedefs.len());
         // `ST_Drawer`: the status bar is off only for a full-screen view
         // (`screenblocks` 11) outside the automap.
         if self.automap.active || view.has_status_bar() {
@@ -5655,8 +5717,10 @@ mod tests {
         game.tick(key(b'='));
         game.tick(key(b'='));
         assert_eq!(game.menu.options().screenblocks, 10);
-        game.automap.toggle();
+        open_automap(&mut game);
+        let scale = game.automap.scale();
         game.tick(key(b'-'));
+        assert!(game.automap.scale() < scale, "- zooms the automap out");
         assert_eq!(
             game.menu.options().screenblocks,
             10,
@@ -5800,15 +5864,11 @@ mod tests {
         };
         game.tick(input);
 
-        // The player was spawned at (0, 0), so the automap center should track there.
-        assert!(
-            game.automap.center_x.abs() < 1.0,
-            "automap center_x should track player at origin"
-        );
-        assert!(
-            game.automap.center_y.abs() < 1.0,
-            "automap center_y should track player at origin"
-        );
+        // The player was spawned at (0, 0), so the automap centres there
+        // (to the nearest pixel).
+        let (cx, cy) = game.automap.center();
+        assert!(cx.abs() < 8 << 16, "automap x should track the player");
+        assert!(cy.abs() < 8 << 16, "automap y should track the player");
     }
 
     // -----------------------------------------------------------------------
@@ -5863,7 +5923,7 @@ mod tests {
         let game = make_doom_game();
         assert!(!game.automap.active, "automap must start inactive");
         assert!(
-            !game.automap.show_all_lines && !game.automap.show_all_things,
+            game.automap.cheating == 0,
             "the automap cheat must start off"
         );
         assert!(
@@ -6236,14 +6296,117 @@ mod tests {
             }
         };
         type_iddt(&mut game);
-        assert!(!game.automap.show_all_lines);
+        assert_eq!(game.automap.cheating, 0);
         game.automap.active = true;
         type_iddt(&mut game);
-        assert!(game.automap.show_all_lines && !game.automap.show_all_things);
+        assert_eq!(game.automap.cheating, 1);
         type_iddt(&mut game);
-        assert!(game.automap.show_all_things);
+        assert_eq!(game.automap.cheating, 2);
         type_iddt(&mut game);
-        assert!(!game.automap.show_all_lines && !game.automap.show_all_things);
+        assert_eq!(game.automap.cheating, 0);
+    }
+
+    fn open_automap(game: &mut DoomGame) {
+        // The test level has no geometry: give the automap bounds to work in.
+        game.level.vertexes = vec![
+            doom_map::lumps::Vertex { x: -512, y: -512 },
+            doom_map::lumps::Vertex { x: 512, y: 512 },
+        ];
+        game.tick(TicInput {
+            tab_pressed: true,
+            ..TicInput::default()
+        });
+        assert!(game.automap.active);
+    }
+
+    #[test]
+    fn automap_keys_toggle_grid_and_follow_with_messages() {
+        let mut game = make_doom_game();
+        open_automap(&mut game);
+        game.tick(TicInput {
+            chatchar: b'g',
+            ..TicInput::default()
+        });
+        assert!(game.automap.grid);
+        assert!(
+            game.hud_messages
+                .active_messages()
+                .iter()
+                .any(|m| m.text() == "Grid ON")
+        );
+        game.tick(TicInput {
+            chatchar: b'm',
+            ..TicInput::default()
+        });
+        assert!(game.automap.marks()[0].is_some());
+        // Map keys do nothing with the automap closed.
+        game.tick(TicInput {
+            tab_pressed: true,
+            ..TicInput::default()
+        });
+        game.tick(TicInput {
+            chatchar: b'g',
+            ..TicInput::default()
+        });
+        assert!(
+            game.automap.grid,
+            "g is not an automap key while it is closed"
+        );
+    }
+
+    #[test]
+    fn arrows_pan_the_automap_instead_of_moving_outside_follow_mode() {
+        let mut game = make_doom_game();
+        open_automap(&mut game);
+        game.tick(TicInput {
+            chatchar: b'f',
+            ..TicInput::default()
+        });
+        assert!(!game.automap.follow);
+        let start = game.automap.center();
+        let player = game.player_map_pos();
+        game.tick(TicInput {
+            forward_move: 50,
+            menu_up: true,
+            ..TicInput::default()
+        });
+        assert!(game.automap.center().1 > start.1, "up pans north");
+        assert_eq!(game.player_map_pos(), player, "the player stays put");
+    }
+
+    #[test]
+    fn rendering_the_automap_draws_the_map_not_the_3d_view() {
+        let mut game = make_doom_game();
+        open_automap(&mut game);
+        let mut fb = Framebuffer::new();
+        fb.clear(7);
+        game.render(&mut fb);
+        // AM_Drawer clears the 320x168 map area to black.
+        assert!(fb.data[..320 * 168].iter().all(|&c| c != 7));
+    }
+
+    #[test]
+    fn a_new_level_closes_the_automap() {
+        let mut game = make_doom_game();
+        open_automap(&mut game);
+        game.handle_menu_result(doom_game::menu::MenuResult::StartGame {
+            episode: 1,
+            skill: 2,
+        });
+        assert!(!game.automap.active);
+    }
+
+    #[test]
+    fn level_title_uses_the_mission_and_map() {
+        let mut game = make_doom_game();
+        game.gs.level_name = "E1M1".into();
+        assert_eq!(game.level_title(), "E1M1: Hangar");
+        game.gs.level_name = "MAP01".into();
+        game.phase_controller
+            .set_mission(doom_game::finale::FinaleMission::Plutonia);
+        assert_eq!(game.level_title(), "level 1: congo");
+        game.gs.level_name = "NOTAMAP".into();
+        assert_eq!(game.level_title(), "");
     }
 
     #[test]

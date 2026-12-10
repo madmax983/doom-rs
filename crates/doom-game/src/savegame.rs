@@ -43,7 +43,9 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 /// Bumped to 6 when `MobjKind` and the `MF_*` flag bits became vanilla
 /// `mobjtype_t` and `mobjflag_t` numbers: saves store both raw.
 /// Bumped to 7 when the player gained the vanilla `backpack` flag.
-const SAVE_VERSION: u32 = 7;
+/// Bumped to 8 when the automap's mapped lines (`ML_MAPPED`, which vanilla
+/// saves in each line's flags) were added after the conveyor belts.
+const SAVE_VERSION: u32 = 8;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -844,6 +846,40 @@ fn read_scrolling_wall(r: &mut ReadCursor<'_>) -> Result<ScrollingWall, SaveErro
 }
 
 // ---------------------------------------------------------------------------
+// Automap mapped lines
+// ---------------------------------------------------------------------------
+
+/// The line count, then the `ML_MAPPED` flags packed eight to a byte (line
+/// `i` is bit `i % 8` of byte `i / 8`).
+fn write_mapped_lines(w: &mut WriteCursor, mapped: &[bool]) {
+    w.write_u32(mapped.len() as u32);
+    for chunk in mapped.chunks(8) {
+        let byte = chunk
+            .iter()
+            .enumerate()
+            .fold(0u8, |b, (i, &m)| b | (u8::from(m) << i));
+        w.write_u8(byte);
+    }
+}
+
+fn read_mapped_lines(r: &mut ReadCursor<'_>) -> Result<Vec<bool>, SaveError> {
+    let count = r.read_u32()? as usize;
+    if count.div_ceil(8) > r.data.len().saturating_sub(r.pos) {
+        return Err(SaveError::Truncated);
+    }
+    let mut mapped = Vec::with_capacity(count);
+    for _ in 0..count.div_ceil(8) {
+        let byte = r.read_u8()?;
+        for bit in 0..8 {
+            if mapped.len() < count {
+                mapped.push(byte & (1 << bit) != 0);
+            }
+        }
+    }
+    Ok(mapped)
+}
+
+// ---------------------------------------------------------------------------
 // ConveyorBelt serialization
 // ---------------------------------------------------------------------------
 
@@ -1009,6 +1045,9 @@ fn save_game_doomrs(gs: &GameState, level_name: [u8; 8], skill: u8, description:
     for cb in &gs.movers.conveyors {
         write_conveyor_belt(&mut w, cb);
     }
+
+    // --- Automap mapped lines (one bit per linedef) ---
+    write_mapped_lines(&mut w, &gs.mapped_lines);
 
     // --- Mobjs ---
     w.write_u32(gs.mobjslab.len() as u32);
@@ -1206,6 +1245,9 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
         conveyors.push(read_conveyor_belt(&mut r)?);
     }
 
+    // --- Automap mapped lines ---
+    let mapped_lines = read_mapped_lines(&mut r)?;
+
     // --- Mobjs ---
     let mobj_count = r.read_u32()? as usize;
 
@@ -1280,6 +1322,7 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     state.movers.lifts = lifts;
     state.movers.scrolling_walls = scrolling_walls;
     state.movers.conveyors = conveyors;
+    state.mapped_lines = mapped_lines;
     state.exit_request = exit_request;
     state.stats.level_time = level_time;
 
@@ -1425,6 +1468,31 @@ mod tests {
         data[4] = 0xFF;
         let result = load_game_doomrs(&data);
         assert_eq!(result.expect_err("Must be an error"), SaveError::BadVersion);
+    }
+
+    #[test]
+    fn mapped_lines_round_trip() {
+        let mut gs = test_game_state();
+        gs.map_lines([0, 7, 8, 12], 13);
+        let data = save_game(&gs, &test_level_name(), 2, "map");
+        let loaded = load_game(&data).expect("load");
+        assert_eq!(loaded.state.mapped_lines, gs.mapped_lines);
+        assert_eq!(loaded.state.mapped_lines.len(), 13);
+
+        // No mapped lines at all is an empty list.
+        let empty = save_game(&test_game_state(), &test_level_name(), 2, "none");
+        let loaded = load_game(&empty).expect("load");
+        assert!(loaded.state.mapped_lines.is_empty());
+    }
+
+    #[test]
+    fn mapped_lines_longer_than_the_data_is_truncated() {
+        let mut w = WriteCursor::new(8);
+        w.write_u32(1000);
+        w.write_u8(0xFF);
+        let bytes = w.into_bytes();
+        let mut r = ReadCursor::new(&bytes);
+        assert_eq!(read_mapped_lines(&mut r), Err(SaveError::Truncated));
     }
 
     #[test]

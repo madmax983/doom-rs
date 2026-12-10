@@ -318,6 +318,13 @@ impl GamePhaseController {
         self.mission = mission;
     }
 
+    /// The IWAD's game as set by [`Self::set_mission`] (`Doom` for every
+    /// Doom 1 IWAD).
+    #[must_use]
+    pub const fn mission(&self) -> FinaleMission {
+        self.mission
+    }
+
     /// The finale mission for the current map.
     const fn finale_mission(&self) -> FinaleMission {
         if !self.current_map.is_doom2() {

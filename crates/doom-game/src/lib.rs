@@ -72,11 +72,7 @@ pub mod director;
 pub use director::*;
 
 pub use actions::{Action, dispatch_action, p_move, p_new_chase_dir};
-pub use automap::{
-    AutomapCanvas, AutomapState, TestCanvas, ThingCategory, classify_thing, draw_automap_full,
-    draw_grid, draw_line, draw_thing_marker, init_seen_lines, line_color, mark_lines_seen,
-    mark_subsector_lines_seen, thing_marker_color, world_to_screen,
-};
+pub use automap::{AmKey, AmResponse, AutomapState};
 pub use cheats::{CheatEvent, CheatId, CheatState};
 pub use combat::{MELEERANGE, MISSILERANGE, damage_mobj, p_line_attack, p_radius_attack};
 pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
