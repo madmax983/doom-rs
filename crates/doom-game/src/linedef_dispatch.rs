@@ -63,14 +63,14 @@ pub const fn classify_trigger(special: u16) -> Option<TriggerType> {
         | 92 | 93 | 94 | 95 | 96 | 97 | 98 | 105 | 106 | 107 | 120 | 126 => Some(WalkRepeat),
 
         // --- S1: Switch once ---
-        7 | 9 | 11 | 14 | 15 | 18 | 20 | 21 | 23 | 29 | 49 | 51 | 55 | 71 | 99 | 101 | 102
-        | 103 | 112 | 113 | 114 | 115 | 116 | 122 | 127 | 131 | 132 | 133 | 135 | 137 | 140 => {
+        7 | 9 | 11 | 14 | 15 | 18 | 20 | 21 | 23 | 29 | 49 | 51 | 55 | 71 | 101 | 102 | 103
+        | 112 | 113 | 114 | 115 | 116 | 122 | 127 | 131 | 132 | 133 | 135 | 137 | 140 => {
             Some(SwitchOnce)
         }
 
         // --- SR: Switch repeat ---
-        42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 78 | 111 | 117
-        | 118 | 123 | 134 | 136 | 138 => Some(SwitchRepeat),
+        42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 78 | 99 | 111
+        | 117 | 118 | 123 | 134 | 136 | 138 => Some(SwitchRepeat),
 
         // --- DR: Door use repeat (special category, treated as SwitchRepeat) ---
         1 | 26 | 27 | 28 => Some(SwitchRepeat),
@@ -128,6 +128,12 @@ pub enum LinedefEffect {
     DoorLockedRedOpen,
     /// Yellow-key locked door (open stay).
     DoorLockedYellowOpen,
+    /// Blue-key switched door, blazing open stay (99, 133).
+    DoorLockedBlueBlazeOpen,
+    /// Red-key switched door, blazing open stay (134, 135).
+    DoorLockedRedBlazeOpen,
+    /// Yellow-key switched door, blazing open stay (136, 137).
+    DoorLockedYellowBlazeOpen,
 
     // Floors
     /// Lower floor to lowest adjacent floor.
@@ -231,9 +237,13 @@ pub const fn linedef_effect(special: u16) -> Option<LinedefEffect> {
         26 => Some(DoorLockedBlue),
         27 => Some(DoorLockedYellow),
         28 => Some(DoorLockedRed),
-        32 | 99 | 133 => Some(DoorLockedBlueOpen),
-        33 | 134 | 135 => Some(DoorLockedRedOpen),
-        34 | 136 | 137 => Some(DoorLockedYellowOpen),
+        32 => Some(DoorLockedBlueOpen),
+        33 => Some(DoorLockedRedOpen),
+        34 => Some(DoorLockedYellowOpen),
+        // Vanilla `EV_DoLockedDoor(line, blazeOpen, thing)`.
+        99 | 133 => Some(DoorLockedBlueBlazeOpen),
+        134 | 135 => Some(DoorLockedRedBlazeOpen),
+        136 | 137 => Some(DoorLockedYellowBlazeOpen),
 
         // Floors
         5 | 24 | 64 | 91 | 101 => Some(FloorRaiseToLowestCeiling),
@@ -366,8 +376,15 @@ fn dispatch_effect(
         | DoorBlazeClose => dispatch_doors(gs, level, linedef_index, tag, effect),
 
         // --- Locked doors ---
-        DoorLockedBlue | DoorLockedRed | DoorLockedYellow | DoorLockedBlueOpen
-        | DoorLockedRedOpen | DoorLockedYellowOpen => {
+        DoorLockedBlue
+        | DoorLockedRed
+        | DoorLockedYellow
+        | DoorLockedBlueOpen
+        | DoorLockedRedOpen
+        | DoorLockedYellowOpen
+        | DoorLockedBlueBlazeOpen
+        | DoorLockedRedBlazeOpen
+        | DoorLockedYellowBlazeOpen => {
             dispatch_locked_doors(gs, level, linedef_index, tag, effect, activator)
         }
 
@@ -554,6 +571,34 @@ fn check_locked_door_keys(
     has_key
 }
 
+/// The key colour, door behaviour and speed of a locked-door effect, or
+/// `None` for any other effect.
+///
+/// Manual locked doors (26-28 raise, 32-34 open-stay) run at normal speed;
+/// the switched ones (99, 133-137: vanilla `EV_DoLockedDoor(line,
+/// blazeOpen, thing)`) open at blazing speed and stay open.
+#[must_use]
+pub const fn locked_door_spec(
+    effect: LinedefEffect,
+) -> Option<(LockedDoorColor, DoorBehavior, DoorSpeed)> {
+    use DoorBehavior::{OpenStay, OpenWaitClose};
+    use DoorSpeed::{Blazing, Normal};
+    use LinedefEffect::*;
+    use LockedDoorColor::{Blue, Red, Yellow};
+    Some(match effect {
+        DoorLockedBlue => (Blue, OpenWaitClose, Normal),
+        DoorLockedRed => (Red, OpenWaitClose, Normal),
+        DoorLockedYellow => (Yellow, OpenWaitClose, Normal),
+        DoorLockedBlueOpen => (Blue, OpenStay, Normal),
+        DoorLockedRedOpen => (Red, OpenStay, Normal),
+        DoorLockedYellowOpen => (Yellow, OpenStay, Normal),
+        DoorLockedBlueBlazeOpen => (Blue, OpenStay, Blazing),
+        DoorLockedRedBlazeOpen => (Red, OpenStay, Blazing),
+        DoorLockedYellowBlazeOpen => (Yellow, OpenStay, Blazing),
+        _ => return None,
+    })
+}
+
 fn dispatch_locked_doors(
     gs: &mut GameState,
     level: &Level,
@@ -562,96 +607,14 @@ fn dispatch_locked_doors(
     effect: LinedefEffect,
     activator: MobjHandle,
 ) -> bool {
-    use LinedefEffect::*;
-    match effect {
-        DoorLockedBlue => {
-            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Blue) {
-                return false;
-            }
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenWaitClose,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorLockedRed => {
-            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Red) {
-                return false;
-            }
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenWaitClose,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorLockedYellow => {
-            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Yellow)
-            {
-                return false;
-            }
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenWaitClose,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorLockedBlueOpen => {
-            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Blue) {
-                return false;
-            }
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenStay,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorLockedRedOpen => {
-            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Red) {
-                return false;
-            }
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenStay,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorLockedYellowOpen => {
-            if !check_locked_door_keys(gs, level, linedef_index, activator, LockedDoorColor::Yellow)
-            {
-                return false;
-            }
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenStay,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        _ => false,
+    let Some((color, behavior, speed)) = locked_door_spec(effect) else {
+        return false;
+    };
+    if !check_locked_door_keys(gs, level, linedef_index, activator, color) {
+        return false;
     }
+    door_by_tag_or_back(gs, level, linedef_index, tag, behavior, speed);
+    true
 }
 
 fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: LinedefEffect) -> bool {
