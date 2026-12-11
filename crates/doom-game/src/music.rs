@@ -5,6 +5,8 @@
 //! Names are the bare lowercase names vanilla keeps (`"e1m1"`, `"runnin"`);
 //! the lump is `"d_%s"` of `DEH_String(name)`, see [`lump_name`].
 
+use crate::prelude::*;
+
 /// `S_music[]` in vanilla order. Index 0 is `mus_None`.
 pub const MUSIC_NAMES: [&str; NUM_MUSIC] = [
     "", "e1m1", "e1m2", "e1m3", "e1m4", "e1m5", "e1m6", "e1m7", "e1m8", "e1m9", "e2m1", "e2m2",

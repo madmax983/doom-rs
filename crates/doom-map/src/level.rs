@@ -24,6 +24,7 @@ use crate::lumps::{
     Blockmap, Linedef, LumpParseError, Node, Reject, SIDEDEF_NONE, Sector, Seg, Sidedef, Ssector,
     Thing, Vertex,
 };
+use crate::prelude::*;
 use crate::udmf::{UdmfError, UdmfMap};
 use doom_types::Fixed16_16;
 use doom_wad::{MapLumpGroup, WadFile, WadStack};
@@ -579,6 +580,7 @@ impl Level {
     /// let level = Level::from_wad(&wad, "E1M1").unwrap();
     /// level.print_stats();
     /// ```
+    #[cfg(feature = "std")]
     pub fn print_stats(&self) {
         let bsp = self.bsp();
         println!(
@@ -1162,6 +1164,7 @@ thing { x = 0; y = 0; angle = 0; type = 1; special = 80; arg0str = "lift_down"; 
         ));
     }
 
+    #[cfg(feature = "std")]
     #[test]
     fn level_stats_smoke() {
         let wad_bytes = build_minimal_wad_bytes();

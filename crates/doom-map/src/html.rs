@@ -4,6 +4,7 @@
 //! self-contained HTML dashboard for a Doom level, embedding the SVG layout and
 //! summarizing geometry and entity metrics.
 
+use crate::prelude::*;
 use crate::{Level, export_map_to_svg};
 
 /// Exports a `Level` to a self-contained HTML report.

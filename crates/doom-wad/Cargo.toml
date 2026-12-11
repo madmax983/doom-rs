@@ -3,6 +3,11 @@ name    = "doom-wad"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["std"]
+# Link std. Off for no_std (core + alloc) builds.
+std = ["thiserror/std"]
+
 [dependencies]
 bytemuck   = { workspace = true }
 thiserror  = { workspace = true }

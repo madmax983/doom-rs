@@ -19,6 +19,7 @@
 //! lump is missing the cache falls back to 34 identity rows so rendering
 //! still works (everything will appear full-bright).
 
+use crate::prelude::*;
 use doom_types::CompatibilityProfile;
 use doom_wad::{WadFile, WadStack};
 

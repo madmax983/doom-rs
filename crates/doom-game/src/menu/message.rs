@@ -6,6 +6,8 @@
 //! `n`, space or Escape; the rest go away on any key. Either way the menu
 //! closes afterwards, as in vanilla `M_Responder`.
 
+use crate::prelude::*;
+
 /// `PRESSKEY`.
 pub const PRESS_KEY: &str = "press a key.";
 /// `PRESSYN`.

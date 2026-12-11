@@ -11,9 +11,16 @@
 //! - [`recorder`] — [`DemoRecorder`]: accumulates tics and writes an LMP file
 //! - [`player`] — [`DemoPlayer`]: parses an LMP file and replays tics
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+// `alloc` is always linked; without `std` its macros come in by `macro_use`.
+#[cfg_attr(not(any(feature = "std", test)), macro_use)]
+extern crate alloc;
+
 pub mod csv;
 pub mod header;
 pub mod player;
+mod prelude;
 pub mod recorder;
 pub mod ticcmd;
 

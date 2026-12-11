@@ -7,6 +7,12 @@
 
 use doom_map::Level;
 use doom_types::Fixed16_16;
+// Without std, float methods (`floor`, `sin`, ...) come from libm through
+// `num_traits::Float`. Unused whenever any crate in the build links std, since
+// std's inherent float methods then take precedence.
+#[cfg(not(any(feature = "std", test)))]
+#[allow(unused_imports)]
+use num_traits::Float as _;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -1477,8 +1483,8 @@ mod tests {
         let level = make_test_level(verts, lds, sds, secs, (0, 0), (1, 1), cells);
 
         // Ray from (0, 0) going at 45 degrees (northeast).
-        let cos45 = std::f32::consts::FRAC_1_SQRT_2;
-        let sin45 = std::f32::consts::FRAC_1_SQRT_2;
+        let cos45 = core::f32::consts::FRAC_1_SQRT_2;
+        let sin45 = core::f32::consts::FRAC_1_SQRT_2;
         let result = trace_ray(&level, 0, 0, cos45, sin45, 200.0, ActorCheck::Ignore);
         match &result.hit {
             TraceHit::Wall { linedef_index, .. } => {

@@ -155,7 +155,7 @@ mod tests {
         }
         for _ in 0..w {
             out.extend_from_slice(&[0, h, 0]);
-            out.extend(std::iter::repeat_n(color, usize::from(h)));
+            out.extend(core::iter::repeat_n(color, usize::from(h)));
             out.extend_from_slice(&[0, 0xFF]);
         }
         out

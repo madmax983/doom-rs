@@ -6,6 +6,7 @@
 //! ultra-minimalistic previews without an external SVG viewer.
 
 use crate::Level;
+use crate::prelude::*;
 
 /// Rasterizes a `Level` to an ASCII art string.
 ///

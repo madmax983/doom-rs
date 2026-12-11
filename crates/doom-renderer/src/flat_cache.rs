@@ -9,10 +9,11 @@
 //! let texels: &[u8; 4096] = cache.get(b"FLOOR4_8");
 //! ```
 
+use crate::prelude::*;
 use doom_types::CompatibilityProfile;
 use doom_types::limits::FLAT_SIZE;
 use doom_wad::{LumpDef, WadFile, WadStack};
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use doom_wad::lump::LumpName;
 
@@ -164,7 +165,7 @@ impl FlatCache {
         let key = LumpName::from_raw(clean_name);
         self.flats
             .get(&key)
-            .map_or(&self.default_flat, std::convert::AsRef::as_ref)
+            .map_or(&self.default_flat, core::convert::AsRef::as_ref)
     }
 
     /// Number of flats successfully loaded.
@@ -267,8 +268,8 @@ mod tests {
         // Same name as uppercase bytes with null terminator.
         let b = cache.get(b"FLOOR4_8");
         assert_eq!(
-            std::ptr::from_ref(a),
-            std::ptr::from_ref(b),
+            core::ptr::from_ref(a),
+            core::ptr::from_ref(b),
             "same name should return same pointer"
         );
     }

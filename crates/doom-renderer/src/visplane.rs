@@ -4,6 +4,8 @@
 //! visplanes. Each visplane stores per-column top/bottom bounds and can be
 //! converted into horizontal draw spans for `R_DrawSpan`-style rasterization.
 
+use crate::prelude::*;
+
 const SCREEN_W: usize = 320;
 const UNUSED: i16 = -1;
 

@@ -11,6 +11,12 @@
 //! - `player.ammo[i] ≤ MAX_AMMO[i]` for all i.
 //! - Dead actors (`health ≤ 0`) never transition to attack states (batch 2).
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+// `alloc` is always linked; without `std` its macros come in by `macro_use`.
+#[cfg_attr(not(any(feature = "std", test)), macro_use)]
+extern crate alloc;
+
 pub mod actions;
 pub mod automap;
 pub mod boss_brain;
@@ -35,6 +41,7 @@ pub mod phase;
 pub mod pickups;
 pub mod player;
 pub mod player_view;
+mod prelude;
 pub mod projectile;
 // Verus RNG proofs (only processed by verus, not rustc).
 #[allow(unexpected_cfgs)]
@@ -100,6 +107,7 @@ pub use pickups::{
 pub use player::PlayerState;
 pub use projectile::{ProjectileInfo, p_spawn_missile, p_spawn_player_missile, projectile_info};
 pub use random::{DoomRng, RNG_TABLE};
+#[cfg(feature = "std")]
 pub use random::{RngTraceEntry, rng_trace_enable, rng_trace_set_leveltime, rng_trace_take};
 pub use random::{p_damage_with_variance, p_missile_angle_spread, p_random_chance, randomize_tics};
 pub use savegame::{

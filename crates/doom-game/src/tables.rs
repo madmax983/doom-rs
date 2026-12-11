@@ -11,9 +11,12 @@
 //! [`clip_ammo`], [`misc`] and [`deh_string`]. Without an install they return
 //! the vanilla tables unchanged.
 
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use crate::prelude::*;
+use alloc::borrow::Cow;
+use alloc::collections::BTreeMap;
+// `OnceBox` rather than `std::sync::OnceLock` so this builds without std: a
+// lock-free set-once cell (a racing second `set` fails, as `install` wants).
+use once_cell::race::OnceBox;
 
 use crate::cheats::{CHEAT_COUNT, CheatId};
 use crate::mobj::{MobjStateEntry, StateNum};
@@ -362,7 +365,7 @@ pub enum TablesError {
     },
 }
 
-static INSTALLED: OnceLock<InfoTables> = OnceLock::new();
+static INSTALLED: OnceBox<InfoTables> = OnceBox::new();
 
 /// Install the live info tables. Call once at startup, before the first tic.
 ///
@@ -373,7 +376,7 @@ static INSTALLED: OnceLock<InfoTables> = OnceLock::new();
 pub fn install(tables: InfoTables) -> Result<(), TablesError> {
     tables.validate()?;
     INSTALLED
-        .set(tables)
+        .set(Box::new(tables))
         .map_err(|_| TablesError::AlreadyInstalled)
 }
 

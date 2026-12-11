@@ -1030,7 +1030,7 @@ pub fn p_new_chase_dir(gs: &mut GameState, handle: MobjHandle, level: Option<&Le
     let mut dd1 = d1;
     let mut dd2 = d2;
     if gs.p_random() > 200 || deltay.abs() > deltax.abs() {
-        std::mem::swap(&mut dd1, &mut dd2);
+        core::mem::swap(&mut dd1, &mut dd2);
     }
     if dd1 == turnaround {
         dd1 = DI_NODIR;

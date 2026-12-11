@@ -23,7 +23,8 @@
 //!
 //! Pixels not covered by any post are transparent (`None`).
 
-use std::collections::HashMap;
+use crate::prelude::*;
+use hashbrown::HashMap;
 
 use doom_types::CompatibilityProfile;
 use doom_wad::{LumpDef, WadFile, WadStack};
@@ -328,11 +329,16 @@ pub fn compute_sprite_rotation(
     let dx = f64::from((thing_x - viewer_x).to_int());
     let dy = f64::from((thing_y - viewer_y).to_int());
     let angle_rad = dy.atan2(dx); // standard math angle (CCW from +X)
+    // Wrap into 0..2*PI. atan2 is already within -PI..=PI, so this is exactly
+    // `rem_euclid(TAU)`, which core has no float version of.
+    let angle_rad = if angle_rad < 0.0 {
+        angle_rad + core::f64::consts::TAU
+    } else {
+        angle_rad
+    };
     // Convert radians to BAM (0..2^32 maps to 0..2*PI).
-    let angle_to_viewer_bam = doom_types::Bam(
-        (angle_rad.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU
-            * (f64::from(u32::MAX) + 1.0)) as u32,
-    );
+    let angle_to_viewer_bam =
+        doom_types::Bam((angle_rad / core::f64::consts::TAU * (f64::from(u32::MAX) + 1.0)) as u32);
 
     // Doom's R_ProjectSprite offset: (ANG45/2)*9 = 0x1000_0000 * 9 = 0x9000_0000.
     // This bias rotates the quantisation bins so that sector 0 aligns with
@@ -884,7 +890,7 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
     fixed_colormap: Option<&[u8; 256]>,
 ) where
     I: IntoIterator<Item = T>,
-    T: std::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
+    T: alloc::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
 {
     let view_z = eye_z_over_sector_floor(level, player_x, player_y);
     render_actors_in_view(
@@ -943,12 +949,12 @@ pub fn render_actors_in_view<'a, I, T>(
     view: &doom_types::ViewWindow,
 ) where
     I: IntoIterator<Item = T>,
-    T: std::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
+    T: alloc::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
 {
     use doom_game::states::sprite_names;
 
     let angle_rad =
-        (player_angle.0 as f32) * (std::f32::consts::PI * 2.0 / (u32::MAX as f32 + 1.0));
+        (player_angle.0 as f32) * (core::f32::consts::PI * 2.0 / (u32::MAX as f32 + 1.0));
     let cos_a = angle_rad.cos();
     let sin_a = angle_rad.sin();
     let px = player_x.raw() as f32 / 65536.0;
@@ -1000,7 +1006,7 @@ pub fn render_actors_in_view<'a, I, T>(
     visible.sort_by(|a, b| {
         b.depth()
             .partial_cmp(&a.depth())
-            .unwrap_or(std::cmp::Ordering::Equal)
+            .unwrap_or(core::cmp::Ordering::Equal)
     });
 
     let mut fuzz_pos: usize = 0;
@@ -1009,7 +1015,7 @@ pub fn render_actors_in_view<'a, I, T>(
         let (vx, actor) = match entry {
             VisibleElement::Actor(vx, actor) => (vx, actor),
             VisibleElement::Masked(column) => {
-                crate::render::draw_masked_columns(fb, std::slice::from_ref(column));
+                crate::render::draw_masked_columns(fb, core::slice::from_ref(column));
                 continue;
             }
         };
@@ -1259,7 +1265,7 @@ fn render_things_impl(
     // Convert player angle (32-bit BAM) to radians.
     // BAM: 0x0000_0000 = 0, 0x4000_0000 = 90, 0x8000_0000 = 180, etc.
     let angle_rad =
-        (player_angle.0 as f32) * (std::f32::consts::PI * 2.0 / (u32::MAX as f32 + 1.0));
+        (player_angle.0 as f32) * (core::f32::consts::PI * 2.0 / (u32::MAX as f32 + 1.0));
     let cos_a = angle_rad.cos();
     let sin_a = angle_rad.sin();
 
@@ -1293,7 +1299,7 @@ fn render_things_impl(
         .collect();
 
     // Painter's algorithm: draw farthest things first so nearer ones overdraw.
-    visible.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    visible.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(core::cmp::Ordering::Equal));
 
     // ---------- Render each visible thing ------------------------------------
     for (vx, thing) in visible {
@@ -2313,7 +2319,7 @@ mod tests {
 
         // Manually replicate the projection math for a forward thing.
         let angle_rad =
-            (player_angle.0 as f32) * (std::f32::consts::PI * 2.0 / (u32::MAX as f32 + 1.0));
+            (player_angle.0 as f32) * (core::f32::consts::PI * 2.0 / (u32::MAX as f32 + 1.0));
         let cos_a = angle_rad.cos();
         let sin_a = angle_rad.sin();
 

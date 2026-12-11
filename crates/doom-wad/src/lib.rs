@@ -8,7 +8,13 @@
 //! - [`WadStack`] — IWAD + PWADs with override-resolution semantics
 //! - [`LumpDef`] — a validated lump descriptor (offset, size, name)
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+// `alloc` is always linked, for `Vec` and `String` without std.
+extern crate alloc;
+
 pub mod lump;
+mod prelude;
 pub mod stack;
 pub mod wad;
 

@@ -4,6 +4,7 @@
 //! consists of a 13-byte header, followed by 4 bytes per player per tic,
 //! terminated by a `0x80` sentinel byte.
 
+use crate::prelude::*;
 use doom_types::TicCmd;
 
 use crate::header::{LMP_TERMINATOR, LmpHeader};
@@ -114,7 +115,8 @@ impl DemoRecorder {
     ///
     /// This never fails; the `Result` wrapper exists only for backward
     /// compatibility.
-    pub fn to_bytes(&self) -> Result<Vec<u8>, std::io::Error> {
+    #[must_use = "the serialized demo is the only result"]
+    pub fn to_bytes(&self) -> Result<Vec<u8>, core::convert::Infallible> {
         Ok(self.to_lmp())
     }
 }

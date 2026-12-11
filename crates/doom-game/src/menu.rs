@@ -4,6 +4,8 @@
 //! selection, Load/Save game, and Options.  `TitleScreen` manages the
 //! title-screen demo cycle (TITLEPIC -> Demo -> CREDIT -> Demo -> ...).
 
+use crate::prelude::*;
+
 pub mod message;
 
 pub use message::{MenuKey, MenuMessage, MessageRoutine, SHAREWARE_EPISODE_MESSAGE};

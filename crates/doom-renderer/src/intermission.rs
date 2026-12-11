@@ -5,6 +5,7 @@
 //! classic Doom intermission flow.
 
 use crate::framebuffer::Framebuffer;
+use crate::prelude::*;
 use crate::statusbar::{DIGIT_W, LETTER_W, draw_digit, draw_text};
 use doom_game::IntermissionStats;
 

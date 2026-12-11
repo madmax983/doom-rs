@@ -2,7 +2,7 @@
 
 use doom_map::analyzer::MapAnalyzer;
 use doom_map::graph::SectorGraph;
-use std::collections::{HashMap, HashSet};
+use hashbrown::{HashMap, HashSet};
 
 #[test]
 fn havoc_test_analyzer_does_not_panic_on_unconnected_neighbors() {

@@ -29,6 +29,7 @@
 //!     mo->momy += FixedMul(move, finesine[angle >> ANGLETOFINESHIFT]);
 //! ```
 
+use crate::prelude::*;
 use doom_map::Level;
 use doom_types::mobj_kind::MobjKind;
 use doom_types::{ANG90, Bam, Fixed16_16, TicCmd, bt};
@@ -3499,7 +3500,7 @@ mod tests {
 
     #[test]
     fn ticcmd_size_is_8_bytes() {
-        assert_eq!(std::mem::size_of::<TicCmd>(), 8);
+        assert_eq!(core::mem::size_of::<TicCmd>(), 8);
     }
 
     #[test]

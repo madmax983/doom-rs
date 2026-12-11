@@ -4,6 +4,7 @@
 //! RGB conversion happens at blit time in `doom-tui`, never during rendering.
 //! This keeps the game sim and renderer free of any color-space concerns.
 
+use crate::prelude::*;
 use crate::texture_compose::PatchImage;
 use doom_types::limits::{FB_HEIGHT, FB_SIZE, FB_WIDTH};
 
