@@ -1,8 +1,11 @@
 # CI pipeline: fmt -> clippy -> test / feature matrix / coverage, plus the
 # Verus proofs (independent of the rest, so they start straight away).
 #
-# Every job is a thin wrapper around `cargo xtask <task>` (xtask/src/main.rs),
-# so the same gates run locally with `cargo xtask ci`.
+# Every job is checkout + toolchain + cache + one `cargo xtask <task>
+# --install` (xtask/src/main.rs). `--install` provisions what the task needs
+# (ALSA headers, rustup components, pinned cargo plugins, the pinned Verus
+# release), so there is no build logic here: `cargo xtask ci --install` runs
+# the same pipeline locally.
 name: CI
 
 on:
@@ -30,9 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: cargo xtask fmt
+      - run: cargo xtask fmt --install
 
   verify:
     name: verus (formal proofs)
@@ -41,8 +42,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       # The pinned release (xtask/verus-release.txt) unpacks into
-      # target/verus/<release>; bumping the pin busts the cache. The rustup
-      # toolchain Verus links against is installed by the xtask each run.
+      # target/verus/<release>; bumping the pin busts the cache.
       - uses: actions/cache@v4
         with:
           path: target/verus
@@ -55,13 +55,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install system deps (ALSA for cpal)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask clippy
+      - run: cargo xtask clippy --install
 
   test:
     name: test (all features)
@@ -69,11 +65,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install system deps (ALSA for cpal)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask test
+      - run: cargo xtask test --install
 
   features:
     name: feature matrix (cargo-hack)
@@ -81,16 +75,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install system deps (ALSA for cpal)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-hack
+      # Also caches ~/.cargo/bin, so the pinned cargo-hack builds once.
       - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask features
+      - run: cargo xtask features --install
 
   coverage:
     name: coverage (llvm-cov, line floor)
@@ -98,24 +86,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Install system deps (ALSA for cpal)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-llvm-cov
+      # Also caches ~/.cargo/bin, so the pinned cargo-llvm-cov builds once.
       - uses: Swatinem/rust-cache@v2
-      - run: cargo xtask coverage --lcov
-      - name: Coverage summary
-        if: always()
-        run: |
-          {
-            echo '```'
-            cargo llvm-cov report --summary-only
-            echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # Writes target/lcov.info and the summary table on the run page.
+      - run: cargo xtask coverage --lcov --install
       - uses: actions/upload-artifact@v4
         if: always()
         with:

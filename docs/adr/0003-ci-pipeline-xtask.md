@@ -16,8 +16,10 @@ features (`loom`, `window`, `style_meter`, `telemetry`, `director`,
 1. **Gates live in Rust, in `xtask/`.** `cargo xtask <task>` (alias in
    `.cargo/config.toml`) runs each gate through the
    [`smop`](https://crates.io/crates/smop) `sh` module. GitHub Actions only
-   installs toolchains and calls the xtask, so a green `cargo xtask ci`
-   locally means a green pipeline.
+   checks out, bootstraps stable Rust, restores caches and calls
+   `cargo xtask <task> --install`, so a green `cargo xtask ci --install`
+   locally means a green pipeline. (Amended 2026-12-11: `--install` moved
+   the last shell steps into xtask, see item 7.)
 
 2. **Pipeline order:** `fmt -> clippy -> {test, features, coverage}`.
 
@@ -56,13 +58,29 @@ features (`loom`, `window`, `style_meter`, `telemetry`, `director`,
    runs it last. Before this job, proofs were only checked by hand, and two
    doom-game lemmas (from M10 and M11) had in fact never verified.
 
+7. **Provisioning in xtask (added 2026-12-11):** every task takes
+   `--install` (`xtask/src/setup.rs`), which installs only what is missing:
+   ALSA dev headers via `apt-get` (with `sudo` unless root), rustup
+   components (`rustfmt`, `clippy`, `llvm-tools-preview`), and `cargo
+   install --locked` of `cargo-hack` / `cargo-llvm-cov` at versions pinned in
+   `setup::PLUGINS` (a plugin already on `PATH` is kept). `coverage --lcov`
+   appends the llvm-cov summary to `$GITHUB_STEP_SUMMARY` itself, even when
+   the floor fails. This replaced the workflow's apt step,
+   `taiki-e/install-action`, toolchain `components:` and the inline summary
+   script. What stays in YAML is what only Actions can do: checkout, the
+   toolchain bootstrap, caches (`Swatinem/rust-cache` also caches
+   `~/.cargo/bin`, so plugins build once) and the lcov artifact upload.
+
 ## Consequences
 
 - New clippy lints on a new stable toolchain can turn CI red without a code
   change; fix them (or allow them in `Cargo.toml` with a reason) as they land.
-- `cargo-hack` and `cargo-llvm-cov` are needed locally for `features` and
-  `coverage`; the xtask names any missing plugin and how to install it.
-- Linux builds need `libasound2-dev` and `pkg-config` (cpal/ALSA).
+- `cargo-hack` and `cargo-llvm-cov` are needed for `features` and
+  `coverage`; `--install` builds the pinned versions, and without it the
+  xtask names any missing plugin and how to install it. Bump the pins in
+  `xtask/src/setup.rs`.
+- Linux builds need `libasound2-dev` and `pkg-config` (cpal/ALSA);
+  `--install` handles that on apt-based hosts.
 - Bumping the Verus pin can break proofs (new vstd, new solver); bump it in
   its own PR and fix the proofs there.
 

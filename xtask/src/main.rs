@@ -12,10 +12,17 @@
 //! cargo xtask features             cargo-hack feature matrix (clippy + tests)
 //! cargo xtask coverage [--fail-under PCT] [--lcov]
 //!                                  llvm-cov line coverage with a floor
-//! cargo xtask verify [--install]  Verus proofs (--install fetches the pinned
-//!                                  release into target/verus first)
+//! cargo xtask verify               Verus proofs
 //! cargo xtask ci                   all of the above, in pipeline order
 //! ```
+//!
+//! Every task also takes `--install`, which first provisions what it needs
+//! (ALSA headers, rustup components, pinned cargo plugins, the pinned Verus
+//! release; see [`setup`] and [`verus`]). CI runs `cargo xtask <task>
+//! --install`, so the workflow holds no build logic of its own.
+//!
+//! `coverage --lcov` also appends a summary table to `$GITHUB_STEP_SUMMARY`
+//! when that is set (GitHub Actions sets it), even when the floor fails.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -23,7 +30,10 @@ use std::process::ExitCode;
 use smop::anyhow::{anyhow, bail};
 use smop::{Context, Result, path, sh};
 
+mod setup;
 mod verus;
+
+use setup::Needs;
 
 /// Minimum workspace line coverage (percent) the `coverage` gate enforces.
 ///
@@ -48,9 +58,16 @@ enum Task {
     /// cargo-llvm-cov line coverage, failing below `fail_under` percent.
     Coverage { fail_under: u8, lcov: bool },
     /// Verus over every `crates/*/src/proofs.rs` (see [`verus`]).
-    Verify { install: bool },
+    Verify,
     /// Every gate in pipeline order.
     Ci,
+}
+
+/// A parsed command line: the task, and whether to `--install` its needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Invocation {
+    task: Task,
+    install: bool,
 }
 
 /// One cargo invocation in a task's plan.
@@ -79,7 +96,7 @@ impl Step {
 }
 
 const USAGE: &str = "usage: cargo xtask <fmt [--fix] | clippy | test | features | \
-                     coverage [--fail-under PCT] [--lcov] | verify [--install] | ci>";
+                     coverage [--fail-under PCT] [--lcov] | verify | ci> [--install]";
 
 fn main() -> ExitCode {
     match run() {
@@ -93,17 +110,103 @@ fn main() -> ExitCode {
 
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let task = parse_args(&args)?;
+    let Invocation { task, install } = parse_args(&args)?;
     let root = path::workspace_root()?;
 
+    if install {
+        setup::install(&needs(task))?;
+    }
     match task {
-        Task::Verify { install } => verus::verify(&root, install),
+        Task::Verify => verus::verify(&root, install),
         Task::Ci => {
             run_steps(&root, plan(Task::Ci))?;
+            write_coverage_summary(&root)?;
+            // `ci` is the whole pipeline, so it always fetches Verus.
             verus::verify(&root, true)
+        }
+        Task::Coverage { lcov, .. } => {
+            let gate = run_steps(&root, plan(task));
+            // Report even when the floor fails: that is when it matters.
+            if lcov {
+                write_coverage_summary(&root)?;
+            }
+            gate
         }
         _ => run_steps(&root, plan(task)),
     }
+}
+
+/// What `--install` provisions for a task.
+fn needs(task: Task) -> Needs {
+    let components = |c: &[&'static str]| c.to_vec();
+    match task {
+        Task::Fmt { .. } => Needs {
+            components: components(&["rustfmt"]),
+            ..Needs::default()
+        },
+        Task::Clippy => Needs {
+            alsa: true,
+            components: components(&["clippy"]),
+            ..Needs::default()
+        },
+        Task::Test => Needs {
+            alsa: true,
+            ..Needs::default()
+        },
+        Task::Features => Needs {
+            alsa: true,
+            components: components(&["clippy"]),
+            plugins: vec!["cargo-hack"],
+        },
+        Task::Coverage { .. } => Needs {
+            alsa: true,
+            components: components(&["llvm-tools-preview"]),
+            plugins: vec!["cargo-llvm-cov"],
+        },
+        // Verus brings its own toolchain (see `verus::verify`).
+        Task::Verify => Needs::default(),
+        Task::Ci => [
+            Task::Fmt { fix: false },
+            Task::Clippy,
+            Task::Test,
+            Task::Features,
+            Task::Coverage {
+                fail_under: COVERAGE_FLOOR,
+                lcov: true,
+            },
+        ]
+        .into_iter()
+        .map(needs)
+        .fold(Needs::default(), Needs::union),
+    }
+}
+
+/// Append the llvm-cov summary table to `$GITHUB_STEP_SUMMARY`, if set.
+///
+/// Locally (no variable) this does nothing: `coverage` without `--lcov`
+/// already prints the summary.
+fn write_coverage_summary(root: &Path) -> Result<()> {
+    let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") else {
+        return Ok(());
+    };
+    let report = sh::cargo()
+        .args(["llvm-cov", "report", "--summary-only"])
+        .dir(root)
+        .echo()
+        .output()?;
+    println!("{report}");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&summary)
+        .with_context(|| format!("cannot open {}", Path::new(&summary).display()))?;
+    std::io::Write::write_all(&mut file, step_summary(&report).as_bytes())
+        .context("writing the step summary")
+}
+
+/// The coverage report as a Markdown block for a GitHub step summary.
+fn step_summary(report: &str) -> String {
+    format!("### Coverage\n\n```\n{}\n```\n", report.trim_end())
 }
 
 /// Run a task's cargo steps in order, after checking its plugins exist.
@@ -116,10 +219,17 @@ fn run_steps(root: &Path, steps: Vec<Step>) -> Result<()> {
 }
 
 /// Parse the command line (without the program name) into a [`Task`].
-fn parse_args(args: &[String]) -> Result<Task> {
+fn parse_args(args: &[String]) -> Result<Invocation> {
     let mut it = args.iter().map(String::as_str);
     let name = it.next().ok_or_else(|| anyhow!("no task given\n{USAGE}"))?;
-    let rest: Vec<&str> = it.collect();
+    let mut rest: Vec<&str> = it.collect();
+    let before = rest.len();
+    rest.retain(|a| *a != "--install");
+    let install = match before - rest.len() {
+        0 => false,
+        1 => true,
+        _ => bail!("--install given more than once\n{USAGE}"),
+    };
 
     let task = match name {
         "fmt" => Task::Fmt {
@@ -129,21 +239,15 @@ fn parse_args(args: &[String]) -> Result<Task> {
         "test" => Task::Test,
         "features" => Task::Features,
         "coverage" => parse_coverage(&rest)?,
-        "verify" => Task::Verify {
-            install: take_flag(&rest, "--install")?,
-        },
+        "verify" => Task::Verify,
         "ci" => Task::Ci,
         "-h" | "--help" | "help" => bail!("{USAGE}"),
         other => bail!("unknown task {other:?}\n{USAGE}"),
     };
-    if !matches!(
-        task,
-        Task::Fmt { .. } | Task::Coverage { .. } | Task::Verify { .. }
-    ) && !rest.is_empty()
-    {
+    if !matches!(task, Task::Fmt { .. } | Task::Coverage { .. }) && !rest.is_empty() {
         bail!("task {name:?} takes no arguments, got {rest:?}\n{USAGE}");
     }
-    Ok(task)
+    Ok(Invocation { task, install })
 }
 
 /// `true` if `flag` is the only argument, `false` if there are none.
@@ -182,7 +286,7 @@ fn parse_coverage(rest: &[&str]) -> Result<Task> {
 /// runs it after these (see [`run`]).
 fn plan(task: Task) -> Vec<Step> {
     match task {
-        Task::Verify { .. } => Vec::new(),
+        Task::Verify => Vec::new(),
         Task::Fmt { fix: false } => vec![Step::cargo(&["fmt", "--all", "--check"])],
         Task::Fmt { fix: true } => vec![Step::cargo(&["fmt", "--all"])],
         Task::Clippy => vec![Step::cargo(&[
@@ -287,7 +391,7 @@ mod tests {
     }
 
     fn parse(list: &[&str]) -> Result<Task> {
-        parse_args(&args(list))
+        parse_args(&args(list)).map(|inv| inv.task)
     }
 
     #[test]
@@ -298,11 +402,7 @@ mod tests {
         assert_eq!(parse(&["test"]).unwrap(), Task::Test);
         assert_eq!(parse(&["features"]).unwrap(), Task::Features);
         assert_eq!(parse(&["ci"]).unwrap(), Task::Ci);
-        assert_eq!(parse(&["verify"]).unwrap(), Task::Verify { install: false });
-        assert_eq!(
-            parse(&["verify", "--install"]).unwrap(),
-            Task::Verify { install: true }
-        );
+        assert_eq!(parse(&["verify"]).unwrap(), Task::Verify);
         assert_eq!(
             parse(&["coverage"]).unwrap(),
             Task::Coverage {
@@ -331,6 +431,75 @@ mod tests {
         assert!(parse(&["coverage", "--html"]).is_err());
         assert!(parse(&["verify", "--fix"]).is_err());
         assert!(parse(&["verify", "--install", "--install"]).is_err());
+        assert!(parse(&["test", "--lcov", "--install"]).is_err());
+    }
+
+    #[test]
+    fn install_flag_works_on_every_task() {
+        for list in [
+            &["fmt", "--install"][..],
+            &["fmt", "--install", "--fix"],
+            &["clippy", "--install"],
+            &["test", "--install"],
+            &["features", "--install"],
+            &["coverage", "--lcov", "--install"],
+            &["verify", "--install"],
+            &["ci", "--install"],
+        ] {
+            let inv = parse_args(&args(list)).unwrap();
+            assert!(inv.install, "{list:?}");
+        }
+        assert_eq!(
+            parse_args(&args(&["fmt", "--install", "--fix"]))
+                .unwrap()
+                .task,
+            Task::Fmt { fix: true }
+        );
+        assert!(!parse_args(&args(&["clippy"])).unwrap().install);
+    }
+
+    #[test]
+    fn install_covers_every_plugin_a_task_runs() {
+        for task in [
+            Task::Fmt { fix: false },
+            Task::Clippy,
+            Task::Test,
+            Task::Features,
+            Task::Coverage {
+                fail_under: 87,
+                lcov: true,
+            },
+            Task::Verify,
+            Task::Ci,
+        ] {
+            let needs = needs(task);
+            for step in plan(task) {
+                if let Some(plugin) = step.plugin {
+                    assert!(needs.plugins.contains(&plugin), "{task:?} {plugin}");
+                    assert!(setup::pinned_version(plugin).is_some(), "{plugin}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ci_needs_everything() {
+        let all = needs(Task::Ci);
+        assert!(all.alsa);
+        for c in ["rustfmt", "clippy", "llvm-tools-preview"] {
+            assert!(all.components.contains(&c), "{c}");
+        }
+        assert_eq!(all.plugins, ["cargo-hack", "cargo-llvm-cov"]);
+        assert_eq!(needs(Task::Verify), Needs::default());
+    }
+
+    #[test]
+    fn step_summary_fences_the_report() {
+        let md = step_summary("Filename  Lines\nTOTAL  88.2%\n\n");
+        assert_eq!(
+            md,
+            "### Coverage\n\n```\nFilename  Lines\nTOTAL  88.2%\n```\n"
+        );
     }
 
     #[test]
@@ -385,7 +554,7 @@ mod tests {
 
     #[test]
     fn verify_has_no_cargo_steps() {
-        assert_eq!(plan(Task::Verify { install: true }), Vec::<Step>::new());
+        assert_eq!(plan(Task::Verify), Vec::<Step>::new());
     }
 
     #[test]
