@@ -16,6 +16,7 @@
 //! - `player_sector_index`: find which sector the player is standing in.
 
 use doom_map::{Level, SIDEDEF_NONE};
+use doom_types::sfx::SfxId;
 use doom_types::{FIXED_ONE, Fixed16_16};
 
 use crate::mobj::MobjHandle;
@@ -46,6 +47,12 @@ const DOOR_WAIT: i32 = 150;
 
 /// Door speed for blazing (fast) doors in map units per tic.
 const BLAZING_DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(8);
+
+/// Whether a door moving at `speed_abs` units per tic is a blazing door
+/// (vanilla `VDOORSPEED*4`), which uses the `bdopn`/`bdcls` sounds.
+fn is_blazing_speed(speed_abs: Fixed16_16) -> bool {
+    speed_abs >= BLAZING_DOOR_SPEED
+}
 
 /// Period for fast blinking lights (tics).
 const BLINK_FAST_PERIOD: i32 = 15;
@@ -837,16 +844,13 @@ fn change_sector_crush_corpses(gs: &mut GameState, level: &Level, sector_idx: us
 // tick_doors
 // ---------------------------------------------------------------------------
 
-/// Advance all active door/floor movers by one tic.
-///
-/// Call this once per tic from `tick()`.
 /// Compute a sector's sound origin: the center of the bounding box of all
 /// vertices referenced by linedefs that face the sector (vanilla's
 /// `sec->soundorg` equivalent).  Falls back to (0, 0) for a sector with no
 /// facing lines.
 ///
-/// Used as the emitter position for door/platform sounds.  Called only on
-/// mover state changes, never per tic.
+/// Used as the emitter position for mover sounds. Called only when a mover
+/// starts a sound (at most once every 8 tics for `stnmov`), never per tic.
 pub(crate) fn sector_sound_origin(level: &Level, sector_idx: usize) -> (Fixed16_16, Fixed16_16) {
     let (mut min_x, mut min_y) = (i32::MAX, i32::MAX);
     let (mut max_x, mut max_y) = (i32::MIN, i32::MIN);
@@ -904,10 +908,7 @@ pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
             door.speed = DOOR_SPEED; // positive = opening
             door.reopen_height = Fixed16_16::ZERO;
             door.reopen_countdown = -1;
-            let (ox, oy) = sector_sound_origin(level, sector_idx);
-            gs.sound
-                .sound_queue
-                .push(crate::state::SoundRequest::DoorOpen(false, ox, oy));
+            crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::DOROPN);
             // Fall through to movement logic.
         }
 
@@ -926,14 +927,12 @@ pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
                 door.target_height = sector.floor_height;
             }
             door.countdown = -1;
-            let (ox, oy) = sector_sound_origin(level, sector_idx);
-            gs.sound
-                .sound_queue
-                .push(crate::state::SoundRequest::DoorClose(
-                    speed_abs >= Fixed16_16::from_int(8),
-                    ox,
-                    oy,
-                ));
+            let sfx = if is_blazing_speed(speed_abs) {
+                SfxId::BDCLS
+            } else {
+                SfxId::DORCLS
+            };
+            crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
         }
 
         // ── Move toward target ──
@@ -982,6 +981,12 @@ pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
                 if speed < Fixed16_16::ZERO && reopen_height != Fixed16_16::ZERO {
                     door.reopen_countdown = CLOSE_WAIT_OPEN_DELAY;
                     return true;
+                }
+
+                // Vanilla T_VerticalDoor: a blazing door (blazeRaise /
+                // blazeClose) plays `sfx_bdcls` again as it shuts.
+                if speed < Fixed16_16::ZERO && is_blazing_speed(-speed) {
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::BDCLS);
                 }
 
                 return false;
@@ -1849,10 +1854,7 @@ pub fn ev_perpetual_platform(
             status: PlatformStatus::Down,
             tag,
         });
-        let (ox, oy) = sector_sound_origin(level, idx);
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::PlatformStart(ox, oy));
+        crate::mover_sound::start_sector_sound(gs, level, idx, SfxId::PSTART);
         count += 1;
     }
     count
@@ -1900,6 +1902,7 @@ pub fn tick_platforms(gs: &mut GameState, level: &mut Level) {
                     } else {
                         plat.status = PlatformStatus::Down;
                     }
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTART);
                 }
             }
             PlatformStatus::Down => {
@@ -1909,10 +1912,7 @@ pub fn tick_platforms(gs: &mut GameState, level: &mut Level) {
                 if new_floor <= plat.low_height {
                     plat.status = PlatformStatus::Waiting;
                     plat.wait_remaining = plat.wait_tics;
-                    let (ox, oy) = sector_sound_origin(level, sector_idx);
-                    gs.sound
-                        .sound_queue
-                        .push(crate::state::SoundRequest::PlatformStop(ox, oy));
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
                 }
             }
             PlatformStatus::Up => {
@@ -1922,10 +1922,7 @@ pub fn tick_platforms(gs: &mut GameState, level: &mut Level) {
                 if new_floor >= plat.high_height {
                     plat.status = PlatformStatus::Waiting;
                     plat.wait_remaining = plat.wait_tics;
-                    let (ox, oy) = sector_sound_origin(level, sector_idx);
-                    gs.sound
-                        .sound_queue
-                        .push(crate::state::SoundRequest::PlatformStop(ox, oy));
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
                 }
             }
         }
@@ -1973,6 +1970,7 @@ pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
         let remove_when_done = ceiling.remove_when_done;
         let normal_speed = ceiling.normal_speed;
         let ceiling_type = ceiling.ceiling_type;
+        let silent = ceiling.silent || crate::mover_sound::ceiling_is_silent(ceiling_type);
 
         if sector_idx >= level.sectors.len() {
             return false;
@@ -1981,6 +1979,9 @@ pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
         match direction {
             MoveDirection::Down => {
                 level.sectors[sector_idx].ceil_height -= speed;
+                if !silent {
+                    crate::mover_sound::plane_move_sound(gs, level, sector_idx);
+                }
                 let ceil = level.sectors[sector_idx].ceil_height;
                 let floor = level.sectors[sector_idx].floor_height;
 
@@ -2007,6 +2008,9 @@ pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
 
                 if ceil <= bottom {
                     level.sectors[sector_idx].ceil_height = bottom;
+                    if let Some(sfx) = crate::mover_sound::ceiling_stop_sfx(ceiling_type) {
+                        crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
+                    }
                     match ceiling_type {
                         CeilingType::LowerToFloor | CeilingType::LowerAndCrush => {
                             // One-shot types: remove when done.
@@ -2024,10 +2028,16 @@ pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
                 ceiling.speed = normal_speed;
 
                 level.sectors[sector_idx].ceil_height += normal_speed;
+                if !silent {
+                    crate::mover_sound::plane_move_sound(gs, level, sector_idx);
+                }
                 let ceil = level.sectors[sector_idx].ceil_height;
 
                 if ceil >= top {
                     level.sectors[sector_idx].ceil_height = top;
+                    if let Some(sfx) = crate::mover_sound::ceiling_stop_sfx(ceiling_type) {
+                        crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
+                    }
                     if remove_when_done {
                         return false;
                     }
@@ -2077,6 +2087,7 @@ pub fn tick_floors(gs: &mut GameState, level: &mut Level) {
                 floor_mover.waiting = false;
                 floor_mover.direction = MoveDirection::Up;
                 floor_mover.target_height = floor_mover.return_height;
+                crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTART);
             }
             return true;
         }
@@ -2091,14 +2102,22 @@ pub fn tick_floors(gs: &mut GameState, level: &mut Level) {
         } else {
             0
         };
+        // A mover that waits is a lift (vanilla plat): `pstart`/`pstop` only.
+        // Every other floor is vanilla `T_MoveFloor`: `stnmov` every 8 tics
+        // while moving and `pstop` when it arrives.
+        let is_lift = wait_tics > 0;
 
         match direction {
             MoveDirection::Down => {
                 let new_floor = (level.sectors[sector_idx].floor_height - speed).max(target);
                 move_floor_height_clip(gs, level, sector_idx, new_floor);
+                if !is_lift {
+                    crate::mover_sound::plane_move_sound(gs, level, sector_idx);
+                }
 
                 if new_floor <= target {
-                    if wait_tics > 0 {
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
+                    if is_lift {
                         // Enter wait phase (e.g., lift at bottom).
                         floor_mover.waiting = true;
                         floor_mover.wait_remaining = wait_tics;
@@ -2128,9 +2147,13 @@ pub fn tick_floors(gs: &mut GameState, level: &mut Level) {
                 }
 
                 move_floor_height_clip(gs, level, sector_idx, new_floor);
+                if !is_lift {
+                    crate::mover_sound::plane_move_sound(gs, level, sector_idx);
+                }
 
                 if raw >= target {
                     // Returning phase complete or one-shot raiser — remove.
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
                     return false;
                 }
             }
@@ -2168,6 +2191,27 @@ pub fn ev_ceiling_crush_and_raise(gs: &mut GameState, level: &Level, tag: u16, s
             silent: false,
             remove_when_done: false,
             ceiling_type: CeilingType::CrushAndRaise,
+        },
+    );
+}
+
+/// Activate a silent `CrushAndRaise` ceiling (line 141) on all sectors
+/// matching `tag`.
+///
+/// Vanilla `silentCrushAndRaise`: moves at `CEILSPEED` (1 unit per tic) like
+/// the ordinary crusher but plays no `sfx_stnmov`, only `sfx_pstop` at each
+/// end of its stroke.
+pub fn ev_ceiling_silent_crush(gs: &mut GameState, level: &Level, tag: u16) {
+    activate_crusher(
+        gs,
+        level,
+        tag,
+        CrusherParams {
+            speed: Fixed16_16::from_int(1),
+            crush_damage: 10,
+            silent: true,
+            remove_when_done: false,
+            ceiling_type: CeilingType::SilentCrush,
         },
     );
 }
@@ -2426,10 +2470,7 @@ pub fn ev_do_lift(
             wait_remaining: 0,
             status: LiftStatus::Lowering,
         });
-        let (ox, oy) = sector_sound_origin(level, idx);
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::PlatformStart(ox, oy));
+        crate::mover_sound::start_sector_sound(gs, level, idx, SfxId::PSTART);
         count += 1;
     }
     count
@@ -2469,16 +2510,14 @@ pub fn tick_lifts(gs: &mut GameState, level: &mut Level) {
                 if reached {
                     lift.status = LiftStatus::Waiting;
                     lift.wait_remaining = lift.wait_tics;
-                    let (ox, oy) = sector_sound_origin(level, sector_idx);
-                    gs.sound
-                        .sound_queue
-                        .push(crate::state::SoundRequest::PlatformStop(ox, oy));
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
                 }
             }
             LiftStatus::Waiting => {
                 lift.wait_remaining -= 1;
                 if lift.wait_remaining <= 0 {
                     lift.status = LiftStatus::Raising;
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTART);
                 }
             }
             LiftStatus::Raising => {
@@ -2489,10 +2528,7 @@ pub fn tick_lifts(gs: &mut GameState, level: &mut Level) {
                 move_floor_height_clip(gs, level, sector_idx, new_floor);
                 if reached {
                     lift.status = LiftStatus::Done;
-                    let (ox, oy) = sector_sound_origin(level, sector_idx);
-                    gs.sound
-                        .sound_queue
-                        .push(crate::state::SoundRequest::PlatformStop(ox, oy));
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
                 }
             }
             LiftStatus::Done => {

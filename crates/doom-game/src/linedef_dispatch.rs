@@ -18,6 +18,7 @@ use doom_types::{FIXED_ONE, Fixed16_16};
 use crate::mobj::MobjHandle;
 use crate::state::{ExitRequest, GameState, LockedDoorColor, SoundRequest};
 use crate::switch::KeyType;
+use doom_types::sfx::SfxId;
 
 /// Raise-and-change plats move at half a map unit per tic (vanilla
 /// `PLATSPEED/2 = FRACUNIT/2`), unlike ordinary floor movers which step a
@@ -654,6 +655,37 @@ fn dispatch_locked_doors(
     }
 }
 
+/// Start raise-and-change platforms with `spawn` and return the sectors that
+/// newly gained a mover.
+///
+/// Vanilla `EV_DoPlat` plays `sfx_stnmov` from each new raise-and-change
+/// platform as it starts (`raiseAndChange`, `raiseToNearestAndChange`), where
+/// other platforms play `sfx_pstart`.
+fn start_change_plats(
+    gs: &mut GameState,
+    level: &Level,
+    spawn: impl FnOnce(&mut GameState, &Level),
+) -> Vec<usize> {
+    let before: Vec<usize> = gs
+        .movers
+        .active_floors
+        .iter()
+        .map(|f| f.sector_index)
+        .collect();
+    spawn(gs, level);
+    let newly: Vec<usize> = gs
+        .movers
+        .active_floors
+        .iter()
+        .map(|f| f.sector_index)
+        .filter(|idx| !before.contains(idx))
+        .collect();
+    for &idx in &newly {
+        crate::mover_sound::start_sector_sound(gs, level, idx, SfxId::STNMOV);
+    }
+    newly
+}
+
 fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: LinedefEffect) -> bool {
     use LinedefEffect::*;
     match effect {
@@ -680,23 +712,10 @@ fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: Line
         PlatRaiseToNearestAndChange => {
             // Vanilla EV_DoPlat(raiseToNearestAndChange) clears the damaging
             // special of every sector it newly activates ("NO MORE DAMAGE, IF
-            // APPLICABLE" — p_plats.c: `sec->special = 0`). Snapshot the already
-            // active sectors, spawn the plats, then zero the special of any
-            // sector that newly gained a mover.
-            let before: Vec<usize> = gs
-                .movers
-                .active_floors
-                .iter()
-                .map(|f| f.sector_index)
-                .collect();
-            crate::specials::ev_floor_raise_to_nearest(gs, level, tag, PLAT_HALF_SPEED);
-            let newly: Vec<usize> = gs
-                .movers
-                .active_floors
-                .iter()
-                .map(|f| f.sector_index)
-                .filter(|idx| !before.contains(idx))
-                .collect();
+            // APPLICABLE" — p_plats.c: `sec->special = 0`).
+            let newly = start_change_plats(gs, level, |gs, level| {
+                crate::specials::ev_floor_raise_to_nearest(gs, level, tag, PLAT_HALF_SPEED);
+            });
             for idx in newly {
                 if let Some(sector) = level.sectors.get_mut(idx) {
                     sector.special = 0;
@@ -705,11 +724,15 @@ fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: Line
             true
         }
         PlatRaiseAndChange24 => {
-            crate::specials::ev_floor_raise_24(gs, level, tag, PLAT_HALF_SPEED);
+            start_change_plats(gs, level, |gs, level| {
+                crate::specials::ev_floor_raise_24(gs, level, tag, PLAT_HALF_SPEED);
+            });
             true
         }
         PlatRaiseAndChange32 => {
-            crate::specials::ev_floor_raise_32(gs, level, tag, PLAT_HALF_SPEED);
+            start_change_plats(gs, level, |gs, level| {
+                crate::specials::ev_floor_raise_32(gs, level, tag, PLAT_HALF_SPEED);
+            });
             true
         }
         FloorRaiseByShortestLowerTexture => {
@@ -786,7 +809,7 @@ fn dispatch_ceilings(gs: &mut GameState, level: &Level, tag: u16, effect: Linede
             true
         }
         CeilingSilentCrush => {
-            crate::specials::ev_ceiling_crush_and_raise(gs, level, tag, Fixed16_16::from_int(2));
+            crate::specials::ev_ceiling_silent_crush(gs, level, tag);
             true
         }
         _ => false,
@@ -989,16 +1012,18 @@ fn door_by_tag_or_back(
             return;
         };
         let sector_idx = sd.sector as usize;
-        match speed {
-            DoorSpeed::Blazing => open_blazing_door_helper(gs, level, sector_idx, behavior),
-            DoorSpeed::Normal => open_door_helper(gs, level, sector_idx, behavior),
+        // Vanilla `EV_VerticalDoor`: a door opened from its own line always
+        // plays the open sound, even when it is already fully open.
+        if open_door_by_speed(gs, level, sector_idx, behavior, speed) {
+            push_door_sound(gs, level, sector_idx, true, speed == DoorSpeed::Blazing);
         }
     } else {
         let indices = sectors_by_tag(level, tag);
         for idx in indices {
-            match speed {
-                DoorSpeed::Blazing => open_blazing_door_helper(gs, level, idx, behavior),
-                DoorSpeed::Normal => open_door_helper(gs, level, idx, behavior),
+            // Vanilla `EV_DoDoor`: a tagged door plays the open sound only
+            // when it is not already open (`topheight != ceilingheight`).
+            if open_door_by_speed(gs, level, idx, behavior, speed) && !door_is_open(level, idx) {
+                push_door_sound(gs, level, idx, true, speed == DoorSpeed::Blazing);
             }
         }
     }
@@ -1053,18 +1078,47 @@ const DOOR_WAIT: i32 = 120;
 
 /// Queue the door sound for a mover that was just started.
 fn push_door_sound(gs: &mut GameState, level: &Level, sector_idx: usize, open: bool, fast: bool) {
-    let (ox, oy) = crate::specials::sector_sound_origin(level, sector_idx);
-    let req = if open {
-        SoundRequest::DoorOpen(fast, ox, oy)
-    } else {
-        SoundRequest::DoorClose(fast, ox, oy)
+    let sfx = match (open, fast) {
+        (true, true) => SfxId::BDOPN,
+        (true, false) => SfxId::DOROPN,
+        (false, true) => SfxId::BDCLS,
+        (false, false) => SfxId::DORCLS,
     };
-    gs.sound.sound_queue.push(req);
+    crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
 }
 
-fn open_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize, behavior: DoorBehavior) {
+/// Whether a door sector's ceiling already sits at its open height
+/// (lowest adjacent ceiling - 4).
+fn door_is_open(level: &Level, sector_idx: usize) -> bool {
+    let top = crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
+    level
+        .sectors
+        .get(sector_idx)
+        .is_some_and(|s| s.ceil_height == top)
+}
+
+/// Start an opening door at `speed`; `true` when a new mover was created.
+fn open_door_by_speed(
+    gs: &mut GameState,
+    level: &Level,
+    sector_idx: usize,
+    behavior: DoorBehavior,
+    speed: DoorSpeed,
+) -> bool {
+    match speed {
+        DoorSpeed::Blazing => open_blazing_door_helper(gs, level, sector_idx, behavior),
+        DoorSpeed::Normal => open_door_helper(gs, level, sector_idx, behavior),
+    }
+}
+
+fn open_door_helper(
+    gs: &mut GameState,
+    level: &Level,
+    sector_idx: usize,
+    behavior: DoorBehavior,
+) -> bool {
     let Some(s) = level.sectors.get(sector_idx) else {
-        return;
+        return false;
     };
     let sector = s;
     let target =
@@ -1075,7 +1129,7 @@ fn open_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize, behavi
         .iter()
         .any(|d| d.sector == sector_idx)
     {
-        return;
+        return false;
     }
     gs.movers.active_doors.push(crate::state::DoorMover {
         sector: sector_idx,
@@ -1092,7 +1146,7 @@ fn open_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize, behavi
         reopen_height: Fixed16_16::from_int(0),
         reopen_countdown: -1,
     });
-    push_door_sound(gs, level, sector_idx, true, false);
+    true
 }
 
 fn close_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize) {
@@ -1158,9 +1212,9 @@ fn open_blazing_door_helper(
     level: &Level,
     sector_idx: usize,
     behavior: DoorBehavior,
-) {
+) -> bool {
     let Some(s) = level.sectors.get(sector_idx) else {
-        return;
+        return false;
     };
     let sector = s;
     let target =
@@ -1171,7 +1225,7 @@ fn open_blazing_door_helper(
         .iter()
         .any(|d| d.sector == sector_idx)
     {
-        return;
+        return false;
     }
     gs.movers.active_doors.push(crate::state::DoorMover {
         sector: sector_idx,
@@ -1188,7 +1242,7 @@ fn open_blazing_door_helper(
         reopen_height: Fixed16_16::from_int(0),
         reopen_countdown: -1,
     });
-    push_door_sound(gs, level, sector_idx, true, true);
+    true
 }
 
 fn close_blazing_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize) {
