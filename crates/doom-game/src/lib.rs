@@ -33,6 +33,7 @@ pub mod music;
 pub mod phase;
 pub mod pickups;
 pub mod player;
+pub mod player_view;
 pub mod projectile;
 // Verus RNG proofs (only processed by verus, not rustc).
 #[allow(unexpected_cfgs)]

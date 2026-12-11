@@ -7,6 +7,7 @@
 //! - `health ≤ MAX_HEALTH (100)` at all times
 //! - `ammo[i] ≤ MAX_AMMO[i]` for all i
 
+use doom_types::Fixed16_16;
 use doom_types::limits::{MAX_ARMOR, MAX_HEALTH, NUM_AMMO, NUM_WEAPONS};
 pub use doom_types::limits::{NUM_POWERS, NUM_PSPRITES};
 use doom_types::weapons::{AmmoType, WEAPON_AMMO, WeaponType};
@@ -148,6 +149,17 @@ pub struct PlayerState {
     /// psprite sway in `A_WeaponReady`, which in turn sets the resting `sy`
     /// carried into the next lower/raise and thus the exact fire cadence.
     pub bob: i32,
+    /// Vanilla `player_t::viewheight`: eye height above the feet, normally
+    /// [`crate::player_view::VIEWHEIGHT`]; lowered by hard landings, step-ups
+    /// and death.
+    pub viewheight: Fixed16_16,
+    /// Vanilla `player_t::deltaviewheight`: how fast `viewheight` springs
+    /// back after a squat.
+    pub deltaviewheight: Fixed16_16,
+    /// Vanilla `player_t::viewz`: the absolute eye height the 3D view is
+    /// drawn from (`mo->z + viewheight + bob`, kept 4 units under the
+    /// ceiling). Set each tic by [`crate::player_view::calc_height`].
+    pub viewz: Fixed16_16,
     /// Vanilla `player_t::extralight` weapon-flash bonus (0..=2).
     pub extra_light: u8,
     /// Was use held last tic (prevents continuous use on key hold).
@@ -225,6 +237,9 @@ impl PlayerState {
             attack_cooldown: 0,
             refire: 0,
             bob: 0,
+            viewheight: crate::player_view::VIEWHEIGHT,
+            deltaviewheight: Fixed16_16::ZERO,
+            viewz: crate::player_view::VIEWHEIGHT,
             extra_light: 0,
             use_down: false,
             powers: [0; NUM_POWERS],

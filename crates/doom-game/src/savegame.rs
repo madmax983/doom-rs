@@ -1308,6 +1308,13 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     state.mobjslab = mobjslab;
     state.player = player;
     state.player.handle = player_handle;
+    // The eye height is not saved: start it standing (or sunk, if dead) at
+    // the loaded position, as `P_SpawnPlayer` would.
+    let player_z = state
+        .mobjslab
+        .get(player_handle)
+        .map_or(Fixed16_16::ZERO, |mo| mo.z);
+    crate::player_view::reset_view(&mut state, player_z);
     state.stats.kill_count = kill_count;
     state.stats.item_count = item_count;
     state.stats.secret_count = secret_count;

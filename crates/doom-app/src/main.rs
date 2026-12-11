@@ -49,11 +49,11 @@ use doom_map::Level;
 use doom_renderer::IDENTITY_COLORMAP;
 use doom_renderer::{
     ActorRenderInfo, AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
-    IntermissionRenderer, PLAYER_HEIGHT, PaletteFlash, PaletteLut, PatchCache, RenderOut,
-    SpriteCache, SpriteClip, TextureCache, WadFont, WeaponAnimState, WeaponTransition,
-    draw_automap, draw_automap_title, draw_finale, draw_intermission, draw_intermission_wad,
-    draw_menu_message, draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad,
-    draw_weapon_in_view, render_actors_in_view, render_flag_from_state, render_level_in_view,
+    IntermissionRenderer, PaletteFlash, PaletteLut, PatchCache, RenderOut, SpriteCache, SpriteClip,
+    TextureCache, WadFont, WeaponAnimState, WeaponTransition, draw_automap, draw_automap_title,
+    draw_finale, draw_intermission, draw_intermission_wad, draw_menu_message, draw_menu_wad,
+    draw_status_bar_wad, draw_title_screen_wad, draw_weapon_in_view, render_actors_in_view,
+    render_flag_from_state, render_level_in_view,
 };
 use doom_tui::{DoomApp, DoomEventLoop, RendererMode, TicInput};
 use doom_types::weapons::WeaponType;
@@ -384,8 +384,6 @@ pub(crate) struct DoomGame {
     switch_list: SwitchList,
     /// Player health from the previous tic — used to detect damage for pain flash.
     prev_health: i32,
-    /// First-person view height above the floor, lowered while the player is dead.
-    player_view_height: i32,
     /// In-game menu (Esc toggles it).
     menu: doom_game::menu::GameMenu,
     /// Bitmap font for menu/console text rendering.
@@ -436,8 +434,6 @@ pub(crate) struct DoomGame {
     hud_message_forced: bool,
 }
 
-const DEAD_PLAYER_VIEW_HEIGHT: i32 = 6;
-
 /// The first map of a new game (`G_InitNew`): MAP01 for Doom II, otherwise
 /// the chosen episode's first map.
 /// The key a message box sees this tic: Escape, a typed character (`y`,
@@ -477,15 +473,6 @@ const fn finale_mission_for(mission: iwad::GameMission) -> doom_game::finale::Fi
         iwad::GameMission::Doom | iwad::GameMission::PackChex | iwad::GameMission::None => {
             FinaleMission::Doom
         }
-    }
-}
-
-#[inline]
-fn next_player_view_height(current: i32, player_dead: bool) -> i32 {
-    if player_dead {
-        current.saturating_sub(1).max(DEAD_PLAYER_VIEW_HEIGHT)
-    } else {
-        PLAYER_HEIGHT
     }
 }
 
@@ -600,7 +587,6 @@ impl DoomGame {
             #[cfg(test)]
             switch_list: SwitchList::new(),
             prev_health: initial_health,
-            player_view_height: PLAYER_HEIGHT,
             menu,
             bitmap_font: BitmapFont::new(),
             patch_cache: PatchCache::new(),
@@ -830,7 +816,6 @@ impl DoomGame {
                 init_conveyors(&mut self.gs, &self.level);
                 init_sector_lights(&mut self.gs, &self.level);
                 self.gs.freeze_thinker_setup_boundary();
-                self.player_view_height = PLAYER_HEIGHT;
                 self.prev_health = self.gs.player.health();
                 self.phase_controller
                     .start_new_game(Self::map_id_from_level_name(self.gs.level_name.as_str()));
@@ -853,11 +838,6 @@ impl DoomGame {
                             self.console.print(format!("Load failed: {e}"));
                             self.hud_messages.push(format!("Load failed: {e}"), 105);
                         } else {
-                            self.player_view_height = if self.gs.player.is_dead() {
-                                DEAD_PLAYER_VIEW_HEIGHT
-                            } else {
-                                PLAYER_HEIGHT
-                            };
                             self.console.print("Game loaded.".to_string());
                             self.hud_messages.push("Game loaded.".to_string(), 105);
                             self.start_level_music();
@@ -1136,6 +1116,8 @@ impl DoomGame {
             doom_game::weapons::setup_psprites(&mut player);
             gs.player = player;
             gs.sync_player_mobj_health();
+            let z = gs.mobjslab.get(handle).map(|mo| mo.z).unwrap_or_default();
+            doom_game::player_view::reset_view(&mut gs, z);
         }
 
         init_scrolling_walls(&mut gs, &level);
@@ -1147,7 +1129,6 @@ impl DoomGame {
         self.level = level;
         // `G_DoCompleted` stops the automap and `G_InitNew` clears it.
         self.automap.stop();
-        self.player_view_height = PLAYER_HEIGHT;
         self.prev_health = self.gs.player.health();
         self.phase_controller.clear_load_request();
         self.intermission_renderer = None;
@@ -1805,8 +1786,6 @@ impl DoomApp for DoomGame {
 
         if !paused {
             self.gs.tick(cmd, Some(&mut self.level));
-            self.player_view_height =
-                next_player_view_height(self.player_view_height, self.gs.player.is_dead());
             self.tick_weapon_anim();
             self.phase_controller.tick(&mut self.gs);
         }
@@ -2001,7 +1980,7 @@ impl DoomApp for DoomGame {
                 px,
                 py,
                 angle,
-                self.player_view_height,
+                self.gs.player.viewz,
                 &mut view_fb,
                 &palette,
                 self.flat_cache.as_ref(),
@@ -2071,6 +2050,7 @@ impl DoomApp for DoomGame {
                     Fixed16_16::from_int(px),
                     Fixed16_16::from_int(py),
                     angle,
+                    self.gs.player.viewz,
                     &mut view_fb,
                     cache,
                     Some(&z_buf),
@@ -5931,7 +5911,8 @@ mod tests {
             "cheat_message must start None"
         );
         assert_eq!(
-            game.player_view_height, PLAYER_HEIGHT,
+            game.gs.player.viewheight,
+            doom_game::player_view::VIEWHEIGHT,
             "player view height must start at the normal standing height"
         );
     }
@@ -6044,6 +6025,7 @@ mod tests {
 
     #[test]
     fn dead_player_view_height_lowers_toward_floor() {
+        use doom_game::player_view::{DEAD_VIEWHEIGHT, VIEWHEIGHT};
         let mut game = make_doom_game();
         game.gs.player.apply_damage(200);
         assert!(
@@ -6053,8 +6035,8 @@ mod tests {
 
         game.tick(TicInput::default());
         assert_eq!(
-            game.player_view_height,
-            PLAYER_HEIGHT - 1,
+            game.gs.player.viewheight,
+            VIEWHEIGHT - Fixed16_16::from_int(1),
             "dead player view height must start lowering one unit per tic"
         );
 
@@ -6063,20 +6045,8 @@ mod tests {
         }
 
         assert_eq!(
-            game.player_view_height, DEAD_PLAYER_VIEW_HEIGHT,
+            game.gs.player.viewheight, DEAD_VIEWHEIGHT,
             "dead player view height must clamp to the low vanilla death view"
-        );
-    }
-
-    #[test]
-    fn alive_player_view_height_resets_after_revival() {
-        let mut game = make_doom_game();
-        game.player_view_height = DEAD_PLAYER_VIEW_HEIGHT;
-
-        game.tick(TicInput::default());
-        assert_eq!(
-            game.player_view_height, PLAYER_HEIGHT,
-            "alive player must render from the normal standing height"
         );
     }
 
