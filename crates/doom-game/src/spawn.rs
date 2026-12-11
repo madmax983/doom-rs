@@ -251,8 +251,10 @@ pub fn spawn_level_things(
                 let mut mo = Mobj::new(MobjKind::Player, x, y, angle);
                 apply_mobjinfo_defaults(&mut mo);
                 sync_mobj_to_level(level, &mut mo);
+                let z = mo.z;
                 let handle = gs.mobjslab.alloc(mo);
                 gs.player = PlayerState::pistol_start(handle);
+                crate::player_view::reset_view(gs, z);
                 crate::weapons::setup_psprites(&mut gs.player);
                 player_handle = Some(handle);
             }

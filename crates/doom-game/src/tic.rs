@@ -876,23 +876,14 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     // to sway the weapon psprite; the resting `sy` it leaves behind sets the
     // exact lower/raise tic count and therefore the fire cadence. Vanilla uses
     // the momentum here — before `P_XYMovement`'s MAXMOVE clamp and friction —
-    // so it must be sampled at this point, matching that ordering.
-    {
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            return;
-        };
-        let momx = mo.momx.raw();
-        let momy = mo.momy.raw();
-        // MAXBOB = 0x100000 (16 pixels).
-        const MAXBOB: i32 = 0x0010_0000;
-        let mut bob =
-            crate::geom::fixed_mul(momx, momx).wrapping_add(crate::geom::fixed_mul(momy, momy));
-        bob >>= 2;
-        if bob > MAXBOB {
-            bob = MAXBOB;
-        }
-        gs.player.bob = bob;
+    // so it must be sampled at this point, matching that ordering. The same
+    // call moves the eye height (`viewheight`, `viewz`) from the start-of-tic
+    // `z`, before this tic's `P_ZMovement`.
+    if gs.mobjslab.get(handle).is_none() {
+        return;
     }
+    let ceilingz = player_ceilingz(gs, level.as_deref());
+    crate::player_view::calc_height(gs, onground, ceilingz);
 
     // 4. P_XYMovement: clamp momentum to MAXMOVE, then step-and-collide.
     if gs.mobjslab.get(handle).is_none() {
@@ -1023,8 +1014,15 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     }
 
     if let Some((support_floor, subsector)) = support
-        && let Some(mo) = gs.mobjslab.get_mut(handle)
+        && let Some(z0) = gs.mobjslab.get(handle).map(|mo| mo.z)
     {
+        // Vanilla P_ZMovement opens with the smooth step-up: feet below the
+        // floor just stepped onto lower the view by the step height.
+        crate::player_view::step_up(gs, z0, support_floor);
+
+        let Some(mo) = gs.mobjslab.get_mut(handle) else {
+            return;
+        };
         if let Some(subsector) = subsector {
             mo.subsector = subsector as u32;
         }
@@ -1034,8 +1032,10 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         // `-2*GRAVITY` (`momz == 0` case) exactly as in p_mobj.c, so stepping
         // off a ledge descends gradually instead of snapping to the low floor.
         mo.z += mo.momz;
+        let mut landed_at = None;
         if mo.z <= support_floor {
             if mo.momz < Fixed16_16::ZERO {
+                landed_at = Some(mo.momz);
                 mo.momz = Fixed16_16::ZERO;
             }
             mo.z = support_floor;
@@ -1043,6 +1043,10 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
             mo.momz = -(GRAVITY + GRAVITY);
         } else {
             mo.momz -= GRAVITY;
+        }
+        // A hard landing squats the view and makes the player grunt.
+        if let Some(momz) = landed_at {
+            crate::player_view::land(gs, momz);
         }
     }
 
@@ -1056,6 +1060,32 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     {
         crate::linedef_dispatch::dispatch_player_crossings(gs, lv, handle, &player_crossings);
     }
+}
+
+/// Vanilla `mo->z <= mo->floorz` for the player at its current position
+/// (`true` without a level).
+fn player_onground(gs: &GameState, level: Option<&Level>) -> bool {
+    let handle = gs.player.handle;
+    let Some(lv) = level else {
+        return true;
+    };
+    gs.mobjslab
+        .get(handle)
+        .and_then(|mo| {
+            crate::movement::support_state_at(&gs.mobjslab, handle, mo.x, mo.y, lv)
+                .map(|(floorz, _)| mo.z <= floorz)
+        })
+        .unwrap_or(true)
+}
+
+/// Vanilla `mo->ceilingz` for the player at its current position: the lowest
+/// ceiling over its bounding box (`None` without a level).
+fn player_ceilingz(gs: &GameState, level: Option<&Level>) -> Option<Fixed16_16> {
+    let handle = gs.player.handle;
+    let lv = level?;
+    let mo = gs.mobjslab.get(handle)?;
+    crate::movement::bbox_open_heights(&gs.mobjslab, handle, mo.x, mo.y, lv, usize::MAX)
+        .map(|(_, ceilingz, _)| ceilingz)
 }
 
 // ---------------------------------------------------------------------------
@@ -1086,6 +1116,15 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     const ANG180: u32 = 0x8000_0000;
 
     let handle = gs.player.handle;
+
+    // Vanilla `P_DeathThink`: the view sinks one unit per tic to 6 units
+    // above the floor, then `P_CalcHeight` places the eye.
+    gs.player.viewheight = crate::player_view::sink_dead_viewheight(gs.player.viewheight);
+    gs.player.deltaviewheight = Fixed16_16::ZERO;
+    let onground = player_onground(gs, level.as_deref());
+    let ceilingz = player_ceilingz(gs, level.as_deref());
+    crate::player_view::calc_height(gs, onground, ceilingz);
+
     let attacker = gs.player.attacker;
     if attacker != MobjHandle::NULL && attacker != handle {
         let player_pos = gs

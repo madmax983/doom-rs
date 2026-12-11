@@ -22,6 +22,8 @@
 //!   bounds, and never underflow; `give_ammo` (vanilla `P_GiveAmmo`) keeps
 //!   `0 <= ammo <= maxammo`; `pickups::give_ammo`'s clip amount is never
 //!   negative; `tic::tick_player_counters` strictly counts timed powers down;
+//! - `player_view::move_viewheight` keeps the eye in `[VIEWHEIGHT/2,
+//!   VIEWHEIGHT]` and always springs back from a squat;
 //! - `mover_sound::stnmov_due` (vanilla `!(leveltime & 7)`) fires on exactly
 //!   every eighth tic.
 //!
@@ -547,6 +549,53 @@ proof fn lemma_power_runs_out(p: nat)
     ensures
         p > 0 ==> power_countdown(p) < p,
         p == 0 ==> power_countdown(p) == 0,
+{
+}
+
+/// `player_view::VIEWHEIGHT` (41 units) and its half, in raw 16.16.
+pub open spec fn viewheight_raw() -> int { 41int * 65536int }
+pub open spec fn min_viewheight_raw() -> int { viewheight_raw() / 2 }
+
+/// Models `player_view::move_viewheight` (vanilla `P_CalcHeight`,
+/// `PST_LIVE`) on unbounded integers: the `saturating_add`s never saturate
+/// for the in-range inputs the lemmas require.
+pub open spec fn move_viewheight_spec(vh: int, d: int) -> (int, int) {
+    let vh1 = vh + d;
+    let (vh2, d2) = if vh1 > viewheight_raw() { (viewheight_raw(), 0int) } else { (vh1, d) };
+    let (vh3, d3) = if vh2 < min_viewheight_raw() {
+        (min_viewheight_raw(), if d2 <= 0 { 1int } else { d2 })
+    } else {
+        (vh2, d2)
+    };
+    let d4 = if d3 != 0 { if d3 + 16384 == 0 { 1int } else { d3 + 16384 } } else { 0int };
+    (vh3, d4)
+}
+
+/// The eye never leaves `[VIEWHEIGHT/2, VIEWHEIGHT]` after a tic.
+proof fn lemma_viewheight_bounded(vh: int, d: int)
+    ensures
+        min_viewheight_raw() <= move_viewheight_spec(vh, d).0 <= viewheight_raw(),
+{
+}
+
+/// A squat always springs back: while `deltaviewheight` is non-zero it
+/// strictly grows each tic, unless the view just reached `VIEWHEIGHT`
+/// and came to rest.
+proof fn lemma_viewheight_delta_rises(vh: int, d: int)
+    requires
+        d != 0,
+    ensures
+        ({
+            let (vh2, d2) = move_viewheight_spec(vh, d);
+            d2 > d || (vh2 == viewheight_raw() && d2 == 0)
+        }),
+{
+}
+
+/// A standing view at rest stays at rest.
+proof fn lemma_standing_view_is_fixed()
+    ensures
+        move_viewheight_spec(viewheight_raw(), 0) == (viewheight_raw(), 0int),
 {
 }
 

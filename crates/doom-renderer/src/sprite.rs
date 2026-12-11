@@ -886,12 +886,14 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
     I: IntoIterator<Item = T>,
     T: std::borrow::Borrow<crate::sprite_lookup::ActorRenderInfo>,
 {
+    let view_z = eye_z_over_sector_floor(level, player_x, player_y);
     render_actors_in_view(
         actors,
         level,
         player_x,
         player_y,
         player_angle,
+        view_z,
         fb,
         cache,
         z_buffer,
@@ -901,6 +903,21 @@ pub fn render_actors_with_masked_and_fixed_colormap_ex<'a, I, T>(
         fixed_colormap,
         &doom_types::ViewWindow::FULL,
     );
+}
+
+/// Eye height [`PLAYER_HEIGHT`] above the floor of the sector the player
+/// stands in, for callers without the game's `viewz`.
+fn eye_z_over_sector_floor(
+    level: &doom_map::Level,
+    player_x: doom_types::Fixed16_16,
+    player_y: doom_types::Fixed16_16,
+) -> doom_types::Fixed16_16 {
+    let px = player_x.raw() as f32 / 65536.0;
+    let py = player_y.raw() as f32 / 65536.0;
+    let floor = sector_for_point(level, px as i32, py as i32)
+        .and_then(|si| level.sectors.get(si))
+        .map_or(0, |s| s.floor_height.to_int());
+    doom_types::Fixed16_16::from_int(floor + PLAYER_HEIGHT as i32)
 }
 
 /// [`render_actors_with_masked_and_fixed_colormap_ex`] for the view window
@@ -915,6 +932,7 @@ pub fn render_actors_in_view<'a, I, T>(
     player_x: doom_types::Fixed16_16,
     player_y: doom_types::Fixed16_16,
     player_angle: doom_types::Bam,
+    view_z: doom_types::Fixed16_16,
     fb: &mut Framebuffer,
     cache: &SpriteCache,
     z_buffer: Option<&[f32; SCREEN_W]>,
@@ -936,12 +954,8 @@ pub fn render_actors_in_view<'a, I, T>(
     let px = player_x.raw() as f32 / 65536.0;
     let py = player_y.raw() as f32 / 65536.0;
 
-    // Player's eye height in world space.  BSP-walk to find the sector the
-    // player is standing in, then add PLAYER_HEIGHT above that floor.
-    let player_floor = sector_for_point(level, px as i32, py as i32)
-        .and_then(|si| level.sectors.get(si))
-        .map_or(0.0, |s| s.floor_height.to_int() as f32);
-    let view_z = player_floor + PLAYER_HEIGHT;
+    // Player's eye height in world space (vanilla `viewz`).
+    let view_z = view_z.raw() as f32 / 65536.0;
     let vw = view.width_usize().min(SCREEN_W) as i32;
     let vh = view.height_usize().min(SCREEN_H) as i32;
     let center_x = view.center_x() as f32;
@@ -3010,12 +3024,17 @@ mod tests {
             make_opaque_sprite(16, 16, 71),
         );
         let mut fb = Framebuffer::new();
+        let (px, py) = (
+            doom_types::Fixed16_16::from_int(-96),
+            doom_types::Fixed16_16::from_int(32),
+        );
         render_actors_in_view(
             [actor],
             &level,
-            doom_types::Fixed16_16::from_int(-96),
-            doom_types::Fixed16_16::from_int(32),
+            px,
+            py,
             doom_types::Bam::ZERO,
+            eye_z_over_sector_floor(&level, px, py),
             &mut fb,
             &cache,
             None,

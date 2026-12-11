@@ -31,7 +31,7 @@
 
 use doom_map::Level;
 use doom_map::lumps::{FLAG_DONTPEGBOTTOM, FLAG_DONTPEGTOP};
-use doom_types::{Bam, ViewWindow};
+use doom_types::{Bam, Fixed16_16, ViewWindow};
 
 use crate::anim::AnimState;
 use crate::clip::clip_seg_to_view_frustum;
@@ -103,6 +103,19 @@ fn wall_segment_param_for_screen_x(
     }
     let s = (ray_slope * vx1 - vy1) / denom;
     (0.0..=1.0).contains(&s).then_some(s)
+}
+
+/// The absolute eye height `height` units above the floor of the sector at
+/// `(x, y)` (just `height` when no sector is found).
+///
+/// For callers that have no game-side eye height; the game's
+/// `PlayerState::viewz` is the vanilla value and should be preferred.
+#[must_use]
+pub fn eye_z_above_floor(level: &Level, x: i32, y: i32, height: i32) -> Fixed16_16 {
+    let floor = player_sector_index(level, x, y)
+        .and_then(|i| level.sectors.get(i))
+        .map_or(0, |s| s.floor_height.to_int());
+    Fixed16_16::from_int(floor + height.max(0))
 }
 
 fn player_sector_index(level: &Level, player_x: i32, player_y: i32) -> Option<usize> {
@@ -491,7 +504,7 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
         player_x,
         player_y,
         player_angle,
-        player_view_height,
+        eye_z_above_floor(level, player_x, player_y, player_view_height),
         fb,
         palette,
         flat_cache,
@@ -517,13 +530,16 @@ pub fn render_level_with_view_height_and_extra_light_and_fixed_colormap<'a>(
 /// projection uses `view.y_focal()` (half the on-screen width), so a smaller
 /// window shrinks uniformly and low detail keeps the same aspect, as in
 /// vanilla (`projection` vs `projection << detailshift`).
+///
+/// `view_z` is the absolute eye height (vanilla `viewz`); see
+/// [`eye_z_above_floor`] for a floor-relative height.
 #[allow(clippy::too_many_arguments)]
 pub fn render_level_in_view<'a>(
     level: &Level,
     player_x: i32,
     player_y: i32,
     player_angle: Bam,
-    player_view_height: i32,
+    view_z: Fixed16_16,
     fb: &mut Framebuffer,
     _palette: &PaletteLut,
     flat_cache: Option<&FlatCache>,
@@ -587,11 +603,10 @@ pub fn render_level_in_view<'a>(
     let mut open_top = [0i32; SCREEN_W];
     let mut open_bot = [vh_i32 - 1; SCREEN_W];
 
-    // Camera height in world space (map units). We anchor view Z to the floor
-    // of the sector containing the player.
-    let player_view_height = player_view_height.max(0);
+    // Camera height in world space (map units): vanilla `viewz`, the eye
+    // height the game computed (`mo->z + viewheight + bob`).
     let extra_light_bonus = extra_light.saturating_mul(64);
-    let mut view_z = player_view_height;
+    let view_z = view_z.to_int();
     // Save player sector info for post-pass open column filling.
     let mut player_ceil_flat = *b"FLAT2\0\0\0";
     let mut player_floor_flat = *b"FLAT1\0\0\0";
@@ -601,7 +616,6 @@ pub fn render_level_in_view<'a>(
     if let Some(sec_idx) = player_sector_index(level, player_x, player_y)
         && let Some(sec) = level.sectors.get(sec_idx)
     {
-        view_z = sec.floor_height.to_int() + player_view_height;
         player_ceil_flat = sec.ceil_flat;
         player_floor_flat = sec.floor_flat;
         player_ceil_h = sec.ceil_height.to_int();
@@ -3043,7 +3057,7 @@ mod tests {
             64,
             0,
             ANG90,
-            PLAYER_HEIGHT,
+            eye_z_above_floor(&level, 64, 0, PLAYER_HEIGHT),
             fb,
             &palette,
             None,
@@ -3075,7 +3089,7 @@ mod tests {
             64,
             0,
             ANG270,
-            PLAYER_HEIGHT,
+            eye_z_above_floor(&level, 64, 0, PLAYER_HEIGHT),
             &mut fb,
             &PaletteLut::grayscale(),
             None,
