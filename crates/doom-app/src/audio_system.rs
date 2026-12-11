@@ -39,8 +39,10 @@ pub enum AudioEvent {
     /// `sfx_id` is the sequential DS* lump index from `populate_sfx_cache`.
     /// Higher-priority sounds steal channels from lower-priority ones when
     /// all 8 channels are occupied — matching Doom's original behaviour.
-    /// Fields: (`sfx_id`, priority, volume 0‥1, pan -1‥1)
-    PlaySfx(u16, SfxPriority, f32, f32, Option<doom_game::MobjHandle>),
+    /// Fields: (`sfx_id`, priority, volume 0‥1, pan -1‥1, origin). A sound
+    /// with an origin (an actor or a moving sector) replaces that origin's
+    /// previous sound, as vanilla `S_StartSound` does.
+    PlaySfx(u16, SfxPriority, f32, f32, Option<doom_game::SoundOrigin>),
     /// Start playing a MUS track.  `data` is the raw MUS lump bytes.
     StartMusic(std::sync::Arc<[u8]>),
     /// Stop current music (silences the OPL sequencer).
@@ -216,7 +218,7 @@ impl AudioSystem {
         priority: SfxPriority,
         volume: f32,
         pan: f32,
-        origin: Option<doom_game::MobjHandle>,
+        origin: Option<doom_game::SoundOrigin>,
     ) {
         let _ = self
             .sender
@@ -305,7 +307,7 @@ fn audio_cmd_thread(
     // Which origin (if any) owns each mixer channel. With only MAX_CHANNELS
     // slots a linear scan beats hashing, and a single table cannot drift out
     // of sync the way a separate origin -> channel map could.
-    let mut channel_origins: [Option<doom_game::MobjHandle>; MAX_CHANNELS] = [None; MAX_CHANNELS];
+    let mut channel_origins: [Option<doom_game::SoundOrigin>; MAX_CHANNELS] = [None; MAX_CHANNELS];
 
     while let Ok(event) = rx.recv() {
         match event {
@@ -391,7 +393,8 @@ fn audio_cmd_thread(
             }
 
             AudioEvent::UpdateSpatial(origin, volume, pan) => {
-                if let Some(channel) = channel_for_origin(&channel_origins, origin)
+                if let Some(channel) =
+                    channel_for_origin(&channel_origins, doom_game::SoundOrigin::Mobj(origin))
                     && let Ok(mut mixer) = mixer_arc.lock()
                 {
                     mixer.update_spatial(channel, volume, pan);
@@ -403,8 +406,8 @@ fn audio_cmd_thread(
 
 /// Find the mixer channel currently owned by `origin`, if any.
 fn channel_for_origin(
-    channel_origins: &[Option<doom_game::MobjHandle>; MAX_CHANNELS],
-    origin: doom_game::MobjHandle,
+    channel_origins: &[Option<doom_game::SoundOrigin>; MAX_CHANNELS],
+    origin: doom_game::SoundOrigin,
 ) -> Option<usize> {
     channel_origins.iter().position(|&o| o == Some(origin))
 }
@@ -543,14 +546,15 @@ mod tests {
 
     #[test]
     fn channel_for_origin_finds_owner_and_misses_stolen_channels() {
-        let a = doom_game::MobjHandle {
+        use doom_game::SoundOrigin::Mobj;
+        let a = Mobj(doom_game::MobjHandle {
             index: 1,
             generation: 0,
-        };
-        let b = doom_game::MobjHandle {
+        });
+        let b = Mobj(doom_game::MobjHandle {
             index: 2,
             generation: 0,
-        };
+        });
         let mut owners = [None; MAX_CHANNELS];
         assert_eq!(channel_for_origin(&owners, a), None);
 
@@ -563,12 +567,18 @@ mod tests {
         assert_eq!(channel_for_origin(&owners, b), Some(3));
 
         // A recycled slot index with a new generation is a different origin.
-        let a_next = doom_game::MobjHandle {
+        let a_next = Mobj(doom_game::MobjHandle {
             index: 1,
             generation: 1,
-        };
+        });
         owners[0] = Some(a);
         assert_eq!(channel_for_origin(&owners, a_next), None);
+
+        // A sector origin never matches an actor with the same index.
+        let sector = doom_game::SoundOrigin::Sector(doom_game::SectorId(1));
+        assert_eq!(channel_for_origin(&owners, sector), None);
+        owners[5] = Some(sector);
+        assert_eq!(channel_for_origin(&owners, sector), Some(5));
     }
 
     #[allow(dead_code)]
@@ -678,10 +688,10 @@ mod tests {
     #[test]
     #[cfg(not(feature = "loom"))]
     fn audio_cmd_thread_reuses_channel_for_same_origin() {
-        let origin = doom_game::MobjHandle {
+        let origin = doom_game::SoundOrigin::Mobj(doom_game::MobjHandle {
             index: 7,
             generation: 3,
-        };
+        });
         let active_count = run_audio_events(vec![
             AudioEvent::PlaySfx(1, SfxPriority::High, 1.0, 0.0, Some(origin)),
             AudioEvent::PlaySfx(2, SfxPriority::Medium, 0.6, -0.3, Some(origin)),
@@ -695,6 +705,20 @@ mod tests {
 
     #[test]
     #[cfg(not(feature = "loom"))]
+    fn audio_cmd_thread_restarts_a_moving_sectors_sound_in_place() {
+        // stnmov every 8 tics then pstop from the same sector: vanilla keeps
+        // one channel per `sec->soundorg`, so the sounds never stack.
+        let sector = Some(doom_game::SoundOrigin::Sector(doom_game::SectorId(4)));
+        let active_count = run_audio_events(vec![
+            AudioEvent::PlaySfx(1, SfxPriority::Low, 1.0, 0.0, sector),
+            AudioEvent::PlaySfx(1, SfxPriority::Low, 1.0, 0.0, sector),
+            AudioEvent::PlaySfx(2, SfxPriority::Low, 1.0, 0.0, sector),
+        ]);
+        assert_eq!(active_count, 1);
+    }
+
+    #[test]
+    #[cfg(not(feature = "loom"))]
     fn audio_cmd_thread_keeps_distinct_origins_on_distinct_channels() {
         let active_count = run_audio_events(vec![
             AudioEvent::PlaySfx(
@@ -702,20 +726,20 @@ mod tests {
                 SfxPriority::High,
                 1.0,
                 0.0,
-                Some(doom_game::MobjHandle {
+                Some(doom_game::SoundOrigin::Mobj(doom_game::MobjHandle {
                     index: 1,
                     generation: 1,
-                }),
+                })),
             ),
             AudioEvent::PlaySfx(
                 2,
                 SfxPriority::High,
                 0.8,
                 0.2,
-                Some(doom_game::MobjHandle {
+                Some(doom_game::SoundOrigin::Mobj(doom_game::MobjHandle {
                     index: 2,
                     generation: 1,
-                }),
+                })),
             ),
         ]);
 

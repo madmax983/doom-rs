@@ -1354,7 +1354,7 @@ impl DoomGame {
             };
 
             let emitter = ev.emitter();
-            let origin = ev.origin_handle();
+            let origin = ev.origin();
 
             let lump = doom_game::tables::deh_lump_name("DS", vanilla_lump.as_str());
             if let Some(&id) = self
@@ -1376,7 +1376,7 @@ impl DoomGame {
                         continue;
                     }
 
-                    if let Some(origin_handle) = origin
+                    if let Some(origin_handle) = ev.origin_handle()
                         && origin_handle != self.gs.player.handle
                         && !self.live_sound_origins.contains(&origin_handle)
                         && self.live_sound_origins.len() < 32
@@ -1869,7 +1869,7 @@ impl DoomApp for DoomGame {
                         SfxPriority::High,
                         1.0,
                         0.0,
-                        Some(self.gs.player.handle),
+                        Some(doom_game::SoundOrigin::Mobj(self.gs.player.handle)),
                     );
                 }
                 if self.debug_log.is_some() {
