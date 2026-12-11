@@ -13,6 +13,7 @@
 //! which is why the Verus proof is short: it's a simple inductive argument.
 
 use crate::lump::LumpDef;
+use crate::prelude::*;
 use crate::wad::{WadError, WadFile, WadKind};
 
 /// Ordered stack of WAD files, responsible for resolving PWAD overrides.

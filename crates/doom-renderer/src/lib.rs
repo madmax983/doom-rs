@@ -4,6 +4,12 @@
 //! Hot path — no Verus proofs in this crate.
 //! `Framebuffer` and `PaletteLut` are the primary types consumed by `doom-tui`.
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+// `alloc` is always linked; without `std` its macros come in by `macro_use`.
+#[cfg_attr(not(any(feature = "std", test)), macro_use)]
+extern crate alloc;
+
 pub mod anim;
 pub mod automap;
 pub mod clip;
@@ -23,6 +29,7 @@ pub mod menu_render;
 pub mod palette;
 pub mod palette_flash;
 pub mod patch_cache;
+mod prelude;
 pub mod render;
 pub mod render_flags;
 pub mod seg;

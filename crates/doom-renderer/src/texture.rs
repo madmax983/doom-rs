@@ -14,8 +14,9 @@
 //! - Patch:    `u16 width/height`, `i16 leftoffset/topoffset`, `width × u32 col_offsets`,
 //!   then column posts (`topdelta`, `length`, pad, pixels, pad; 0xFF = end)
 
+use crate::prelude::*;
 use doom_wad::{WadFile, WadStack};
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 // ---------------------------------------------------------------------------
 // Public types

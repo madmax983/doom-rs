@@ -1,4 +1,4 @@
-# CI pipeline: fmt -> clippy -> test / feature matrix / coverage, plus the
+# CI pipeline: fmt -> clippy -> test / feature matrix / no_std / coverage, plus the
 # Verus proofs (independent of the rest, so they start straight away).
 #
 # Every job is checkout + toolchain + cache + one `cargo xtask <task>
@@ -79,6 +79,17 @@ jobs:
       # Also caches ~/.cargo/bin, so the pinned cargo-hack builds once.
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask features --install
+
+  nostd:
+    name: no_std (engine crates, thumbv7em-none-eabihf)
+    needs: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # --install adds the bare-metal target's core/alloc via rustup.
+      - run: cargo xtask nostd --install
 
   coverage:
     name: coverage (llvm-cov, line floor)

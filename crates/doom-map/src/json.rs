@@ -31,6 +31,7 @@
 //! ```
 
 use crate::Level;
+use crate::prelude::*;
 
 /// Exports the level's basic layout and statistics to a JSON string.
 ///

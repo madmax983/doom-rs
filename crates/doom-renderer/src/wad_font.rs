@@ -7,6 +7,7 @@
 //! Glyph widths vary (unlike the hardcoded 8×8 `BitmapFont`), so `string_width`
 //! must iterate glyphs to compute layout.
 
+use crate::prelude::*;
 use doom_wad::WadStack;
 
 use crate::framebuffer::Framebuffer;
@@ -105,7 +106,7 @@ impl WadFont {
     /// `true` if at least one glyph was loaded successfully.
     #[must_use]
     pub fn is_loaded(&self) -> bool {
-        self.glyphs.iter().any(std::option::Option::is_some)
+        self.glyphs.iter().any(core::option::Option::is_some)
     }
 }
 

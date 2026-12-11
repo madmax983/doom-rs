@@ -4,8 +4,9 @@
 //! Three kinds of prerequisite, each installed only when missing:
 //! - **system packages**: ALSA headers + `pkg-config` on Linux (cpal links
 //!   ALSA), installed with `apt-get` (via `sudo` when not root);
-//! - **rustup components** (`rustfmt`, `clippy`, `llvm-tools-preview`) on the
-//!   toolchain cargo is running `xtask` under;
+//! - **rustup components** (`rustfmt`, `clippy`, `llvm-tools-preview`) and
+//!   **targets** (the bare-metal `nostd` target) on the toolchain cargo is
+//!   running `xtask` under;
 //! - **cargo plugins** (`cargo-hack`, `cargo-llvm-cov`), `cargo install
 //!   --locked` at the versions pinned in [`PLUGINS`].
 //!
@@ -32,6 +33,8 @@ pub struct Needs {
     pub components: Vec<&'static str>,
     /// Cargo plugin binaries (names from [`PLUGINS`]).
     pub plugins: Vec<&'static str>,
+    /// rustup targets (standard libraries for cross builds).
+    pub targets: Vec<&'static str>,
 }
 
 impl Needs {
@@ -47,6 +50,11 @@ impl Needs {
         for p in other.plugins {
             if !self.plugins.contains(&p) {
                 self.plugins.push(p);
+            }
+        }
+        for t in other.targets {
+            if !self.targets.contains(&t) {
+                self.targets.push(t);
             }
         }
         self
@@ -68,6 +76,9 @@ pub fn install(needs: &Needs) -> Result<()> {
     }
     if !needs.components.is_empty() {
         install_components(&needs.components)?;
+    }
+    if !needs.targets.is_empty() {
+        install_targets(&needs.targets)?;
     }
     for plugin in &needs.plugins {
         install_plugin(plugin)?;
@@ -133,6 +144,21 @@ fn install_components(components: &[&str]) -> Result<()> {
         .run()
 }
 
+/// `rustup target add` is a no-op for targets already installed.
+fn install_targets(targets: &[&str]) -> Result<()> {
+    if path::which("rustup").is_err() {
+        bail!(
+            "rustup is needed to add targets {targets:?}; \
+             install their standard libraries with your toolchain manager instead"
+        );
+    }
+    sh::cmd("rustup")
+        .args(["target", "add"])
+        .args(targets)
+        .echo()
+        .run()
+}
+
 fn install_plugin(plugin: &str) -> Result<()> {
     if path::which(plugin).is_ok() {
         return Ok(());
@@ -155,16 +181,19 @@ mod tests {
             alsa: false,
             components: vec!["clippy"],
             plugins: vec!["cargo-hack"],
+            targets: vec!["thumbv7em-none-eabihf"],
         };
         let b = Needs {
             alsa: true,
             components: vec!["clippy", "rustfmt"],
             plugins: vec!["cargo-hack", "cargo-llvm-cov"],
+            targets: vec!["thumbv7em-none-eabihf"],
         };
         let all = a.union(b);
         assert!(all.alsa);
         assert_eq!(all.components, ["clippy", "rustfmt"]);
         assert_eq!(all.plugins, ["cargo-hack", "cargo-llvm-cov"]);
+        assert_eq!(all.targets, ["thumbv7em-none-eabihf"]);
     }
 
     #[test]

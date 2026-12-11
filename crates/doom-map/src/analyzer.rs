@@ -8,7 +8,7 @@
 //! ```
 //! use doom_map::SectorGraph;
 //! use doom_map::analyzer::MapAnalyzer;
-//! use std::collections::{HashMap, HashSet};
+//! use hashbrown::{HashMap, HashSet};
 //!
 //! // Construct a manual graph where sector 2 connects {0, 1} and {3}
 //! let mut adj = HashMap::new();
@@ -25,7 +25,8 @@
 //! ```
 
 use crate::graph::SectorGraph;
-use std::collections::{HashMap, HashSet};
+use crate::prelude::*;
+use hashbrown::{HashMap, HashSet};
 
 /// Analyzes map topology for tactical features.
 pub struct MapAnalyzer<'a> {
@@ -44,7 +45,7 @@ impl<'a> MapAnalyzer<'a> {
     /// ```
     /// use doom_map::SectorGraph;
     /// use doom_map::analyzer::MapAnalyzer;
-    /// use std::collections::{HashMap, HashSet};
+    /// use hashbrown::{HashMap, HashSet};
     ///
     /// // A simple linear map: 0 <-> 1 <-> 2
     /// let mut adj = HashMap::new();
@@ -147,7 +148,7 @@ impl<'a> MapAnalyzer<'a> {
     /// ```
     /// use doom_map::SectorGraph;
     /// use doom_map::analyzer::MapAnalyzer;
-    /// use std::collections::{HashMap, HashSet};
+    /// use hashbrown::{HashMap, HashSet};
     ///
     /// // Two disconnected rooms: 0 <-> 1 and 2 <-> 3
     /// let mut adj = HashMap::new();
@@ -193,7 +194,7 @@ impl<'a> MapAnalyzer<'a> {
 mod tests {
     use super::*;
     use crate::graph::SectorGraph;
-    use std::collections::{HashMap, HashSet};
+    use hashbrown::{HashMap, HashSet};
 
     #[test]
     fn test_chokepoints() {

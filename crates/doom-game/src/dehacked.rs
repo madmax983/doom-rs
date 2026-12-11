@@ -36,6 +36,7 @@ use crate::actions::Action;
 use crate::cheats::{CheatId, MAX_CHEAT_LEN};
 use crate::mobj::{MobjStateEntry, StateNum, flags};
 use crate::mobjinfo::MobjInfo;
+use crate::prelude::*;
 use crate::states::STATES;
 use crate::strings::BEX_STRINGS;
 use crate::tables::InfoTables;
@@ -731,7 +732,7 @@ impl DehPatch {
         Ok(patch)
     }
 
-    fn warn(&mut self, line: usize, msg: impl std::fmt::Display) {
+    fn warn(&mut self, line: usize, msg: impl core::fmt::Display) {
         self.warnings.push(format!("line {line}: {msg}"));
     }
 

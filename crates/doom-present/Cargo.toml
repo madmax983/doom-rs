@@ -7,7 +7,7 @@ description = "Windowed (winit/softbuffer) presenter for doom-rs, built on the a
 
 [dependencies]
 # Workspace crates providing the render-target, palette, input, and app-trait seams.
-doom-renderer = { workspace = true }
+doom-renderer = { workspace = true, features = ["std"] }
 doom-tui      = { workspace = true }
 
 # abrash provides the winit window host + softbuffer software presenter.

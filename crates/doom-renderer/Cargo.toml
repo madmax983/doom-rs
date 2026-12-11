@@ -3,7 +3,14 @@ name    = "doom-renderer"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["std"]
+# Link std. Off for no_std (core + alloc) builds.
+std = ["doom-types/std", "doom-map/std", "doom-wad/std", "doom-game/std", "thiserror/std", "num-traits/std"]
+
 [dependencies]
+hashbrown  = { workspace = true }
+num-traits = { workspace = true }
 doom-types = { workspace = true }
 doom-map   = { workspace = true }
 doom-wad   = { workspace = true }

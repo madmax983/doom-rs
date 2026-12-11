@@ -3,6 +3,7 @@
 //! The [`DemoPlayer`] parses an LMP file into its header and tic data, then
 //! provides an iterator-like interface to step through tics one at a time.
 
+use crate::prelude::*;
 use doom_types::TicCmd;
 
 use crate::header::{LMP_HEADER_SIZE, LMP_TERMINATOR, LmpHeader};

@@ -226,9 +226,9 @@ impl FaceState {
                 // Time for a random idle glance.
                 self.idle_countdown = IDLE_GLANCE_INTERVAL;
                 // Alternate L/R based on a simple counter.
-                static GLANCE_TOGGLE: std::sync::atomic::AtomicBool =
-                    std::sync::atomic::AtomicBool::new(false);
-                let toggle = GLANCE_TOGGLE.fetch_xor(true, std::sync::atomic::Ordering::Relaxed);
+                static GLANCE_TOGGLE: core::sync::atomic::AtomicBool =
+                    core::sync::atomic::AtomicBool::new(false);
+                let toggle = GLANCE_TOGGLE.fetch_xor(true, core::sync::atomic::Ordering::Relaxed);
                 if toggle {
                     FaceDir::Right
                 } else {

@@ -4,6 +4,8 @@
 //! (deathmatch, respawn, fast, nomonsters), the recording player index, and a
 //! bitmask of which player slots are occupied.
 
+use crate::prelude::*;
+
 /// LMP version byte for vanilla Doom 1.9 (`109` decimal, `0x6D` hex).
 pub const LMP_VERSION_1_9: u8 = 109;
 

@@ -7,7 +7,7 @@
 //!
 //! The highest possible rank is [`StyleRank::SmokinSexyStyle`].
 
-use std::cmp;
+use core::cmp;
 
 /// Represents the current style rank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

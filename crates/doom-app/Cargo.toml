@@ -10,16 +10,16 @@ path = "src/main.rs"
 [dependencies]
 ratatui = { workspace = true }
 crossterm = { workspace = true }
-doom-types    = { workspace = true }
-doom-wad      = { workspace = true }
-doom-map      = { workspace = true }
-doom-game     = { workspace = true }
-doom-renderer = { workspace = true }
+doom-types    = { workspace = true, features = ["std"] }
+doom-wad      = { workspace = true, features = ["std"] }
+doom-map      = { workspace = true, features = ["std"] }
+doom-game     = { workspace = true, features = ["std"] }
+doom-renderer = { workspace = true, features = ["std"] }
 doom-tui      = { workspace = true }
 doom-present  = { workspace = true, optional = true }
 doom-audio    = { workspace = true }
 doom-net      = { workspace = true }
-doom-demo     = { workspace = true }
+doom-demo     = { workspace = true, features = ["std"] }
 clap          = { workspace = true }
 anyhow        = { workspace = true }
 thiserror     = { workspace = true }

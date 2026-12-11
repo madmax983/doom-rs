@@ -36,6 +36,7 @@ cargo xtask fmt          # rustfmt check (`--fix` to apply)
 cargo xtask clippy       # pedantic + nursery, all targets/features, -D warnings
 cargo xtask test         # workspace tests, all features
 cargo xtask features     # feature matrix via cargo-hack
+cargo xtask nostd        # engine crates without std, for thumbv7em-none-eabihf
 cargo xtask coverage     # cargo-llvm-cov, fails under 87% line coverage
 cargo xtask verify       # Verus proofs
 cargo xtask ci           # everything, in pipeline order
@@ -46,3 +47,13 @@ Add `--install` to any task to provision what it needs first: ALSA headers
 `cargo-llvm-cov`, and the pinned Verus release. CI runs every job as
 `cargo xtask <task> --install`, so `cargo xtask ci --install` on a fresh
 machine is the whole pipeline.
+
+### no_std engine
+
+The engine crates (`doom-types`, `doom-wad`, `doom-map`, `doom-game`,
+`doom-renderer`, `doom-demo`) build on `core` + `alloc` alone: depend on them
+with `default-features = false` to drop their `std` feature. The playsim and
+software renderer then run on any target with an allocator, such as a
+microcontroller. The frontends (`doom-app`, `doom-tui`, `doom-present`,
+`doom-audio`, `doom-net`) need an OS and stay std-only. See
+[ADR 0011](docs/adr/0011-no-std-engine.md).

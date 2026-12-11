@@ -17,6 +17,12 @@
 use crate::framebuffer::Framebuffer;
 use crate::texture::WallTexture;
 use doom_types::Bam;
+// Without std, float methods (`floor`, `sin`, ...) come from libm through
+// `num_traits::Float`. Unused whenever any crate in the build links std, since
+// std's inherent float methods then take precedence.
+#[cfg(not(any(feature = "std", test)))]
+#[allow(unused_imports)]
+use num_traits::Float as _;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -233,7 +239,7 @@ pub fn column_to_angle_in_view(x: usize, center_x: i32, x_focal: i32) -> Bam {
     let angle_rad = (dx / x_focal.max(1) as f32).atan();
     // Convert radians to BAM: full circle = 2*pi = 2^32 BAM units
     // Negative because screen-left = positive angle in Doom's coordinate system
-    let bam_f64 = f64::from(-angle_rad) / std::f64::consts::TAU * (f64::from(u32::MAX) + 1.0);
+    let bam_f64 = f64::from(-angle_rad) / core::f64::consts::TAU * (f64::from(u32::MAX) + 1.0);
     Bam(bam_f64 as i64 as u32)
 }
 
@@ -823,7 +829,7 @@ mod tests {
             logical_height: 128,
             height: 128,
             data: (0..256u32)
-                .flat_map(|c| std::iter::repeat_n(((c + 1) & 0xFF) as u8, 128))
+                .flat_map(|c| core::iter::repeat_n(((c + 1) & 0xFF) as u8, 128))
                 .collect(),
         };
 

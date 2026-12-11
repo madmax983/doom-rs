@@ -7,7 +7,8 @@
 //! their parsed map matches their intentions.
 
 use crate::Level;
-use std::fmt::Write as _;
+use crate::prelude::*;
+use core::fmt::Write as _;
 
 /// Exports a `Level` to an SVG XML string.
 ///

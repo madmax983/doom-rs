@@ -14,6 +14,7 @@
 //!      zero or the sight line's Z doesn't pass through, LOS is blocked.
 //! 4. If the ray reaches the target without being blocked, return `true`.
 
+use crate::prelude::*;
 use doom_map::Level;
 use doom_types::{ANG90, ANG270, Bam, Fixed16_16};
 
@@ -617,7 +618,7 @@ fn bam_from_delta(dx: i32, dy: i32) -> Bam {
     }
 
     let angle_rad = f64::from(dy).atan2(f64::from(dx));
-    let turns = angle_rad / std::f64::consts::TAU;
+    let turns = angle_rad / core::f64::consts::TAU;
     Bam((turns * (f64::from(u32::MAX) + 1.0)) as u32)
 }
 

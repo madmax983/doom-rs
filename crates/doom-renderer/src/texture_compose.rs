@@ -15,8 +15,9 @@
 //!   `i16 top_offset`, `width x u32` column offsets, then column posts
 //!   (topdelta, length, pad, pixels, pad; `0xFF` = end of column).
 
+use crate::prelude::*;
 use doom_wad::lump::LumpName;
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 // ---------------------------------------------------------------------------
 // Public types

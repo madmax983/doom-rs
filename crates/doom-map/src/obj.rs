@@ -5,7 +5,8 @@
 
 use crate::Level;
 use crate::lumps::SIDEDEF_NONE;
-use std::fmt::Write as _;
+use crate::prelude::*;
+use core::fmt::Write as _;
 
 /// Exports a `Level` to a Wavefront OBJ string containing vertical walls.
 ///

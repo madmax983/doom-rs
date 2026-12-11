@@ -6,8 +6,10 @@
 //! to another via their front and back sidedefs.
 
 use crate::Level;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
+use crate::prelude::*;
+use alloc::collections::VecDeque;
+use core::fmt::Write as _;
+use hashbrown::{HashMap, HashSet};
 
 /// A topological graph representing the connectivity of sectors in a map.
 /// Sectors are nodes, and two-sided linedefs acting as portals are edges.

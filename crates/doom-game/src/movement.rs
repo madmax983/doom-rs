@@ -13,6 +13,7 @@
 //! 4. Return `true` if no blocking linedef was found.
 
 use crate::mobj::{MobjHandle, MobjSlab, flags};
+use crate::prelude::*;
 use doom_map::Level;
 use doom_types::Fixed16_16;
 

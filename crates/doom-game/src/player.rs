@@ -197,7 +197,7 @@ pub struct PlayerState {
     /// by the game and taken by the HUD, which shows it and clears it. Text
     /// comes through [`crate::tables::deh_string`]; only `idmypos` builds
     /// one at run time.
-    pub message: Option<std::borrow::Cow<'static, str>>,
+    pub message: Option<alloc::borrow::Cow<'static, str>>,
 }
 
 impl PlayerState {

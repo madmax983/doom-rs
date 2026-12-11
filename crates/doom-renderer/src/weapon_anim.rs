@@ -21,6 +21,12 @@ use crate::framebuffer::Framebuffer;
 use crate::lighting::LightParams;
 use crate::sprite::{SpriteCache, draw_weapon_frame};
 use crate::view_window::draw_psprite_in_view;
+// Without std, float methods (`floor`, `sin`, ...) come from libm through
+// `num_traits::Float`. Unused whenever any crate in the build links std, since
+// std's inherent float methods then take precedence.
+#[cfg(not(any(feature = "std", test)))]
+#[allow(unused_imports)]
+use num_traits::Float as _;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -159,7 +165,7 @@ impl WeaponBob {
 /// Convert a BAM angle to radians.
 #[inline]
 fn bam_to_radians(bam: u32) -> f32 {
-    bam as f32 * (2.0 * std::f32::consts::PI / (u32::MAX as f32 + 1.0))
+    bam as f32 * (2.0 * core::f32::consts::PI / (u32::MAX as f32 + 1.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -914,7 +920,7 @@ mod tests {
     fn bam_to_radians_half_circle() {
         let r = bam_to_radians(0x8000_0000);
         assert!(
-            (r - std::f32::consts::PI).abs() < 0.01,
+            (r - core::f32::consts::PI).abs() < 0.01,
             "half of u32 range should be ~PI, got {r}"
         );
     }

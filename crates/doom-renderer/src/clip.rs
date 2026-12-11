@@ -5,6 +5,8 @@
 //! - A simple per-column solid wall occlusion mask.
 //! - Row-wise clipping of visplane spans against per-column ceiling/floor clips.
 
+use crate::prelude::*;
+
 const SCREEN_W: usize = 320;
 
 /// Clip a view-space seg to the near plane (`vx = 1`).

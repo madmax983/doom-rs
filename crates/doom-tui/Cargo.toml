@@ -7,13 +7,13 @@ edition.workspace = true
 style_meter = ["doom-game/style_meter"]
 
 [dependencies]
-doom-renderer = { workspace = true }
+doom-renderer = { workspace = true, features = ["std"] }
 ratatui       = { workspace = true }
 crossterm     = { workspace = true }
 thiserror     = { workspace = true }
 ratatui-image = { version = "10.0.6", default-features = false, features = ["crossterm", "image-defaults"] }
 image           = { version = "0.25", default-features = false }
-doom-game       = { workspace = true }
+doom-game       = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 criterion = { workspace = true }
