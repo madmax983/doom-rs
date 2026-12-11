@@ -87,13 +87,11 @@ pub struct GameState {
     /// Level exit requested this tic (cleared to `None` at start of each tick).
     pub exit_request: Option<ExitRequest>,
 
-    // --- Automap visibility state ---
-    /// Per-linedef visibility flag: `true` if the player has visited a
-    /// subsector adjacent to this linedef.
-    ///
-    /// Sized to `level.linedefs.len()` by `automap::init_seen_lines` or
-    /// lazily resized by `mark_lines_seen`.
-    pub seen_lines: Vec<bool>,
+    // --- Automap ---
+    /// `ML_MAPPED` per linedef: `true` once the 3D view has drawn part of
+    /// the line (`R_StoreWallRange`), so the automap shows it. Grown on
+    /// demand by [`Self::map_lines`]; a missing entry is unmapped.
+    pub mapped_lines: Vec<bool>,
 
     // --- Difficulty ---
     /// Current skill level (affects Nightmare respawning).
@@ -200,7 +198,7 @@ impl GameState {
             movers: SectorMovers::default(),
             sound: SoundPropagation::default(),
             exit_request: None,
-            seen_lines: Vec::new(),
+            mapped_lines: Vec::new(),
             skill: Skill::Medium,
             thinker_setup_boundary: u32::MAX,
             ultimate_boss_rules: false,
@@ -307,17 +305,21 @@ impl GameState {
     }
 
     // -----------------------------------------------------------------------
-    // Automap visibility — mark linedefs seen during BSP traversal
+    // Automap: lines the 3D view has drawn
     // -----------------------------------------------------------------------
 
-    /// Mark all linedefs adjacent to the given subsector as "seen" on the
-    /// automap.
-    ///
-    /// Should be called during BSP traversal (rendering) for each subsector
-    /// the player can see. The `seen_lines` vector is lazily resized to match
-    /// the level's linedef count if needed.
-    pub fn mark_lines_seen(&mut self, subsector_idx: usize, level: &doom_map::Level) {
-        crate::automap::mark_lines_seen(&mut self.seen_lines, subsector_idx, level);
+    /// Set `ML_MAPPED` on each linedef in `lines` (indices into a level of
+    /// `line_count` linedefs), as `R_StoreWallRange` does for every wall it
+    /// draws. Out-of-range indices are ignored.
+    pub fn map_lines(&mut self, lines: impl IntoIterator<Item = usize>, line_count: usize) {
+        if self.mapped_lines.len() < line_count {
+            self.mapped_lines.resize(line_count, false);
+        }
+        for line in lines {
+            if let Some(mapped) = self.mapped_lines.get_mut(line) {
+                *mapped = true;
+            }
+        }
     }
 
     /// Return the accumulated scroll offset for a given linedef index.
