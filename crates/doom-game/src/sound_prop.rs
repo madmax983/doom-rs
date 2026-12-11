@@ -26,15 +26,14 @@ pub enum SoundRequest {
     PlayerUseFail,
     /// Player tried to use a keyed door without the required key color.
     PlayerUseLockedDoor(LockedDoorColor),
-    /// A door started opening.  Fields: (fast, `map_x`, `map_y`) — position is
-    /// the door sector's sound origin; `fast` selects the blazing-door lump.
-    DoorOpen(bool, Fixed16_16, Fixed16_16),
-    /// A door started closing.  Fields: (fast, `map_x`, `map_y`).
-    DoorClose(bool, Fixed16_16, Fixed16_16),
-    /// A platform or lift started moving.  Fields: (`map_x`, `map_y`).
-    PlatformStart(Fixed16_16, Fixed16_16),
-    /// A platform or lift stopped moving.  Fields: (`map_x`, `map_y`).
-    PlatformStop(Fixed16_16, Fixed16_16),
+    /// Vanilla `S_StartSound(&sec->soundorg, sfx)`: a sound from a moving
+    /// sector (door, lift, floor, ceiling). Fields: (sound, sector,
+    /// `map_x`, `map_y`), where `map_x/map_y` is the sector's sound origin.
+    ///
+    /// Like an actor, a sector owns at most one channel: a new sound from the
+    /// same sector cuts off the previous one (`stnmov` restarting every 8
+    /// tics, `pstop` cutting the last `stnmov`).
+    SectorSfx(SfxId, SectorId, Fixed16_16, Fixed16_16),
     /// A switch was pressed.  Fields: (`is_exit_switch`, `map_x`, `map_y`).
     SwitchPressed(bool, Fixed16_16, Fixed16_16),
     /// The player picked up an item.  Fields: (class, `map_x`, `map_y`).
@@ -42,6 +41,33 @@ pub enum SoundRequest {
     /// An actor teleported; sound plays at the destination.
     /// Fields: (`map_x`, `map_y`).
     Teleport(Fixed16_16, Fixed16_16),
+}
+
+/// A sector index used as a sound origin (vanilla `sec->soundorg`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SectorId(pub u32);
+
+impl SectorId {
+    /// The sector at `index` in `level.sectors`.
+    ///
+    /// Vanilla maps hold at most 65 535 sectors, so the index always fits.
+    #[must_use]
+    pub fn from_index(index: usize) -> Self {
+        Self(u32::try_from(index).unwrap_or(u32::MAX))
+    }
+}
+
+/// What a playing sound belongs to.
+///
+/// Vanilla `S_StartSound` stops the origin's previous sound before it starts
+/// a new one, so each origin holds at most one channel. Actors and sector
+/// sound origins (`sec->soundorg`) are both origins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SoundOrigin {
+    /// An actor (`S_StartSound(mo, ...)`).
+    Mobj(MobjHandle),
+    /// A sector's sound origin (`S_StartSound(&sec->soundorg, ...)`).
+    Sector(SectorId),
 }
 
 /// Which pickup jingle an [`SoundRequest::ItemPickup`] maps to.
@@ -68,15 +94,9 @@ impl SoundRequest {
     #[must_use]
     pub const fn sfx(&self) -> SfxId {
         match *self {
-            Self::Sfx(sfx, ..) | Self::GlobalSfx(sfx) => sfx,
+            Self::Sfx(sfx, ..) | Self::SectorSfx(sfx, ..) | Self::GlobalSfx(sfx) => sfx,
             Self::PlayerUseFail => SfxId::NOWAY,
             Self::PlayerUseLockedDoor(_) => SfxId::OOF,
-            Self::DoorOpen(true, ..) => SfxId::BDOPN,
-            Self::DoorOpen(false, ..) => SfxId::DOROPN,
-            Self::DoorClose(true, ..) => SfxId::BDCLS,
-            Self::DoorClose(false, ..) => SfxId::DORCLS,
-            Self::PlatformStart(..) => SfxId::PSTART,
-            Self::PlatformStop(..) => SfxId::PSTOP,
             Self::SwitchPressed(true, ..) => SfxId::SWTCHX,
             Self::SwitchPressed(false, ..) => SfxId::SWTCHN,
             Self::ItemPickup(PickupClass::Item, ..) => SfxId::ITEMUP,
@@ -115,10 +135,7 @@ impl SoundRequest {
     pub const fn emitter(&self) -> Option<(Fixed16_16, Fixed16_16)> {
         match *self {
             Self::Sfx(_, _, x, y)
-            | Self::DoorOpen(_, x, y)
-            | Self::DoorClose(_, x, y)
-            | Self::PlatformStart(x, y)
-            | Self::PlatformStop(x, y)
+            | Self::SectorSfx(_, _, x, y)
             | Self::SwitchPressed(_, x, y)
             | Self::ItemPickup(_, x, y)
             | Self::Teleport(x, y) => Some((x, y)),
@@ -148,14 +165,33 @@ impl SoundRequest {
             Self::Sfx(_, handle, _, _) => Some(handle),
             Self::PlayerUseFail
             | Self::PlayerUseLockedDoor(_)
-            | Self::DoorOpen(_, _, _)
-            | Self::DoorClose(_, _, _)
-            | Self::PlatformStart(_, _)
-            | Self::PlatformStop(_, _)
+            | Self::SectorSfx(..)
             | Self::SwitchPressed(_, _, _)
             | Self::ItemPickup(_, _, _)
             | Self::Teleport(_, _)
             | Self::GlobalSfx(_) => None,
+        }
+    }
+
+    /// The origin that owns this sound's channel, if any: the actor for
+    /// [`Self::Sfx`], the sector for [`Self::SectorSfx`].
+    ///
+    /// ```
+    /// use doom_game::sound_prop::{SectorId, SoundOrigin, SoundRequest};
+    /// use doom_types::Fixed16_16;
+    /// use doom_types::sfx::SfxId;
+    ///
+    /// let z = Fixed16_16::ZERO;
+    /// let req = SoundRequest::SectorSfx(SfxId::STNMOV, SectorId(3), z, z);
+    /// assert_eq!(req.origin(), Some(SoundOrigin::Sector(SectorId(3))));
+    /// assert_eq!(SoundRequest::GlobalSfx(SfxId::BOSSIT).origin(), None);
+    /// ```
+    #[must_use]
+    pub const fn origin(&self) -> Option<SoundOrigin> {
+        match *self {
+            Self::Sfx(_, handle, _, _) => Some(SoundOrigin::Mobj(handle)),
+            Self::SectorSfx(_, sector, _, _) => Some(SoundOrigin::Sector(sector)),
+            _ => None,
         }
     }
 }
@@ -272,12 +308,10 @@ mod tests {
     #[test]
     fn fixed_requests_map_to_vanilla_sounds() {
         let (x, y) = (Fixed16_16::ZERO, Fixed16_16::ZERO);
-        assert_eq!(SoundRequest::DoorOpen(true, x, y).sfx(), SfxId::BDOPN);
-        assert_eq!(SoundRequest::DoorOpen(false, x, y).sfx(), SfxId::DOROPN);
-        assert_eq!(SoundRequest::DoorClose(true, x, y).sfx(), SfxId::BDCLS);
-        assert_eq!(SoundRequest::DoorClose(false, x, y).sfx(), SfxId::DORCLS);
-        assert_eq!(SoundRequest::PlatformStart(x, y).sfx(), SfxId::PSTART);
-        assert_eq!(SoundRequest::PlatformStop(x, y).sfx(), SfxId::PSTOP);
+        assert_eq!(
+            SoundRequest::SectorSfx(SfxId::PSTOP, SectorId(1), x, y).sfx(),
+            SfxId::PSTOP
+        );
         assert_eq!(SoundRequest::SwitchPressed(true, x, y).sfx(), SfxId::SWTCHX);
         assert_eq!(
             SoundRequest::SwitchPressed(false, x, y).sfx(),

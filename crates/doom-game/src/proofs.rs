@@ -23,7 +23,9 @@
 //!   `0 <= ammo <= maxammo`; `pickups::give_ammo`'s clip amount is never
 //!   negative; `tic::tick_player_counters` strictly counts timed powers down;
 //! - `player_view::move_viewheight` keeps the eye in `[VIEWHEIGHT/2,
-//!   VIEWHEIGHT]` and always springs back from a squat.
+//!   VIEWHEIGHT]` and always springs back from a squat;
+//! - `mover_sound::stnmov_due` (vanilla `!(leveltime & 7)`) fires on exactly
+//!   every eighth tic.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -595,6 +597,36 @@ proof fn lemma_standing_view_is_fixed()
     ensures
         move_viewheight_spec(viewheight_raw(), 0) == (viewheight_raw(), 0int),
 {
+}
+
+/// Models vanilla `T_MoveFloor`/`T_MoveCeiling`'s `!(leveltime & 7)`.
+pub open spec fn stnmov_due_spec(t: u32) -> bool {
+    (t & 7) == 0
+}
+
+/// `mover_sound::stnmov_due` (`level_time.is_multiple_of(8)`) is exactly
+/// vanilla's bit test.
+proof fn lemma_stnmov_every_eighth_tic(t: u32)
+    ensures
+        stnmov_due_spec(t) <==> t % 8 == 0,
+{
+    assert(((t & 7) == 0) <==> (t % 8 == 0)) by (bit_vector);
+}
+
+/// The grind repeats with period 8, and of any 8 consecutive tics exactly
+/// the one at a multiple of 8 plays it: a moving plane is never silent for
+/// more than 7 tics and never plays two `stnmov`s within 8 tics.
+proof fn lemma_stnmov_period_8(t: u32)
+    requires
+        t <= 0xFFFF_FFF7,
+    ensures
+        stnmov_due_spec(t) == stnmov_due_spec((t + 8) as u32),
+        stnmov_due_spec(t) ==> !stnmov_due_spec((t + 1) as u32),
+{
+    assert(((t & 7) == 0) == ((add(t, 8) & 7) == 0)) by (bit_vector)
+        requires t <= 0xFFFF_FFF7u32;
+    assert(((t & 7) == 0) ==> !((add(t, 1) & 7) == 0)) by (bit_vector)
+        requires t <= 0xFFFF_FFF7u32;
 }
 
 } // verus!
