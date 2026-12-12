@@ -3,7 +3,7 @@
 //! Patches are stored by uppercase lump name and parsed lazily on first access.
 //! Used by the menu renderer and status bar to draw WAD graphics.
 
-use std::collections::HashMap;
+use hashbrown::HashMap;
 
 use doom_wad::lump::LumpName;
 
@@ -36,8 +36,8 @@ impl PatchCache {
         let key = LumpName::from_str(name);
         let entry = self.patches.entry(key);
         match entry {
-            std::collections::hash_map::Entry::Occupied(o) => Some(o.into_mut()),
-            std::collections::hash_map::Entry::Vacant(v) => {
+            hashbrown::hash_map::Entry::Occupied(o) => Some(o.into_mut()),
+            hashbrown::hash_map::Entry::Vacant(v) => {
                 let data = wad.lump_data(name)?;
                 let patch = parse_patch(data)?;
                 Some(v.insert(patch))
@@ -177,7 +177,7 @@ mod tests {
             .peek("stbar")
             .expect("peek is case-insensitive like get");
         assert!(
-            std::ptr::eq(loaded, peeked),
+            core::ptr::eq(loaded, peeked),
             "peek borrows the cached patch, not a copy"
         );
         assert_eq!((peeked.width, peeked.height), (8, 4));
@@ -191,6 +191,9 @@ mod tests {
         let mut cache = PatchCache::new();
         let first: *const PatchImage = cache.get("STTNUM0", &wad).expect("loads");
         let second: *const PatchImage = cache.get("STTNUM0", &wad).expect("cached");
-        assert!(std::ptr::eq(first, second), "draws borrow one parsed patch");
+        assert!(
+            core::ptr::eq(first, second),
+            "draws borrow one parsed patch"
+        );
     }
 }

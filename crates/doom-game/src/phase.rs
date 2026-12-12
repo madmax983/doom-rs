@@ -8,6 +8,7 @@
 
 use crate::finale::{Finale, FinaleAudio, FinaleMission, commercial_finale_after};
 use crate::intermission::{self, IntermissionStats};
+use crate::prelude::*;
 use crate::state::{ExitRequest, GameState};
 
 // ---------------------------------------------------------------------------
@@ -488,7 +489,7 @@ impl GamePhaseController {
 
     /// Handle the `Finale` phase: `F_Ticker`, then `G_DoWorldDone`.
     fn tick_finale(&mut self) {
-        let buttons = std::mem::take(&mut self.finale_buttons);
+        let buttons = core::mem::take(&mut self.finale_buttons);
         let (world_done, next_map) = match &mut self.phase {
             GamePhase::Finale { finale, next_map } => (finale.ticker(buttons), *next_map),
             _ => return,

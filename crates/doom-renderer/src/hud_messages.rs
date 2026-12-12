@@ -5,6 +5,8 @@
 //! shotgun", "A secret is revealed!").  Messages expire after a fixed
 //! duration in tics and are evicted when the queue reaches capacity.
 
+use crate::prelude::*;
+
 /// A timed message displayed at the top of the screen.
 #[derive(Clone, Debug)]
 pub struct HudMessage {

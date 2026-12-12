@@ -15,6 +15,7 @@
 //! - `ev_teleport`: teleport an actor to a teleport destination thing (kind 14).
 //! - `player_sector_index`: find which sector the player is standing in.
 
+use crate::prelude::*;
 use doom_map::{Level, SIDEDEF_NONE};
 use doom_types::sfx::SfxId;
 use doom_types::{FIXED_ONE, Fixed16_16};
@@ -891,7 +892,7 @@ pub(crate) fn sector_sound_origin(level: &Level, sector_idx: usize) -> (Fixed16_
 pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
     const CLOSE_WAIT_OPEN_DELAY: i32 = 1050; // 30 s at 35 Hz
 
-    let mut active_doors = std::mem::take(&mut gs.movers.active_doors);
+    let mut active_doors = core::mem::take(&mut gs.movers.active_doors);
 
     active_doors.retain_mut(|door| {
         let sector_idx = door.sector;
@@ -1883,7 +1884,7 @@ pub fn ev_perpetual_platform(
 pub fn tick_platforms(gs: &mut GameState, level: &mut Level) {
     // Take the platform list out so the per-platform clip pass can borrow the
     // whole `GameState` (rider drag needs `&mut gs.mobjslab`).
-    let mut platforms = std::mem::take(&mut gs.movers.active_platforms);
+    let mut platforms = core::mem::take(&mut gs.movers.active_platforms);
 
     for plat in &mut platforms {
         let sector_idx = plat.sector_index;
@@ -1958,7 +1959,7 @@ pub fn tick_platforms(gs: &mut GameState, level: &mut Level) {
 /// // tick_ceilings(&mut gs, &mut level);
 /// ```
 pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
-    let mut active_ceilings = std::mem::take(&mut gs.movers.active_ceilings);
+    let mut active_ceilings = core::mem::take(&mut gs.movers.active_ceilings);
 
     active_ceilings.retain_mut(|ceiling| {
         let sector_idx = ceiling.sector_index;
@@ -2071,7 +2072,7 @@ pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
 /// 1. Floor moves to `target_height`.
 /// 2. Removed when target reached.
 pub fn tick_floors(gs: &mut GameState, level: &mut Level) {
-    let mut active_floors = std::mem::take(&mut gs.movers.active_floors);
+    let mut active_floors = core::mem::take(&mut gs.movers.active_floors);
 
     active_floors.retain_mut(|floor_mover| {
         let sector_idx = floor_mover.sector_index;
@@ -2488,7 +2489,7 @@ pub fn ev_do_lift(
 ///    snap to `high_height`, transition to `Done`.
 /// 4. `Done`: remove from active list.
 pub fn tick_lifts(gs: &mut GameState, level: &mut Level) {
-    let mut lifts = std::mem::take(&mut gs.movers.lifts);
+    let mut lifts = core::mem::take(&mut gs.movers.lifts);
 
     lifts.retain_mut(|lift| {
         let sector_idx = lift.sector_index;

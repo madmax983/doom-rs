@@ -29,6 +29,7 @@
 //! through.  `wall_top[x]`/`wall_bot[x]` are set to the portal opening bounds
 //! so floor/ceiling spans fill through the gap.
 
+use crate::prelude::*;
 use doom_map::Level;
 use doom_map::lumps::{FLAG_DONTPEGBOTTOM, FLAG_DONTPEGTOP};
 use doom_types::{Bam, Fixed16_16, ViewWindow};

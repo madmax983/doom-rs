@@ -3,6 +3,7 @@
 //! The renderer consumes segs in front-to-back order (relative to the player)
 //! so solid-wall clipping can reject farther geometry early.
 
+use crate::prelude::*;
 use doom_map::bsp::{BspChild, BspTree};
 use doom_map::{Level, SIDEDEF_NONE};
 

@@ -10,6 +10,7 @@
 //! cargo xtask clippy               clippy, all targets + features, -D warnings
 //! cargo xtask test                 workspace tests with all features
 //! cargo xtask features             cargo-hack feature matrix (clippy + tests)
+//! cargo xtask nostd                engine crates without std, for a bare-metal target
 //! cargo xtask coverage [--fail-under PCT] [--lcov]
 //!                                  llvm-cov line coverage with a floor
 //! cargo xtask verify               Verus proofs
@@ -41,6 +42,22 @@ use setup::Needs;
 /// floor sits just under it so coverage can only go up. Raise it as tests land.
 const COVERAGE_FLOOR: u8 = 87;
 
+/// The bare-metal target `nostd` builds for: no `std` exists there, so any std
+/// use that leaks into an engine crate (or a dependency) fails to compile.
+const NO_STD_TARGET: &str = "thumbv7em-none-eabihf";
+
+/// The engine crates that must build without std (see ADR 0011). The
+/// frontends (`doom-app`, `doom-tui`, `doom-present`, `doom-audio`,
+/// `doom-net`) need an OS and stay std-only.
+const NO_STD_CRATES: &[&str] = &[
+    "doom-types",
+    "doom-wad",
+    "doom-map",
+    "doom-game",
+    "doom-renderer",
+    "doom-demo",
+];
+
 /// Where `coverage --lcov` writes its report, relative to the workspace root.
 const LCOV_PATH: &str = "target/lcov.info";
 
@@ -55,6 +72,8 @@ enum Task {
     Test,
     /// cargo-hack: clippy over the feature powerset, tests per feature.
     Features,
+    /// The engine crates built for [`NO_STD_TARGET`] with no default features.
+    NoStd,
     /// cargo-llvm-cov line coverage, failing below `fail_under` percent.
     Coverage { fail_under: u8, lcov: bool },
     /// Verus over every `crates/*/src/proofs.rs` (see [`verus`]).
@@ -95,7 +114,7 @@ impl Step {
     }
 }
 
-const USAGE: &str = "usage: cargo xtask <fmt [--fix] | clippy | test | features | \
+const USAGE: &str = "usage: cargo xtask <fmt [--fix] | clippy | test | features | nostd | \
                      coverage [--fail-under PCT] [--lcov] | verify | ci> [--install]";
 
 fn main() -> ExitCode {
@@ -157,11 +176,17 @@ fn needs(task: Task) -> Needs {
             alsa: true,
             components: components(&["clippy"]),
             plugins: vec!["cargo-hack"],
+            ..Needs::default()
+        },
+        Task::NoStd => Needs {
+            targets: vec![NO_STD_TARGET],
+            ..Needs::default()
         },
         Task::Coverage { .. } => Needs {
             alsa: true,
             components: components(&["llvm-tools-preview"]),
             plugins: vec!["cargo-llvm-cov"],
+            ..Needs::default()
         },
         // Verus brings its own toolchain (see `verus::verify`).
         Task::Verify => Needs::default(),
@@ -170,6 +195,7 @@ fn needs(task: Task) -> Needs {
             Task::Clippy,
             Task::Test,
             Task::Features,
+            Task::NoStd,
             Task::Coverage {
                 fail_under: COVERAGE_FLOOR,
                 lcov: true,
@@ -238,6 +264,7 @@ fn parse_args(args: &[String]) -> Result<Invocation> {
         "clippy" => Task::Clippy,
         "test" => Task::Test,
         "features" => Task::Features,
+        "nostd" => Task::NoStd,
         "coverage" => parse_coverage(&rest)?,
         "verify" => Task::Verify,
         "ci" => Task::Ci,
@@ -329,6 +356,19 @@ fn plan(task: Task) -> Vec<Step> {
                 &["hack", "test", "--workspace", "--each-feature", "--locked"],
             ),
         ],
+        Task::NoStd => {
+            let mut args = vec![
+                "build",
+                "--target",
+                NO_STD_TARGET,
+                "--no-default-features",
+                "--locked",
+            ];
+            for krate in NO_STD_CRATES {
+                args.extend(["-p", krate]);
+            }
+            vec![Step::cargo(&args)]
+        }
         Task::Coverage { fail_under, lcov } => {
             let floor = fail_under.to_string();
             let mut args = vec![
@@ -353,6 +393,7 @@ fn plan(task: Task) -> Vec<Step> {
             Task::Clippy,
             Task::Test,
             Task::Features,
+            Task::NoStd,
             Task::Coverage {
                 fail_under: COVERAGE_FLOOR,
                 lcov: true,
@@ -401,6 +442,7 @@ mod tests {
         assert_eq!(parse(&["clippy"]).unwrap(), Task::Clippy);
         assert_eq!(parse(&["test"]).unwrap(), Task::Test);
         assert_eq!(parse(&["features"]).unwrap(), Task::Features);
+        assert_eq!(parse(&["nostd"]).unwrap(), Task::NoStd);
         assert_eq!(parse(&["ci"]).unwrap(), Task::Ci);
         assert_eq!(parse(&["verify"]).unwrap(), Task::Verify);
         assert_eq!(
@@ -442,6 +484,7 @@ mod tests {
             &["clippy", "--install"],
             &["test", "--install"],
             &["features", "--install"],
+            &["nostd", "--install"],
             &["coverage", "--lcov", "--install"],
             &["verify", "--install"],
             &["ci", "--install"],
@@ -465,6 +508,7 @@ mod tests {
             Task::Clippy,
             Task::Test,
             Task::Features,
+            Task::NoStd,
             Task::Coverage {
                 fail_under: 87,
                 lcov: true,
@@ -490,6 +534,7 @@ mod tests {
             assert!(all.components.contains(&c), "{c}");
         }
         assert_eq!(all.plugins, ["cargo-hack", "cargo-llvm-cov"]);
+        assert_eq!(all.targets, [NO_STD_TARGET]);
         assert_eq!(needs(Task::Verify), Needs::default());
     }
 
@@ -547,9 +592,37 @@ mod tests {
                 "test --workspace",
                 "hack clippy",
                 "hack test",
+                "build --target",
                 "llvm-cov --workspace",
             ]
         );
+    }
+
+    #[test]
+    fn nostd_builds_every_engine_crate_for_a_bare_metal_target() {
+        let steps = plan(Task::NoStd);
+        assert_eq!(steps.len(), 1);
+        let args = &steps[0].args;
+        assert_eq!(args[0], "build");
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(&format!("--target {NO_STD_TARGET}")),
+            "{joined}"
+        );
+        assert!(joined.contains("--no-default-features"), "{joined}");
+        for krate in NO_STD_CRATES {
+            assert!(joined.contains(&format!("-p {krate}")), "{krate}");
+        }
+        // The OS-bound frontends never join the no_std set.
+        for krate in [
+            "doom-app",
+            "doom-tui",
+            "doom-present",
+            "doom-audio",
+            "doom-net",
+        ] {
+            assert!(!NO_STD_CRATES.contains(&krate), "{krate}");
+        }
     }
 
     #[test]

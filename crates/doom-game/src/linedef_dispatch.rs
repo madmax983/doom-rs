@@ -12,6 +12,8 @@
 // The dispatch tables read as vanilla's bare special names (`DoorOpen`, ...).
 #![allow(clippy::enum_glob_use)]
 
+use crate::prelude::*;
+
 use doom_map::Level;
 use doom_types::{FIXED_ONE, Fixed16_16};
 
@@ -926,7 +928,7 @@ fn queue_locked_door_feedback(
             (LockedDoorColor::Red, false) => s::PD_REDO,
             (LockedDoorColor::Yellow, false) => s::PD_YELLOWO,
         };
-        gs.player.message = Some(std::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
+        gs.player.message = Some(alloc::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
         gs.sound
             .sound_queue
             .push(SoundRequest::PlayerUseLockedDoor(color));
@@ -1439,7 +1441,7 @@ pub fn dispatch_pending_monster_crossings(gs: &mut GameState, level: &mut Level)
     if gs.pending_monster_crossings.is_empty() {
         return;
     }
-    let pending = std::mem::take(&mut gs.pending_monster_crossings);
+    let pending = core::mem::take(&mut gs.pending_monster_crossings);
     for (ld_idx, actor) in pending {
         let special = match level.linedefs.get(ld_idx) {
             Some(ld) => ld.special,

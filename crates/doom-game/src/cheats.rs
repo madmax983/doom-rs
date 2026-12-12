@@ -8,7 +8,7 @@
 //! `player.message` to the `STSTR_*` text; warps, music changes and the
 //! automap cheat are returned as a [`CheatEvent`] for the app to carry out.
 
-use std::borrow::Cow;
+use alloc::borrow::Cow;
 
 use crate::music::{self, IdmusResult};
 use crate::player::powers;

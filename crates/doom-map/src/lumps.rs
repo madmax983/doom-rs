@@ -18,6 +18,7 @@
 //! | REJECT    | ceil(N²/8)  |
 //! | BLOCKMAP  | variable    |
 
+use crate::prelude::*;
 use doom_types::Fixed16_16;
 use thiserror::Error;
 
@@ -756,7 +757,7 @@ impl Blockmap {
         // infinite line and has no bbox guard) to miss line 0 and slide along a
         // different wall than vanilla, desyncing demos.
 
-        std::iter::from_fn(move || {
+        core::iter::from_fn(move || {
             if pos + 1 >= data.len() {
                 return None;
             }

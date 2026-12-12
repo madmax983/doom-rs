@@ -29,6 +29,8 @@
 //! }
 //! ```
 
+use crate::prelude::*;
+
 // ---------------------------------------------------------------------------
 // Name comparison helper
 // ---------------------------------------------------------------------------
@@ -861,7 +863,7 @@ mod tests {
         let name = b"FLOOR4_8";
         let result = anim.current_flat(name);
         assert!(
-            std::ptr::eq(result, name),
+            core::ptr::eq(result, name),
             "non-animated flat should return the same reference"
         );
     }
@@ -874,7 +876,7 @@ mod tests {
         let name = b"BRICK1\0\0";
         let result = anim.current_wall(name);
         assert!(
-            std::ptr::eq(result, name),
+            core::ptr::eq(result, name),
             "non-animated wall should return the same reference"
         );
     }

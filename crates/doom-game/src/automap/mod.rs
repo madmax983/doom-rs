@@ -18,13 +18,15 @@
 //! `AM_clipMline`'s Cohen-Sutherland clip and `AM_drawFline`'s line
 //! stepping, so the picture matches pixel for pixel.
 
+use crate::prelude::*;
+
 mod draw;
 mod title;
 
 #[cfg(test)]
 mod tests;
 
-use std::borrow::Cow;
+use alloc::borrow::Cow;
 
 use doom_map::Level;
 use doom_types::Fixed16_16;

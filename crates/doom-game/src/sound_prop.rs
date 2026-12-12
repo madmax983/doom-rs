@@ -1,4 +1,5 @@
 use crate::mobj::MobjHandle;
+use crate::prelude::*;
 use crate::state::{GameState, LockedDoorColor};
 use doom_types::Fixed16_16;
 use doom_types::sfx::SfxId;

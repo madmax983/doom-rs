@@ -8,6 +8,7 @@
 //! with a state-driven approach that correctly handles animation frames and
 //! the fullbright flag.
 
+use crate::prelude::*;
 use doom_game::mobj::MobjStateEntry;
 use doom_game::states::sprite_names;
 

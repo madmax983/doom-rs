@@ -21,6 +21,7 @@
 //!   lump aliasing tricks — a full Verus proof would quantify this.)
 
 use crate::lump::{LumpDef, LumpName, RawLumpEntry};
+use crate::prelude::*;
 use thiserror::Error;
 
 /// WAD type identifier.

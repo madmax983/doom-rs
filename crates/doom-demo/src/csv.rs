@@ -4,7 +4,8 @@
 //! the parsed demo tics and player input commands into a human-readable CSV.
 
 use crate::DemoPlayer;
-use std::fmt::Write;
+use crate::prelude::*;
+use core::fmt::Write;
 
 /// Exports a parsed `DemoPlayer` to a CSV string.
 pub fn export_demo_to_csv(player: &mut DemoPlayer) -> String {

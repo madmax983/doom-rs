@@ -27,16 +27,16 @@ license = "GPL-2.0-only"
 # ---------------------------------------------------------------------------
 [workspace.dependencies]
 # Internal crates
-doom-types    = { path = "crates/doom-types" }
-doom-wad      = { path = "crates/doom-wad" }
-doom-map      = { path = "crates/doom-map" }
-doom-game     = { path = "crates/doom-game" }
-doom-renderer = { path = "crates/doom-renderer" }
+doom-types    = { path = "crates/doom-types", default-features = false }
+doom-wad      = { path = "crates/doom-wad", default-features = false }
+doom-map      = { path = "crates/doom-map", default-features = false }
+doom-game     = { path = "crates/doom-game", default-features = false }
+doom-renderer = { path = "crates/doom-renderer", default-features = false }
 doom-tui      = { path = "crates/doom-tui" }
 doom-present  = { path = "crates/doom-present" }
 doom-audio    = { path = "crates/doom-audio" }
 doom-net      = { path = "crates/doom-net" }
-doom-demo     = { path = "crates/doom-demo" }
+doom-demo     = { path = "crates/doom-demo", default-features = false }
 
 # Rendering
 ratatui   = "0.30.0"
@@ -45,8 +45,13 @@ crossterm = "0.29.0"
 # Audio
 cpal = "0.15"
 
+# no_std support for the engine crates (see docs/adr/0011-no-std-engine.md)
+hashbrown  = "0.17"
+num-traits = { version = "0.2", default-features = false, features = ["libm"] }
+once_cell  = { version = "1", default-features = false, features = ["alloc", "race"] }
+
 # Data / Error
-thiserror = "2"
+thiserror = { version = "2", default-features = false }
 anyhow    = "1"
 bytemuck  = { version = "1", features = ["derive"] }
 clap      = { version = "4", features = ["derive"] }

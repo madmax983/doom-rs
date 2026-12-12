@@ -9,6 +9,12 @@
 //! - All sidedef sector refs in bounds
 //! - Reject size == `ceil(N_SECTORS² / 8)`
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+// `alloc` is always linked; without `std` its macros come in by `macro_use`.
+#[cfg_attr(not(any(feature = "std", test)), macro_use)]
+extern crate alloc;
+
 pub mod ascii;
 pub mod bsp;
 pub mod geojson;
@@ -18,6 +24,7 @@ pub mod json;
 pub mod level;
 pub mod lumps;
 pub mod obj;
+mod prelude;
 pub mod svg;
 pub mod udmf;
 

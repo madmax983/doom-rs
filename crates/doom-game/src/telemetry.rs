@@ -3,7 +3,8 @@
 //! Records player movements and major events (kills, item pickups, damage)
 //! to allow generating spatial heatmaps and session analysis.
 
-use std::fmt;
+use crate::prelude::*;
+use core::fmt;
 
 /// Types of trackable telemetry events.
 #[derive(Debug, Clone, PartialEq, Eq)]

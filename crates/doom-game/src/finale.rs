@@ -17,6 +17,8 @@
 //! [`FinaleAudio`] and leaves drawing to the renderer, which reads the public
 //! accessors.
 
+use crate::prelude::*;
+
 pub mod text;
 
 use doom_types::mobj_kind::MobjKind;
@@ -664,7 +666,7 @@ impl Finale {
 
     /// Take the sounds and music changes queued since the last call.
     pub fn take_audio(&mut self) -> Vec<FinaleAudio> {
-        std::mem::take(&mut self.audio)
+        core::mem::take(&mut self.audio)
     }
 
     fn change_music(&mut self, music: &'static str) {

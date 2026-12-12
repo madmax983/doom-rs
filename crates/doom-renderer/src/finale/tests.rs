@@ -21,7 +21,7 @@ pub fn patch(width: u16, height: u16, colour: u8, left: i16, top: i16) -> Vec<u8
         out.push(0);
         out.push(u8::try_from(h).expect("short column"));
         out.push(0);
-        out.extend(std::iter::repeat_n(colour, h));
+        out.extend(core::iter::repeat_n(colour, h));
         out.push(0);
         out.push(0xFF);
     }

@@ -3,6 +3,11 @@ name    = "doom-demo"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = ["std"]
+# Link std. Off for no_std (core + alloc) builds.
+std = ["doom-types/std", "thiserror/std"]
+
 [dependencies]
 doom-types = { workspace = true }
 thiserror  = { workspace = true }

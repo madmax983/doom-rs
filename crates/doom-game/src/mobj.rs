@@ -9,6 +9,7 @@
 //! `free()` invalidates all existing handles for that slot.  `get()` checks
 //! the generation before returning a reference, so stale handles return `None`.
 
+use crate::prelude::*;
 use doom_types::mobj_kind::MobjKind;
 use doom_types::{Bam, Fixed16_16};
 

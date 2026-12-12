@@ -27,6 +27,7 @@ use crate::lumps::{
     FLAG_BLOCKING, FLAG_BLOCKMONSTERS, FLAG_DONTPEGBOTTOM, FLAG_DONTPEGTOP, FLAG_TWO_SIDED,
     Linedef, Sector, Sidedef, Thing, Vertex,
 };
+use crate::prelude::*;
 use doom_types::Fixed16_16;
 
 const FLAG_SECRET: u16 = 0x0020;

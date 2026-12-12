@@ -12,6 +12,7 @@
 //! As in [`crate::monster_attacks`], `P_Random` draw order, `P_SpawnMobj`
 //! calls (each draws `lastlook`) and state changes follow the C source exactly.
 
+use crate::prelude::*;
 use doom_map::Level;
 use doom_types::Fixed16_16;
 use doom_types::mobj_kind::MobjKind;

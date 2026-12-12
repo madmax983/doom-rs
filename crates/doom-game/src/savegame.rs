@@ -8,6 +8,7 @@
 //! `load_game(&save_game(gs, ...)).expect("Value must exist").state` must produce a `GameState`
 //! equivalent to the original.
 
+use crate::prelude::*;
 use doom_types::limits::{NUM_AMMO, NUM_WEAPONS};
 use doom_types::{Bam, Fixed16_16};
 

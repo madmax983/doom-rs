@@ -8,10 +8,11 @@
 use crate::font::BitmapFont;
 use crate::framebuffer::Framebuffer;
 use crate::patch_cache::PatchCache;
+use crate::prelude::*;
+use core::fmt::Write as _;
 use doom_game::menu::{GameMenu, MenuAction, MenuPage, TitlePhase, TitleScreen};
 use doom_types::limits::{FB_SIZE, FB_WIDTH};
 use doom_wad::WadStack;
-use std::fmt::Write as _;
 
 // ---------------------------------------------------------------------------
 // Color constants

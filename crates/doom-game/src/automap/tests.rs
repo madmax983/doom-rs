@@ -246,7 +246,7 @@ fn computer_map_shows_unmapped_lines_in_gray() {
     let gray = count(&fb, GRAYS + 3);
     assert!(gray > 0);
     // Only the first line: ML_DONTDRAW stays hidden on the computer map.
-    let rows: std::collections::BTreeSet<usize> = (0..FB_LEN)
+    let rows: alloc::collections::BTreeSet<usize> = (0..FB_LEN)
         .filter(|&i| fb[i] == GRAYS + 3)
         .map(|i| i / 320)
         .collect();

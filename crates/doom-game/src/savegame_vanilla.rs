@@ -4,6 +4,7 @@
 //! parse the fixed vanilla header, but full payload read/write still returns an
 //! explicit unsupported error until the engine has a faithful serializer.
 
+use crate::prelude::*;
 use crate::savegame::{SaveError, SaveGame};
 use crate::state::GameState;
 

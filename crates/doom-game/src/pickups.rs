@@ -317,7 +317,7 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
         return false;
     }
     if let Some(msg) = pickup_message(sprite, had_key, gs.player.health()) {
-        gs.player.message = Some(std::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
+        gs.player.message = Some(alloc::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
     }
 
     // Vanilla `P_TouchSpecialThing` does `player->itemcount++` for MF_COUNTITEM

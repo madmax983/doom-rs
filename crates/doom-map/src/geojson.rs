@@ -4,6 +4,7 @@
 //! the 2D map layout and things into a `GeoJSON` `FeatureCollection` format.
 
 use crate::Level;
+use crate::prelude::*;
 
 /// Exports a `Level` to a `GeoJSON` string containing `LineStrings` and Points.
 ///

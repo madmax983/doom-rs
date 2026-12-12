@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn render_flag_hash_works() {
-        use std::collections::HashSet;
+        use hashbrown::HashSet;
         let mut set = HashSet::new();
         set.insert(RenderFlag::Normal);
         set.insert(RenderFlag::Fuzz);
