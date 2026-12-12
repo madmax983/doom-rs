@@ -556,7 +556,7 @@ fn close_only_door_keeps_pressing_without_reversing() {
         60,
         "doors never crush"
     );
-    assert!(sector_sounds(&gs).is_empty());
+    assert_eq!(sector_sounds(&gs), Vec::<SfxId>::new());
 }
 
 #[test]
@@ -630,7 +630,7 @@ fn floor_arrives_one_tic_after_an_exact_landing() {
     crate::specials::tick_floors(&mut gs, &mut level);
     assert_eq!(level.sectors[LIFT].floor_height, fx(16));
     assert_eq!(gs.movers.active_floors.len(), 1, "still moving: `ok`");
-    assert!(sector_sounds(&gs).is_empty());
+    assert_eq!(sector_sounds(&gs), Vec::<SfxId>::new());
     crate::specials::tick_floors(&mut gs, &mut level);
     assert!(gs.movers.active_floors.is_empty());
     assert_eq!(sector_sounds(&gs), vec![SfxId::PSTOP]);
