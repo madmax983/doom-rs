@@ -25,7 +25,11 @@
 //! - `player_view::move_viewheight` keeps the eye in `[VIEWHEIGHT/2,
 //!   VIEWHEIGHT]` and always springs back from a squat;
 //! - `mover_sound::stnmov_due` (vanilla `!(leveltime & 7)`) fires on exactly
-//!   every eighth tic.
+//!   every eighth tic;
+//! - `plane::t_move_plane` (vanilla `T_MovePlane`) never moves an unblocked
+//!   plane past its destination, reports `pastdest` only when a full step
+//!   would overshoot (so an exact landing arrives one tic later), and an
+//!   unblocked mover arrives after exactly `(h - dest) / speed + 1` steps.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -627,6 +631,86 @@ proof fn lemma_stnmov_period_8(t: u32)
         requires t <= 0xFFFF_FFF7u32;
     assert(((t & 7) == 0) ==> !((add(t, 1) & 7) == 0)) by (bit_vector)
         requires t <= 0xFFFF_FFF7u32;
+}
+
+/// Models `plane::t_move_plane` for an unblocked plane moving down (a
+/// lowering floor or a closing ceiling): `(new height, pastdest)`. Moving up
+/// is the mirror image (`dest - h`), so the lemmas below cover both.
+pub open spec fn plane_step_down(h: int, speed: int, dest: int) -> (int, bool) {
+    if h - speed < dest { (dest, true) } else { (h - speed, false) }
+}
+
+/// An unblocked plane never passes its destination, and it is on the
+/// destination whenever it reports `pastdest`.
+proof fn lemma_plane_step_never_passes_dest(h: int, speed: int, dest: int)
+    requires
+        speed > 0,
+        h >= dest,
+    ensures
+        plane_step_down(h, speed, dest).0 >= dest,
+        plane_step_down(h, speed, dest).0 <= h,
+        plane_step_down(h, speed, dest).1 ==> plane_step_down(h, speed, dest).0 == dest,
+{
+}
+
+/// A step that lands exactly on the destination is `ok`, not `pastdest`;
+/// the next step from there is `pastdest` and stays put.
+proof fn lemma_exact_landing_arrives_next_tic(h: int, speed: int)
+    requires
+        speed > 0,
+    ensures
+        plane_step_down(h, speed, h - speed) == (h - speed, false),
+        plane_step_down(h - speed, speed, h - speed) == (h - speed, true),
+{
+}
+
+/// Steps an unblocked plane takes from `h` until (and including) the
+/// `pastdest` step.
+pub open spec fn steps_to_pastdest(h: int, speed: int, dest: int) -> int
+    decreases h - dest + 1,
+{
+    if speed <= 0 || h < dest || h - speed < dest {
+        1
+    } else {
+        1 + steps_to_pastdest(h - speed, speed, dest)
+    }
+}
+
+/// An unblocked mover reports `pastdest` on step `(h - dest) / speed + 1`:
+/// one step later than the naive count when `speed` divides the distance.
+proof fn lemma_steps_to_pastdest(h: int, speed: int, dest: int)
+    requires
+        speed > 0,
+        h >= dest,
+    ensures
+        steps_to_pastdest(h, speed, dest) == (h - dest) / speed + 1,
+    decreases h - dest,
+{
+    if h - speed < dest {
+        lemma_small_div_is_zero(h - dest, speed);
+    } else {
+        lemma_steps_to_pastdest(h - speed, speed, dest);
+        lemma_div_minus_one(h - dest, speed);
+    }
+}
+
+proof fn lemma_small_div_is_zero(x: int, d: int)
+    requires
+        0 <= x < d,
+    ensures
+        x / d == 0,
+{
+    vstd::arithmetic::div_mod::lemma_basic_div(x, d);
+}
+
+proof fn lemma_div_minus_one(x: int, d: int)
+    requires
+        d > 0,
+        x >= d,
+    ensures
+        (x - d) / d + 1 == x / d,
+{
+    vstd::arithmetic::div_mod::lemma_div_plus_one(x - d, d);
 }
 
 } // verus!

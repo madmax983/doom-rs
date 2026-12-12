@@ -15,7 +15,6 @@
 //! - `ev_teleport`: teleport an actor to a teleport destination thing (kind 14).
 //! - `player_sector_index`: find which sector the player is standing in.
 
-use crate::prelude::*;
 use doom_map::{Level, SIDEDEF_NONE};
 use doom_types::sfx::SfxId;
 use doom_types::{FIXED_ONE, Fixed16_16};
@@ -661,187 +660,6 @@ pub fn tick_sector_lights(gs: &mut GameState, level: &mut Level) {
 }
 
 // ---------------------------------------------------------------------------
-// P_ChangeSector / P_ThingHeightClip (vanilla p_map.c)
-// ---------------------------------------------------------------------------
-
-/// Vanilla `P_ThingHeightClip` "onfloor" snapshot: the handles of things that
-/// are resting on the floor of `sector_idx` *before* its floor plane moves.
-///
-/// In chocolate-doom a thing is "on the floor" when `thing->z == thing->floorz`,
-/// where `floorz` is the support height computed by `P_CheckPosition`
-/// (`tmfloorz` — the highest floor under the thing's bounding box).  A rider is
-/// dragged by *this* sector only when that support height is the sector's
-/// current floor, so we pre-filter cheaply on `z == old_floor` and then confirm
-/// with [`crate::movement::support_state_at`] that the thing is genuinely
-/// resting on its support (not merely passing through that height).
-///
-/// This matches vanilla's blockbox iteration in effect: a rider standing over
-/// the sector edge (origin in an adjacent, lower sector but bounding box on the
-/// lift) is included, because its support floor comes from the moving sector via
-/// the shared two-sided line.
-fn capture_onfloor_things(gs: &GameState, level: &Level, sector_idx: usize) -> Vec<MobjHandle> {
-    let old_floor = level.sectors[sector_idx].floor_height;
-    let mut resting = Vec::new();
-    for handle in gs.mobjslab.iter_handles() {
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            continue;
-        };
-        // Cheap pre-filter: only things sitting exactly at the sector's current
-        // floor height can be riding it.
-        if mo.z.to_int() != old_floor.to_int() {
-            continue;
-        }
-        // Confirm genuinely onfloor: support floorz (pre-move) equals z.
-        let Some((floorz, _)) =
-            crate::movement::support_state_at(&gs.mobjslab, handle, mo.x, mo.y, level)
-        else {
-            continue;
-        };
-        if floorz == mo.z {
-            resting.push(handle);
-        }
-    }
-    resting
-}
-
-/// Vanilla `T_MovePlane` arrival step for a plane moving toward `dest`.
-///
-/// Returns `(new_height, reached)`. `reached` mirrors vanilla's `pastdest`
-/// result: it is `true` only on the tic where a *full* `speed` step would move
-/// **strictly past** `dest` (`floorheight - speed < dest` for a lowering plane,
-/// `floorheight + speed > dest` for a rising one). When a full step lands the
-/// plane *exactly* on `dest`, vanilla takes the `else` branch and returns `ok`
-/// (not `pastdest`) that tic — the plane is placed on `dest` but the mover does
-/// **not** transition; arrival is only reported the following tic, once any
-/// further step would overshoot. Callers must gate their phase change
-/// (enter-wait / stop / remove) on `reached`, not on `new_height == dest`, so a
-/// mover that reaches its destination on an exact step waits the extra tic
-/// vanilla does. `up` selects the raising vs lowering test.
-fn t_move_plane_step(
-    height: Fixed16_16,
-    speed: Fixed16_16,
-    dest: Fixed16_16,
-    up: bool,
-) -> (Fixed16_16, bool) {
-    if up {
-        if height + speed > dest {
-            (dest, true)
-        } else {
-            (height + speed, false)
-        }
-    } else if height - speed < dest {
-        (dest, true)
-    } else {
-        (height - speed, false)
-    }
-}
-
-/// Move `sector_idx`'s floor to `new_floor`, dragging riders (vanilla
-/// `T_MovePlane` -> `P_ChangeSector` -> `P_ThingHeightClip`).
-///
-/// A thing standing on the floor before the move (`onfloor`, i.e.
-/// `z == floorz`) rides the plane: after the height changes its `z` is snapped
-/// to the recomputed support floor.  This is the mechanism by which a lowering
-/// lift/plat pulls the player's `z` down within the same tic — without it the
-/// player is left hovering above the new floor and is (incorrectly) treated as
-/// airborne on the following tic, diverging friction/thrust and the demo.
-///
-/// Only the `onfloor` branch of `P_ThingHeightClip` is ported here (rider drag);
-/// the floating-thing ceiling clamp and crush damage are left to the existing
-/// crusher path.
-fn move_floor_height_clip(
-    gs: &mut GameState,
-    level: &mut Level,
-    sector_idx: usize,
-    new_floor: Fixed16_16,
-) {
-    let old_floor = level.sectors[sector_idx].floor_height;
-    if new_floor == old_floor {
-        return;
-    }
-
-    // onfloor = (thing->z == thing->floorz), sampled at the PRE-move height.
-    let resting = capture_onfloor_things(gs, level, sector_idx);
-
-    // T_MovePlane: commit the new plane height.
-    level.sectors[sector_idx].floor_height = new_floor;
-
-    // P_ThingHeightClip (onfloor branch): riders follow the floor to its new
-    // support height, recomputed against the moved sector.
-    for handle in resting {
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            continue;
-        };
-        let (x, y) = (mo.x, mo.y);
-        if let Some((floorz, _)) =
-            crate::movement::support_state_at(&gs.mobjslab, handle, x, y, level)
-        {
-            if let Some(mo) = gs.mobjslab.get_mut(handle) {
-                mo.z = floorz;
-            }
-        }
-    }
-}
-
-/// Vanilla `P_ChangeSector` / `PIT_ChangeSector` "crunch bodies to giblets"
-/// path, restricted to the corpse case that a descending ceiling (a closing
-/// door or a crusher) reaches.
-///
-/// After a sector's ceiling moves down, vanilla re-clips every thing touching
-/// the sector (`P_ThingHeightClip`).  A thing that no longer fits
-/// (`ceilingz - floorz < height`) and is already dead (`health <= 0`) is
-/// crunched into giblets: its state becomes `S_GIBS` (sprite POL5), it loses
-/// `MF_SOLID`, and its `height`/`radius` collapse to zero so live actors can
-/// walk over the remains.  A live blocker instead sets `nofit` (door reversal),
-/// which is handled elsewhere and intentionally not replicated here.
-///
-/// Corpses only: this makes no RNG draws and does not spray blood (that is the
-/// `crushchange` shootable-thing branch, which never applies to a plain door).
-fn change_sector_crush_corpses(gs: &mut GameState, level: &Level, sector_idx: usize) {
-    if sector_idx >= level.sectors.len() {
-        return;
-    }
-    let mut to_gib: Vec<MobjHandle> = Vec::new();
-    for handle in gs.mobjslab.iter_handles() {
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            continue;
-        };
-        // Only already-dead bodies are crunched to giblets; live/shootable
-        // things set `nofit` (door reversal) instead — not handled here.
-        if mo.health > 0 {
-            continue;
-        }
-        let (x, y, height) = (mo.x, mo.y, mo.height);
-        // Vanilla P_ThingHeightClip via P_CheckPosition: tmfloorz / tmceilingz
-        // are the highest floor / lowest ceiling opening over the body's
-        // bounding box. `touches` is P_ChangeSector's "in the moving sector's
-        // blockbox" gate — the body is only re-clipped by this sector's move
-        // when its bbox actually reaches into `sector_idx`.
-        let Some((floorz, ceilingz, touches)) =
-            crate::movement::bbox_open_heights(&gs.mobjslab, handle, x, y, level, sector_idx)
-        else {
-            continue;
-        };
-        if !touches {
-            continue;
-        }
-        if ceilingz - floorz < height {
-            to_gib.push(handle);
-        }
-    }
-
-    for handle in to_gib {
-        if let Some(mo) = gs.mobjslab.get_mut(handle) {
-            mo.state = crate::mobj::StateNum(crate::states::ids::S_GIBS);
-            mo.tics = -1;
-            mo.flags &= !crate::mobj::flags::MF_SOLID;
-            mo.height = Fixed16_16::ZERO;
-            mo.radius = Fixed16_16::ZERO;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // tick_doors
 // ---------------------------------------------------------------------------
 
@@ -888,7 +706,14 @@ pub(crate) fn sector_sound_origin(level: &Level, sector_idx: usize) -> (Fixed16_
     )
 }
 
-/// Advance every active door thinker one tic (`T_VerticalDoor`).
+/// Advance every active door thinker one tic (vanilla `T_VerticalDoor`).
+///
+/// A door moves its plane through [`crate::plane::t_move_plane`], so it
+/// arrives (and starts its wait) only on the `pastdest` tic, and a closing
+/// door that hits a live shootable thing goes back up with `sfx_doropn`,
+/// except the close-only kinds (`vld_close`, `vld_blazeClose`: no wait and no
+/// reopen), which keep pressing down on it. A countdown that runs out only
+/// changes direction; the door moves again on the next tic.
 pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
     const CLOSE_WAIT_OPEN_DELAY: i32 = 1050; // 30 s at 35 Hz
 
@@ -896,105 +721,107 @@ pub fn tick_doors(gs: &mut GameState, level: &mut Level) {
 
     active_doors.retain_mut(|door| {
         let sector_idx = door.sector;
+        if sector_idx >= level.sectors.len() {
+            return false;
+        }
 
-        // ── Close-wait-open: waiting at closed position before reopening ──
+        // ── Close-wait-open: waiting at the closed position (`direction 0`) ──
         if door.reopen_countdown > 0 {
             door.reopen_countdown -= 1;
+            if door.reopen_countdown == 0 {
+                door.target_height = door.reopen_height;
+                door.speed = door.speed.abs();
+                door.reopen_height = Fixed16_16::ZERO;
+                door.reopen_countdown = -1;
+                crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::DOROPN);
+            }
             return true;
         }
-        if door.reopen_countdown == 0 {
-            // Delay expired — start reopening.
-            let rh = door.reopen_height;
-            door.target_height = rh;
-            door.speed = DOOR_SPEED; // positive = opening
-            door.reopen_height = Fixed16_16::ZERO;
-            door.reopen_countdown = -1;
-            crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::DOROPN);
-            // Fall through to movement logic.
-        }
 
-        // ── Standard open-wait-close countdown ──
-        let countdown = door.countdown;
-        let speed_abs = door.speed.abs();
-
-        if countdown > 0 {
+        // ── Open-wait-close: waiting at the top (`direction 0`) ──
+        if door.countdown > 0 {
             door.countdown -= 1;
+            if door.countdown == 0 {
+                let speed_abs = door.speed.abs();
+                door.speed = -speed_abs;
+                door.countdown = -1;
+                let sfx = if is_blazing_speed(speed_abs) {
+                    SfxId::BDCLS
+                } else {
+                    SfxId::DORCLS
+                };
+                crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
+            }
             return true;
         }
-        if countdown == 0 {
-            // Start closing — negate speed so it moves downward.
-            door.speed = -speed_abs;
-            if let Some(sector) = level.sectors.get(sector_idx) {
-                door.target_height = sector.floor_height;
-            }
-            door.countdown = -1;
-            let sfx = if is_blazing_speed(speed_abs) {
-                SfxId::BDCLS
-            } else {
-                SfxId::DORCLS
-            };
-            crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
-        }
 
-        // ── Move toward target ──
+        let surface = if door.is_ceiling {
+            crate::plane::Surface::Ceiling
+        } else {
+            crate::plane::Surface::Floor
+        };
         let speed = door.speed;
-        let target = door.target_height;
-        let is_ceiling = door.is_ceiling;
-        let reopen_height = door.reopen_height;
-        let wait_tics = door.wait_tics;
+        let up = speed > Fixed16_16::ZERO;
+        // A closing door always heads for the sector's current floor.
+        let dest = if up {
+            door.target_height
+        } else {
+            level.sectors[sector_idx].floor_height
+        };
+        let res = crate::plane::t_move_plane(
+            gs,
+            level,
+            sector_idx,
+            speed.abs(),
+            dest,
+            false,
+            surface,
+            up,
+        );
+        door.current_height = if door.is_ceiling {
+            level.sectors[sector_idx].ceil_height
+        } else {
+            level.sectors[sector_idx].floor_height
+        };
 
-        if sector_idx < level.sectors.len() {
-            let cur = if is_ceiling {
-                level.sectors[sector_idx].ceil_height
-            } else {
-                level.sectors[sector_idx].floor_height
-            };
-            let raw = cur + speed;
-            let reached = if speed > Fixed16_16::ZERO {
-                raw >= target
-            } else {
-                raw <= target
-            };
-            let new_h = if reached { target } else { raw };
-
-            if is_ceiling {
-                let old_h = level.sectors[sector_idx].ceil_height;
-                level.sectors[sector_idx].ceil_height = new_h;
-                // Vanilla T_MovePlane calls P_ChangeSector after moving the
-                // plane. A descending ceiling crunches any corpse it reaches
-                // into giblets (PIT_ChangeSector), matching vanilla exactly.
-                if new_h < old_h {
-                    change_sector_crush_corpses(gs, level, sector_idx);
-                }
-            } else {
-                // Floor door: drag riders with the plane (P_ChangeSector).
-                move_floor_height_clip(gs, level, sector_idx, new_h);
-            }
-            door.current_height = new_h;
-
-            if reached {
-                if speed > Fixed16_16::ZERO && wait_tics > 0 {
-                    door.countdown = wait_tics;
+        match res {
+            crate::plane::PlaneResult::PastDest if up => {
+                if door.wait_tics > 0 {
+                    // vld_normal / vld_blazeRaise: wait at the top.
+                    door.countdown = door.wait_tics;
                     return true;
                 }
-
-                // Close-wait-open: start the reopen delay instead of removing.
-                if speed < Fixed16_16::ZERO && reopen_height != Fixed16_16::ZERO {
+                // vld_open / vld_blazeOpen / vld_close30ThenOpen: done.
+                false
+            }
+            crate::plane::PlaneResult::PastDest => {
+                // vld_close30ThenOpen: wait 30 s at the bottom, then reopen.
+                if door.reopen_height != Fixed16_16::ZERO {
                     door.reopen_countdown = CLOSE_WAIT_OPEN_DELAY;
                     return true;
                 }
-
-                // Vanilla T_VerticalDoor: a blazing door (blazeRaise /
-                // blazeClose) plays `sfx_bdcls` again as it shuts.
-                if speed < Fixed16_16::ZERO && is_blazing_speed(-speed) {
+                // Vanilla: a blazing door (blazeRaise / blazeClose) plays
+                // `sfx_bdcls` again as it shuts.
+                if is_blazing_speed(-speed) {
                     crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::BDCLS);
                 }
-
-                return false;
+                false
             }
+            crate::plane::PlaneResult::Crushed if !up => {
+                let close_only = door.wait_tics <= 0 && door.reopen_height == Fixed16_16::ZERO;
+                if !close_only {
+                    // Something is in the way: go back up.
+                    door.speed = -speed;
+                    if door.reopen_height != Fixed16_16::ZERO {
+                        door.target_height = door.reopen_height;
+                        door.reopen_height = Fixed16_16::ZERO;
+                    }
+                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::DOROPN);
+                }
+                true
+            }
+            _ => true,
         }
-
-        true
     });
 
     gs.movers.active_doors = active_doors;
@@ -1907,23 +1734,51 @@ pub fn tick_platforms(gs: &mut GameState, level: &mut Level) {
                 }
             }
             PlatformStatus::Down => {
-                let new_floor =
-                    (level.sectors[sector_idx].floor_height - plat.speed).max(plat.low_height);
-                move_floor_height_clip(gs, level, sector_idx, new_floor);
-                if new_floor <= plat.low_height {
+                let res = crate::plane::t_move_plane(
+                    gs,
+                    level,
+                    sector_idx,
+                    plat.speed,
+                    plat.low_height,
+                    false,
+                    crate::plane::Surface::Floor,
+                    false,
+                );
+                if res == crate::plane::PlaneResult::PastDest {
                     plat.status = PlatformStatus::Waiting;
                     plat.wait_remaining = plat.wait_tics;
                     crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
                 }
             }
             PlatformStatus::Up => {
-                let new_floor =
-                    (level.sectors[sector_idx].floor_height + plat.speed).min(plat.high_height);
-                move_floor_height_clip(gs, level, sector_idx, new_floor);
-                if new_floor >= plat.high_height {
-                    plat.status = PlatformStatus::Waiting;
-                    plat.wait_remaining = plat.wait_tics;
-                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
+                let res = crate::plane::t_move_plane(
+                    gs,
+                    level,
+                    sector_idx,
+                    plat.speed,
+                    plat.high_height,
+                    false,
+                    crate::plane::Surface::Floor,
+                    true,
+                );
+                match res {
+                    crate::plane::PlaneResult::Crushed => {
+                        // Something is in the way: go back down.
+                        plat.status = PlatformStatus::Down;
+                        plat.wait_remaining = plat.wait_tics;
+                        crate::mover_sound::start_sector_sound(
+                            gs,
+                            level,
+                            sector_idx,
+                            SfxId::PSTART,
+                        );
+                    }
+                    crate::plane::PlaneResult::PastDest => {
+                        plat.status = PlatformStatus::Waiting;
+                        plat.wait_remaining = plat.wait_tics;
+                        crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
+                    }
+                    crate::plane::PlaneResult::Ok => {}
                 }
             }
         }
@@ -2093,70 +1948,39 @@ pub fn tick_floors(gs: &mut GameState, level: &mut Level) {
             return true;
         }
 
-        let speed = floor_mover.speed;
-        let direction = floor_mover.direction;
-        let target = floor_mover.target_height;
         let wait_tics = floor_mover.wait_tics;
-        let crush = floor_mover.crush;
-        let crush_dmg: i32 = if crush == crate::state::CrushBehavior::Crush {
-            10
-        } else {
-            0
-        };
         // A mover that waits is a lift (vanilla plat): `pstart`/`pstop` only.
         // Every other floor is vanilla `T_MoveFloor`: `stnmov` every 8 tics
         // while moving and `pstop` when it arrives.
         let is_lift = wait_tics > 0;
+        let up = floor_mover.direction == MoveDirection::Up;
 
-        match direction {
-            MoveDirection::Down => {
-                let new_floor = (level.sectors[sector_idx].floor_height - speed).max(target);
-                move_floor_height_clip(gs, level, sector_idx, new_floor);
-                if !is_lift {
-                    crate::mover_sound::plane_move_sound(gs, level, sector_idx);
-                }
+        // Vanilla T_MoveFloor: one T_MovePlane step. A `crushed` result needs
+        // no handling here: a crushing floor keeps rising into the blocker
+        // (damaging it every 4 tics), any other floor stays put and retries.
+        let res = crate::plane::t_move_plane(
+            gs,
+            level,
+            sector_idx,
+            floor_mover.speed,
+            floor_mover.target_height,
+            floor_mover.crush == crate::state::CrushBehavior::Crush,
+            crate::plane::Surface::Floor,
+            up,
+        );
+        if !is_lift {
+            crate::mover_sound::plane_move_sound(gs, level, sector_idx);
+        }
 
-                if new_floor <= target {
-                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
-                    if is_lift {
-                        // Enter wait phase (e.g., lift at bottom).
-                        floor_mover.waiting = true;
-                        floor_mover.wait_remaining = wait_tics;
-                    } else {
-                        // One-shot: remove.
-                        return false;
-                    }
-                }
-            }
-            MoveDirection::Up => {
-                // Pre-clamp height, matching vanilla's crush check against the
-                // uncapped `floor += speed` value.
-                let raw = level.sectors[sector_idx].floor_height + speed;
-                let new_floor = raw.min(target);
-
-                // Crush damage when raising into something.
-                if crush == crate::state::CrushBehavior::Crush && crush_dmg > 0 {
-                    let ceil = level.sectors[sector_idx].ceil_height;
-                    if raw >= ceil - Fixed16_16::from_int(8) {
-                        let player_handle = gs.player.handle;
-                        if let Some(pmo) = gs.mobjslab.get_mut(player_handle) {
-                            if pmo.z.to_int() >= (raw - Fixed16_16::from_int(8)).to_int() {
-                                gs.damage_player(crush_dmg);
-                            }
-                        }
-                    }
-                }
-
-                move_floor_height_clip(gs, level, sector_idx, new_floor);
-                if !is_lift {
-                    crate::mover_sound::plane_move_sound(gs, level, sector_idx);
-                }
-
-                if raw >= target {
-                    // Returning phase complete or one-shot raiser — remove.
-                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
-                    return false;
-                }
+        if res == crate::plane::PlaneResult::PastDest {
+            crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
+            if is_lift && !up {
+                // Enter wait phase (e.g., lift at bottom).
+                floor_mover.waiting = true;
+                floor_mover.wait_remaining = wait_tics;
+            } else {
+                // Arrived: remove.
+                return false;
             }
         }
 
@@ -2499,16 +2323,18 @@ pub fn tick_lifts(gs: &mut GameState, level: &mut Level) {
 
         match lift.status {
             LiftStatus::Lowering => {
-                let speed = lift.speed;
-                let low = lift.low_height;
-                // Vanilla T_MovePlane: transition to the wait phase only when a
-                // full step overshoots `low` (`pastdest`). An exact-landing step
-                // returns `ok` and defers arrival one tic, so a lift that reaches
-                // its low on an exact step waits the extra tic vanilla does.
-                let (new_floor, reached) =
-                    t_move_plane_step(level.sectors[sector_idx].floor_height, speed, low, false);
-                move_floor_height_clip(gs, level, sector_idx, new_floor);
-                if reached {
+                // Vanilla T_PlatRaise `down`: wait at the bottom on `pastdest`.
+                let res = crate::plane::t_move_plane(
+                    gs,
+                    level,
+                    sector_idx,
+                    lift.speed,
+                    lift.low_height,
+                    false,
+                    crate::plane::Surface::Floor,
+                    false,
+                );
+                if res == crate::plane::PlaneResult::PastDest {
                     lift.status = LiftStatus::Waiting;
                     lift.wait_remaining = lift.wait_tics;
                     crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
@@ -2522,14 +2348,35 @@ pub fn tick_lifts(gs: &mut GameState, level: &mut Level) {
                 }
             }
             LiftStatus::Raising => {
-                let speed = lift.speed;
-                let high = lift.high_height;
-                let (new_floor, reached) =
-                    t_move_plane_step(level.sectors[sector_idx].floor_height, speed, high, true);
-                move_floor_height_clip(gs, level, sector_idx, new_floor);
-                if reached {
-                    lift.status = LiftStatus::Done;
-                    crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
+                // Vanilla T_PlatRaise `up` (downWaitUpStay never crushes).
+                let res = crate::plane::t_move_plane(
+                    gs,
+                    level,
+                    sector_idx,
+                    lift.speed,
+                    lift.high_height,
+                    false,
+                    crate::plane::Surface::Floor,
+                    true,
+                );
+                match res {
+                    crate::plane::PlaneResult::Crushed => {
+                        // Something is in the way: go back down.
+                        lift.status = LiftStatus::Lowering;
+                        lift.wait_remaining = lift.wait_tics;
+                        crate::mover_sound::start_sector_sound(
+                            gs,
+                            level,
+                            sector_idx,
+                            SfxId::PSTART,
+                        );
+                    }
+                    crate::plane::PlaneResult::PastDest => {
+                        // P_RemoveActivePlat: gone on the arrival tic.
+                        crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::PSTOP);
+                        return false;
+                    }
+                    crate::plane::PlaneResult::Ok => {}
                 }
             }
             LiftStatus::Done => {
@@ -2770,7 +2617,8 @@ fn close_wait_open_door(gs: &mut GameState, level: &Level, sector_idx: usize) {
     {
         return;
     }
-    let reopen_h = lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
+    // Vanilla EV_DoDoor close30ThenOpen: `topheight = sec->ceilingheight`.
+    let reopen_h = sector.ceil_height;
     gs.movers.active_doors.push(DoorMover {
         sector: sector_idx,
         target_height: sector.floor_height,
@@ -5798,8 +5646,8 @@ mod tests {
             "return height = original floor"
         );
 
-        // Tick until floor lowers to 0: 64 units / speed 4 = 16 tics.
-        for _ in 0..16 {
+        // 64 units / speed 4 = 16 exact steps, then the `pastdest` tic.
+        for _ in 0..17 {
             tick_floors(&mut gs, &mut level);
         }
         assert_eq!(
@@ -5825,8 +5673,8 @@ mod tests {
         assert!(!gs.movers.active_floors[0].waiting, "wait phase must end");
 
         // Should now be heading back up to return_height (64).
-        // 64 units / speed 4 = 16 tics.
-        for _ in 0..16 {
+        // 64 units / speed 4 = 16 steps, then the `pastdest` tic.
+        for _ in 0..17 {
             tick_floors(&mut gs, &mut level);
         }
         assert_eq!(
@@ -5887,7 +5735,8 @@ mod tests {
             "target = next highest floor = 32"
         );
 
-        // Tick until floor reaches 32: 32 units / speed 1 = 32 tics.
+        // 32 units / speed 1 = 32 exact steps; vanilla arrives (`pastdest`)
+        // only on the next tic.
         for _ in 0..32 {
             tick_floors(&mut gs, &mut level);
         }
@@ -5896,6 +5745,8 @@ mod tests {
             doom_types::Fixed16_16::from_int(32),
             "floor must reach 32"
         );
+        assert_eq!(gs.movers.active_floors.len(), 1, "not past dest yet");
+        tick_floors(&mut gs, &mut level);
 
         // One-shot raiser should be removed.
         assert!(
@@ -5931,7 +5782,7 @@ mod tests {
             "target = lowest adjacent = 0"
         );
 
-        // Tick until floor reaches 0: 64 units / speed 1 = 64 tics.
+        // 64 units / speed 1 = 64 exact steps, then the `pastdest` tic.
         for _ in 0..64 {
             tick_floors(&mut gs, &mut level);
         }
@@ -5940,6 +5791,8 @@ mod tests {
             doom_types::Fixed16_16::from_int(0),
             "floor must lower to 0"
         );
+        assert_eq!(gs.movers.active_floors.len(), 1, "not past dest yet");
+        tick_floors(&mut gs, &mut level);
 
         assert!(
             gs.movers.active_floors.is_empty(),
@@ -7657,9 +7510,9 @@ mod tests {
             doom_types::Fixed16_16::from_int(64)
         );
 
-        // Tick until platform reaches low.
-        // Distance = 64 - (-32) = 96, speed = 4, takes 96/4 = 24 tics.
-        for _ in 0..24 {
+        // Distance = 64 - (-32) = 96, speed = 4: 24 exact steps, then the
+        // vanilla `pastdest` tic.
+        for _ in 0..25 {
             tick_platforms(&mut gs, &mut level);
         }
 
@@ -7682,8 +7535,8 @@ mod tests {
 
         ev_perpetual_platform(&mut gs, &level, 5, doom_types::Fixed16_16::from_int(4));
 
-        // Drive the platform down to low.
-        for _ in 0..24 {
+        // Drive the platform down to low (24 steps + the `pastdest` tic).
+        for _ in 0..25 {
             tick_platforms(&mut gs, &mut level);
         }
         assert_eq!(
@@ -11319,316 +11172,6 @@ mod tests {
         assert_eq!(
             gs.movers.active_floors[0].floor_type,
             FloorType::LowerToNearest
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Tests: P_ChangeSector / P_ThingHeightClip (rider drag)
-    // -----------------------------------------------------------------------
-
-    /// Two-sector BSP level split by a vertical two-sided line at x=64.
-    /// Sector 0 (right, x>64) has floor `right_floor`; sector 1 (left, x<64) is
-    /// the "lift" with floor `left_floor`.  Includes BSP nodes + a blockmap so
-    /// `support_state_at` resolves real floor heights (not the fallback).
-    fn make_lift_bsp_level(right_floor: i16, left_floor: i16) -> doom_map::Level {
-        use doom_map::{
-            Blockmap, FLAG_TWO_SIDED, Linedef, Reject, Sector, Seg, Sidedef, Ssector, Vertex,
-        };
-        const NODE_SUBSECTOR_BIT: u16 = 0x8000;
-
-        let vertexes = vec![
-            Vertex { x: 64, y: -128 },
-            Vertex { x: 64, y: 128 },
-            Vertex { x: 0, y: -128 },
-            Vertex { x: 0, y: 128 },
-        ];
-        let linedefs = vec![
-            Linedef {
-                from_vertex: 0,
-                to_vertex: 1,
-                flags: FLAG_TWO_SIDED,
-                special: 0,
-                tag: 0,
-                right_sidedef: 0,
-                left_sidedef: 1,
-            },
-            Linedef {
-                from_vertex: 2,
-                to_vertex: 3,
-                flags: FLAG_TWO_SIDED,
-                special: 0,
-                tag: 0,
-                right_sidedef: 0,
-                left_sidedef: 1,
-            },
-        ];
-        let sidedefs = vec![
-            Sidedef {
-                x_offset: 0,
-                y_offset: 0,
-                upper_texture: *b"UPPER\0\0\0",
-                lower_texture: *b"LOWER\0\0\0",
-                middle_texture: *b"-\0\0\0\0\0\0\0",
-                sector: 0,
-            },
-            Sidedef {
-                x_offset: 0,
-                y_offset: 0,
-                upper_texture: *b"UPPER\0\0\0",
-                lower_texture: *b"LOWER\0\0\0",
-                middle_texture: *b"-\0\0\0\0\0\0\0",
-                sector: 1,
-            },
-        ];
-        let sectors = vec![
-            Sector {
-                floor_height: doom_types::Fixed16_16::from_int(i32::from(right_floor)),
-                ceil_height: doom_types::Fixed16_16::from_int(128),
-                floor_flat: *b"FLAT1\0\0\0",
-                ceil_flat: *b"FLAT2\0\0\0",
-                light_level: 192,
-                special: 0,
-                tag: 0,
-            },
-            Sector {
-                floor_height: doom_types::Fixed16_16::from_int(i32::from(left_floor)),
-                ceil_height: doom_types::Fixed16_16::from_int(128),
-                floor_flat: *b"FLAT1\0\0\0",
-                ceil_flat: *b"FLAT2\0\0\0",
-                light_level: 192,
-                special: 0,
-                tag: 0,
-            },
-        ];
-        let segs = vec![
-            Seg {
-                from_vertex: 0,
-                to_vertex: 1,
-                angle: 0,
-                linedef: 0,
-                direction: 0,
-                offset: 0,
-            },
-            Seg {
-                from_vertex: 3,
-                to_vertex: 2,
-                angle: 0,
-                linedef: 1,
-                direction: 1,
-                offset: 0,
-            },
-        ];
-        let ssectors = vec![
-            Ssector {
-                seg_count: 1,
-                first_seg: 0,
-            },
-            Ssector {
-                seg_count: 1,
-                first_seg: 1,
-            },
-        ];
-        let nodes = vec![doom_map::Node {
-            x: 64,
-            y: 0,
-            dx: 0,
-            dy: 1,
-            right_bbox: doom_map::NodeBBox {
-                ymax: 128,
-                ymin: -128,
-                xmin: 64,
-                xmax: 256,
-            },
-            left_bbox: doom_map::NodeBBox {
-                ymax: 128,
-                ymin: -128,
-                xmin: -128,
-                xmax: 64,
-            },
-            right_child: NODE_SUBSECTOR_BIT,
-            left_child: NODE_SUBSECTOR_BIT | 1,
-        }];
-
-        // Blockmap: 2 columns x 1 row, 128-unit blocks, origin (0,0). Both the
-        // x=64 line (col 0) and the x=0 line (col 0) live in the left block.
-        let mut bm_data = Vec::new();
-        bm_data.extend_from_slice(&0i16.to_le_bytes()); // x origin
-        bm_data.extend_from_slice(&0i16.to_le_bytes()); // y origin
-        bm_data.extend_from_slice(&2u16.to_le_bytes()); // columns
-        bm_data.extend_from_slice(&1u16.to_le_bytes()); // rows
-        let data_start = 4u16 + 2;
-        bm_data.extend_from_slice(&data_start.to_le_bytes()); // offset for block 0
-        bm_data.extend_from_slice(&(data_start + 4).to_le_bytes()); // offset for block 1
-        // Block 0: linedefs 0 and 1.
-        bm_data.extend_from_slice(&0u16.to_le_bytes());
-        bm_data.extend_from_slice(&0u16.to_le_bytes());
-        bm_data.extend_from_slice(&1u16.to_le_bytes());
-        bm_data.extend_from_slice(&0xFFFFu16.to_le_bytes());
-        // Block 1: empty.
-        bm_data.extend_from_slice(&0u16.to_le_bytes());
-        bm_data.extend_from_slice(&0xFFFFu16.to_le_bytes());
-        let blockmap = Blockmap::parse_lump(&bm_data).expect("blockmap must parse");
-        let reject = Reject::parse_lump(&[0u8; 1], 2).expect("reject must parse");
-
-        doom_map::Level {
-            name: "LIFT".to_string(),
-            things: vec![],
-            linedefs,
-            sidedefs,
-            vertexes,
-            segs,
-            ssectors,
-            nodes,
-            sectors,
-            reject,
-            blockmap,
-        }
-    }
-
-    fn add_thing(gs: &mut GameState, x: i32, y: i32, z: i32) -> MobjHandle {
-        let mut mo = Mobj::new(
-            MobjKind::Imp,
-            Fixed16_16::from_int(x),
-            Fixed16_16::from_int(y),
-            Bam::ZERO,
-        );
-        mo.health = 60;
-        mo.flags = crate::mobj::flags::MF_SOLID | crate::mobj::flags::MF_SHOOTABLE;
-        mo.radius = Fixed16_16::from_int(16);
-        mo.height = Fixed16_16::from_int(56);
-        mo.z = Fixed16_16::from_int(z);
-        gs.mobjslab.alloc(mo)
-    }
-
-    #[test]
-    fn change_sector_drags_rider_down_when_floor_lowers() {
-        let mut gs = GameState::new("TEST");
-        // Lift = sector 1 (left) at floor 64; sector 0 (right) at floor 0.
-        let mut level = make_lift_bsp_level(0, 64);
-
-        // A thing standing in the lift sector (origin left of x=64) at z=64.
-        let rider = add_thing(&mut gs, 32, 0, 64);
-        // A thing whose origin is in the LOW sector but whose bbox overlaps the
-        // lift across the x=64 line, so its support floor is the lift (z=64) —
-        // the DEMO3/E1M7 case where the player's origin is in the adjacent
-        // sector but it rides the lift edge.
-        let edge_rider = add_thing(&mut gs, 72, 0, 64);
-        // A floating thing above the floor (not onfloor) must NOT be dragged.
-        let floater = add_thing(&mut gs, 32, 96, 100);
-
-        // Lower the lift 64 -> 40 (a plat/lift step).
-        move_floor_height_clip(&mut gs, &mut level, 1, doom_types::Fixed16_16::from_int(40));
-
-        assert_eq!(
-            gs.mobjslab.get(rider).unwrap().z,
-            Fixed16_16::from_int(40),
-            "rider standing on the lift must be dragged down to the new floor"
-        );
-        assert_eq!(
-            gs.mobjslab.get(edge_rider).unwrap().z,
-            Fixed16_16::from_int(40),
-            "edge rider (bbox over the lift) must be dragged down too"
-        );
-        assert_eq!(
-            gs.mobjslab.get(floater).unwrap().z,
-            Fixed16_16::from_int(100),
-            "a floating thing (z != floorz) must not be dragged"
-        );
-    }
-
-    #[test]
-    fn change_sector_raises_rider_when_floor_rises() {
-        let mut gs = GameState::new("TEST");
-        // Lift = sector 1 (left) at floor 32; sector 0 (right) at floor 0.
-        let mut level = make_lift_bsp_level(0, 32);
-        let rider = add_thing(&mut gs, 32, 0, 32);
-
-        // Raise the lift 32 -> 56.
-        move_floor_height_clip(&mut gs, &mut level, 1, doom_types::Fixed16_16::from_int(56));
-
-        assert_eq!(
-            gs.mobjslab.get(rider).unwrap().z,
-            Fixed16_16::from_int(56),
-            "rider on a rising lift must be carried up to the new floor"
-        );
-    }
-
-    /// Turn a live actor into a resting corpse (vanilla `P_KillMobj`: height >> 2,
-    /// health <= 0).
-    fn make_corpse(gs: &mut GameState, handle: MobjHandle) {
-        let mo = gs.mobjslab.get_mut(handle).unwrap();
-        mo.health = -60;
-        mo.height = Fixed16_16(mo.height.raw() >> 2); // 56 -> 14
-    }
-
-    #[test]
-    fn crushing_ceiling_gibs_a_corpse_in_the_sector() {
-        let mut gs = GameState::new("TEST");
-        // sector 1 (left) floor 0; a corpse of collision height 14 rests there.
-        let mut level = make_lift_bsp_level(0, 0);
-        let body = add_thing(&mut gs, 32, 0, 0);
-        make_corpse(&mut gs, body);
-
-        // Close the sector-1 ceiling to 10 (< corpse height 14): it no longer
-        // fits, so PIT_ChangeSector crunches it to giblets.
-        level.sectors[1].ceil_height = Fixed16_16::from_int(10);
-        change_sector_crush_corpses(&mut gs, &level, 1);
-
-        let mo = gs.mobjslab.get(body).unwrap();
-        assert_eq!(
-            mo.state,
-            crate::mobj::StateNum(crate::states::ids::S_GIBS),
-            "a crushed corpse must enter the S_GIBS (giblets) state"
-        );
-        assert_eq!(mo.height, Fixed16_16::ZERO, "giblets have zero height");
-        assert_eq!(mo.radius, Fixed16_16::ZERO, "giblets have zero radius");
-        assert_eq!(
-            mo.flags & crate::mobj::flags::MF_SOLID,
-            0,
-            "giblets lose MF_SOLID so actors walk over them"
-        );
-    }
-
-    #[test]
-    fn crushing_ceiling_leaves_a_fitting_corpse_untouched() {
-        let mut gs = GameState::new("TEST");
-        let level = make_lift_bsp_level(0, 0);
-        let body = add_thing(&mut gs, 32, 0, 0);
-        make_corpse(&mut gs, body);
-
-        // Ceiling at the default 128 leaves room (>= height 14): no crush.
-        let before = gs.mobjslab.get(body).unwrap().state;
-        change_sector_crush_corpses(&mut gs, &level, 1);
-
-        let mo = gs.mobjslab.get(body).unwrap();
-        assert_eq!(mo.state, before, "a corpse that still fits is not gibbed");
-        assert_ne!(
-            mo.height,
-            Fixed16_16::ZERO,
-            "an un-crushed corpse keeps its height"
-        );
-    }
-
-    #[test]
-    fn crushing_ceiling_leaves_a_live_body_intact() {
-        let mut gs = GameState::new("TEST");
-        // A closing ceiling low enough to crush is applied over a LIVE actor.
-        let mut level = make_lift_bsp_level(0, 0);
-        let live = add_thing(&mut gs, 32, 0, 0); // health 60, height 56
-        let before = gs.mobjslab.get(live).unwrap().state;
-
-        level.sectors[1].ceil_height = Fixed16_16::from_int(10);
-        change_sector_crush_corpses(&mut gs, &level, 1);
-
-        let mo = gs.mobjslab.get(live).unwrap();
-        assert_eq!(
-            mo.state, before,
-            "a live actor is never crunched to giblets (it sets nofit instead)"
-        );
-        assert_ne!(
-            mo.flags & crate::mobj::flags::MF_SOLID,
-            0,
-            "a live actor keeps MF_SOLID"
         );
     }
 }

@@ -1156,8 +1156,8 @@ fn close_wait_open_helper(gs: &mut GameState, level: &Level, sector_idx: usize) 
     {
         return;
     }
-    let reopen_h =
-        crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
+    // Vanilla EV_DoDoor close30ThenOpen: `topheight = sec->ceilingheight`.
+    let reopen_h = sector.ceil_height;
     gs.movers.active_doors.push(crate::state::DoorMover {
         sector: sector_idx,
         target_height: sector.floor_height,

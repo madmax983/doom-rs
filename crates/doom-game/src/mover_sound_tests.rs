@@ -223,16 +223,19 @@ fn raising_floor_grinds_and_stops() {
 
 #[test]
 fn pstop_follows_stnmov_on_the_arrival_tic() {
-    // Eight units at one unit per tic, starting at level_time 1: the floor
-    // arrives on the tic that runs at level_time 8, which is also a stnmov
-    // tic. Vanilla plays stnmov first and pstop cuts it off.
+    // Eight units at one unit per tic, starting at level_time 0: the floor
+    // lands on 0 at level_time 7 and arrives (`pastdest`) on the tic that
+    // runs at level_time 8, which is also a stnmov tic. Vanilla plays stnmov
+    // first and pstop cuts it off.
     let mut level = two_sector_level((0, 128), (8, 128));
     let mut gs = GameState::new("TEST");
-    gs.stats.level_time = 1;
     specials::ev_floor_lower_to_lowest(&mut gs, &level, TAG, Fixed16_16::from_int(1));
     let (events, last) = run(&mut gs, &mut level, 50);
     assert_eq!(last, 8);
-    assert_eq!(events, vec![(8, SfxId::STNMOV), (8, SfxId::PSTOP)]);
+    assert_eq!(
+        events,
+        vec![(0, SfxId::STNMOV), (8, SfxId::STNMOV), (8, SfxId::PSTOP)]
+    );
 }
 
 #[test]
