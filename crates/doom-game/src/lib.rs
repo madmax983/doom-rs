@@ -39,6 +39,7 @@ pub mod movers;
 pub mod music;
 pub mod phase;
 pub mod pickups;
+pub mod plane;
 pub mod player;
 pub mod player_view;
 mod prelude;
