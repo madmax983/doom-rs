@@ -7648,7 +7648,11 @@ mod tests {
         for tic in 1..=3 {
             let frame = std::fs::read(dir.join(format!("shot_{tic:05}.raw"))).expect("frame");
             assert_eq!(frame.len(), 320 * 200);
-            assert_eq!(frame[0], u8::try_from(tic).expect("small"), "frame {tic} is that tic's");
+            assert_eq!(
+                frame[0],
+                u8::try_from(tic).expect("small"),
+                "frame {tic} is that tic's"
+            );
         }
         assert!(!dir.join("shot_00004.raw").exists());
         std::fs::remove_dir_all(&dir).expect("clean up");
