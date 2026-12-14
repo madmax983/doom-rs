@@ -167,13 +167,19 @@ same `shot_NNNNN.raw` files from doom-rs. `render_diff.sh` runs both on a
 shareware demo and compares every frame's 3D view with `cmp_frames.py`:
 
 ```
-bash tools/oracle/render_diff.sh 3 E1M7 /tmp/render3   # 1 = E1M5, 2 = E1M3
+ORACLE_BUILD_DIR=/tmp/oracle bash tools/oracle/render_diff.sh 3 E1M7 /tmp/render3   # 1 = E1M5, 2 = E1M3
 ```
+
+Set `ORACLE_BUILD_DIR` to the directory `build.sh` built into; without it the
+script looks in `tools/oracle/chocolate-doom`, finds no binary and reports
+"0 of 0 frames".
 
 A frame can only match when the game state matches, so compare the `vis`
 and `sec` lines first when a frame differs (see ADR 0014). Results on the
 fixed-point renderer (2026-12-14): DEMO1 3,130 of 5,025 frames identical,
-DEMO2 3,025 of 3,835, DEMO3 1,648 of 2,133. Every differing frame traced so
+DEMO2 3,025 of 3,835, DEMO3 1,648 of 2,133. After vanilla
+`P_ZMovement` for every thinker (ADR 0015): DEMO1 4,990 of 5,025, DEMO2
+3,768 of 3,835, DEMO3 2,127 of 2,133. Every differing frame traced so
 far comes from a game-state difference or a read past the end of a sprite
 lump (doom-rs reads zeros, vanilla reads whatever memory follows).
 

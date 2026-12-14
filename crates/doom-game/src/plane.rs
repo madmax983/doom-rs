@@ -58,17 +58,6 @@ pub enum Surface {
     Ceiling,
 }
 
-/// A thing in the moving sector's blockbox and its cached `floorz`.
-///
-/// Vanilla keeps `floorz` on the mobj and `P_ThingHeightClip` tests
-/// `onfloor` against it before recomputing it. This port has no per-mobj
-/// `floorz`, so [`t_move_plane`] samples it before the plane moves and keeps
-/// it here across the (up to two) `P_ChangeSector` passes of one step.
-struct ClipEntry {
-    handle: MobjHandle,
-    floorz: Fixed16_16,
-}
-
 /// Vanilla `sector->blockbox` (`P_GroupLines`): the blockmap cells
 /// `(left, right, bottom, top)` that can hold a thing touching `sector`.
 ///
@@ -121,13 +110,12 @@ fn sector_blockbox(gs: &GameState, level: &Level, sector: usize) -> Option<[i32;
     ])
 }
 
-/// The things `P_ChangeSector` visits for `sector`, in vanilla order, with
-/// their `floorz` sampled at the current (pre-move) plane heights.
+/// The things `P_ChangeSector` visits for `sector`, in vanilla order.
 ///
 /// Vanilla walks the blockbox column by column (`x` outer, `y` inner) and
 /// each cell's thing list head first. `MF_NOBLOCKMAP` things are not linked,
 /// so they are never re-clipped.
-fn capture(gs: &GameState, level: &Level, sector: usize) -> Vec<ClipEntry> {
+fn capture(gs: &GameState, level: &Level, sector: usize) -> Vec<MobjHandle> {
     let Some([left, right, bottom, top]) = sector_blockbox(gs, level, sector) else {
         return Vec::new();
     };
@@ -137,11 +125,7 @@ fn capture(gs: &GameState, level: &Level, sector: usize) -> Vec<ClipEntry> {
         for y in bottom..=top {
             let mut handle = slab.block_things_head(x, y);
             while let Some(mo) = slab.get(handle) {
-                if let Some((floorz, _, _)) =
-                    crate::movement::bbox_open_heights(slab, handle, mo.x, mo.y, level, sector)
-                {
-                    entries.push(ClipEntry { handle, floorz });
-                }
+                entries.push(handle);
                 handle = mo.bnext;
             }
         }
@@ -159,19 +143,18 @@ fn capture(gs: &GameState, level: &Level, sector: usize) -> Vec<ClipEntry> {
 fn p_change_sector(
     gs: &mut GameState,
     level: &Level,
-    sector: usize,
-    entries: &mut [ClipEntry],
+    entries: &[MobjHandle],
     crunch: bool,
 ) -> bool {
     let mut nofit = false;
-    for entry in entries.iter_mut() {
-        if !pit_change_sector(gs, level, sector, entry) {
+    for &handle in entries {
+        if !pit_change_sector(gs, level, handle) {
             continue;
         }
         nofit = true;
         // Vanilla `!(leveltime & 3)`.
         if crunch && gs.stats.level_time.is_multiple_of(4) {
-            crush_damage(gs, level, entry.handle);
+            crush_damage(gs, level, handle);
         }
     }
     nofit
@@ -179,28 +162,20 @@ fn p_change_sector(
 
 /// Vanilla `PIT_ChangeSector` without the damage step: returns `true` when
 /// `entry` is a live shootable thing that does not fit.
-fn pit_change_sector(
-    gs: &mut GameState,
-    level: &Level,
-    sector: usize,
-    entry: &mut ClipEntry,
-) -> bool {
-    let handle = entry.handle;
+fn pit_change_sector(gs: &mut GameState, level: &Level, handle: MobjHandle) -> bool {
     // A dropped item crunched earlier in this step is gone.
     let Some(mo) = gs.mobjslab.get(handle) else {
         return false;
     };
-    let (x, y, z, height) = (mo.x, mo.y, mo.z, mo.height);
+    let (x, y, z, height, old_floorz) = (mo.x, mo.y, mo.z, mo.height, mo.floorz);
     let (health, mo_flags) = (mo.health, mo.flags);
 
     // P_ThingHeightClip.
-    let onfloor = z == entry.floorz;
-    let Some((floorz, ceilingz, _)) =
-        crate::movement::bbox_open_heights(&gs.mobjslab, handle, x, y, level, sector)
+    let onfloor = z == old_floorz;
+    let Some((floorz, ceilingz)) = crate::movement::tm_heights(&gs.mobjslab, handle, x, y, level)
     else {
         return false;
     };
-    entry.floorz = floorz;
     let new_z = if onfloor {
         // Walking monsters rise and fall with the floor.
         floorz
@@ -211,6 +186,8 @@ fn pit_change_sector(
         z
     };
     if let Some(mo) = gs.mobjslab.get_mut(handle) {
+        mo.floorz = floorz;
+        mo.ceilingz = ceilingz;
         mo.z = new_z;
     }
     if ceilingz - floorz >= height {
@@ -303,7 +280,7 @@ pub fn t_move_plane(
     if sector >= level.sectors.len() {
         return PlaneResult::PastDest;
     }
-    let mut entries = capture(gs, level, sector);
+    let entries = capture(gs, level, sector);
     let lastpos = plane_height(level, sector, surface);
 
     let past = if up {
@@ -313,16 +290,16 @@ pub fn t_move_plane(
     };
     if past {
         set_plane_height(level, sector, surface, dest);
-        if p_change_sector(gs, level, sector, &mut entries, crush) {
+        if p_change_sector(gs, level, &entries, crush) {
             set_plane_height(level, sector, surface, lastpos);
-            p_change_sector(gs, level, sector, &mut entries, crush);
+            p_change_sector(gs, level, &entries, crush);
         }
         return PlaneResult::PastDest;
     }
 
     let next = if up { lastpos + speed } else { lastpos - speed };
     set_plane_height(level, sector, surface, next);
-    let nofit = p_change_sector(gs, level, sector, &mut entries, crush);
+    let nofit = p_change_sector(gs, level, &entries, crush);
     // Moving away from the things (floor down, ceiling up) never crushes
     // them, so `crush` keeps the plane only when moving into them.
     let into_things = matches!(
@@ -335,7 +312,7 @@ pub fn t_move_plane(
         _ if crush && into_things => PlaneResult::Crushed,
         _ => {
             set_plane_height(level, sector, surface, lastpos);
-            p_change_sector(gs, level, sector, &mut entries, crush);
+            p_change_sector(gs, level, &entries, crush);
             PlaneResult::Crushed
         }
     }

@@ -561,11 +561,7 @@ impl Level {
     #[must_use]
     pub fn sector_index_at_fixed(&self, x: i32, y: i32) -> Option<usize> {
         let bsp = BspTree::validate(&self.nodes, &self.ssectors, self.segs.len()).ok()?;
-        let ssector = bsp.point_in_subsector_fixed(x, y)?;
-        let subsector_idx = self
-            .ssectors
-            .iter()
-            .position(|candidate| core::ptr::eq(candidate, ssector))?;
+        let subsector_idx = bsp.point_in_subsector_index_fixed(x, y)?;
         self.subsector_sector_index(subsector_idx)
     }
 

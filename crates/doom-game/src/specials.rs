@@ -427,6 +427,8 @@ pub fn ev_teleport(gs: &mut GameState, level: &Level, tag: u16, mobj_handle: Mob
             return false;
         }
         gs.mobjslab.set_thing_position(mobj_handle);
+        // `P_TeleportMove` stores `tmfloorz` / `tmceilingz` like `P_TryMove`.
+        crate::movement::store_tm_heights(&mut gs.mobjslab, mobj_handle, level);
 
         gs.sound
             .sound_queue

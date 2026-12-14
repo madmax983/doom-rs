@@ -206,7 +206,9 @@ fn make_lift_bsp_level(right_floor: i16, left_floor: i16) -> doom_map::Level {
     }
 }
 
-pub fn add_thing(gs: &mut GameState, x: i32, y: i32, z: i32) -> MobjHandle {
+/// A shootable imp-sized thing at `(x, y, z)` whose `floorz`/`ceilingz` are
+/// those of its box there, as its last `P_TryMove` would have left them.
+pub fn add_thing(gs: &mut GameState, level: &Level, x: i32, y: i32, z: i32) -> MobjHandle {
     let mut mo = Mobj::new(
         MobjKind::Imp,
         Fixed16_16::from_int(x),
@@ -218,7 +220,9 @@ pub fn add_thing(gs: &mut GameState, x: i32, y: i32, z: i32) -> MobjHandle {
     mo.radius = Fixed16_16::from_int(16);
     mo.height = Fixed16_16::from_int(56);
     mo.z = Fixed16_16::from_int(z);
-    gs.mobjslab.alloc(mo)
+    let handle = gs.mobjslab.alloc(mo);
+    crate::movement::store_tm_heights(&mut gs.mobjslab, handle, level);
+    handle
 }
 
 /// Turn a live actor into a resting corpse (vanilla `P_KillMobj`: height >> 2,
@@ -301,11 +305,11 @@ fn out_of_range_sector_is_pastdest() {
 #[test]
 fn lowering_floor_drags_riders_but_not_floaters() {
     let (mut gs, mut level) = setup(0, 64);
-    let rider = add_thing(&mut gs, 32, 0, 64);
+    let rider = add_thing(&mut gs, &level, 32, 0, 64);
     // Origin in the low sector, bbox over the lift edge: it stands on the lift.
-    let edge_rider = add_thing(&mut gs, 72, 0, 64);
+    let edge_rider = add_thing(&mut gs, &level, 72, 0, 64);
     // Floating at z 60 (head at 116, under the 128 ceiling).
-    let floater = add_thing(&mut gs, 32, 96, 60);
+    let floater = add_thing(&mut gs, &level, 32, 96, 60);
 
     assert_eq!(
         step(&mut gs, &mut level, 24, 0, false, Surface::Floor, false),
@@ -321,7 +325,7 @@ fn lowering_floor_drags_riders_but_not_floaters() {
 #[test]
 fn rising_floor_carries_rider_up() {
     let (mut gs, mut level) = setup(0, 32);
-    let rider = add_thing(&mut gs, 32, 0, 32);
+    let rider = add_thing(&mut gs, &level, 32, 0, 32);
     assert_eq!(
         step(&mut gs, &mut level, 24, 64, false, Surface::Floor, true),
         PlaneResult::Ok
@@ -333,7 +337,7 @@ fn rising_floor_carries_rider_up() {
 fn lowering_ceiling_pushes_a_floater_down() {
     let (mut gs, mut level) = setup(0, 0);
     // Floating at z 60 with height 56: top at 116.
-    let floater = add_thing(&mut gs, 32, 0, 60);
+    let floater = add_thing(&mut gs, &level, 32, 0, 60);
     assert_eq!(
         step(&mut gs, &mut level, 20, 0, false, Surface::Ceiling, false),
         PlaneResult::Ok
@@ -360,7 +364,7 @@ fn noblockmap_things_are_not_reclipped() {
 #[test]
 fn closing_ceiling_gibs_a_corpse() {
     let (mut gs, mut level) = setup(0, 0);
-    let body = add_thing(&mut gs, 32, 0, 0);
+    let body = add_thing(&mut gs, &level, 32, 0, 0);
     make_corpse(&mut gs, body);
     // 128 -> 10 in one step: below the corpse's height of 14.
     let res = step(&mut gs, &mut level, 118, 0, false, Surface::Ceiling, false);
@@ -376,7 +380,7 @@ fn closing_ceiling_gibs_a_corpse() {
 #[test]
 fn a_fitting_corpse_is_left_alone() {
     let (mut gs, mut level) = setup(0, 0);
-    let body = add_thing(&mut gs, 32, 0, 0);
+    let body = add_thing(&mut gs, &level, 32, 0, 0);
     make_corpse(&mut gs, body);
     let before = gs.mobjslab.get(body).unwrap().state;
     step(&mut gs, &mut level, 8, 0, false, Surface::Ceiling, false);
@@ -404,7 +408,7 @@ fn dropped_items_that_do_not_fit_are_removed() {
 #[test]
 fn ceiling_onto_a_live_thing_reverts_and_reports_crushed() {
     let (mut gs, mut level) = setup(0, 0);
-    let live = add_thing(&mut gs, 32, 0, 0); // height 56
+    let live = add_thing(&mut gs, &level, 32, 0, 0); // height 56
     let before = gs.mobjslab.get(live).unwrap().state;
     // 128 -> 50: the imp no longer fits.
     let res = step(&mut gs, &mut level, 78, 0, false, Surface::Ceiling, false);
@@ -419,7 +423,7 @@ fn ceiling_onto_a_live_thing_reverts_and_reports_crushed() {
 #[test]
 fn crushing_ceiling_keeps_moving_and_damages_every_fourth_tic() {
     let (mut gs, mut level) = setup(0, 0);
-    let live = add_thing(&mut gs, 32, 0, 0);
+    let live = add_thing(&mut gs, &level, 32, 0, 0);
     gs.stats.level_time = 4;
     let res = step(&mut gs, &mut level, 78, 0, true, Surface::Ceiling, false);
     assert_eq!(res, PlaneResult::Crushed);
@@ -451,7 +455,7 @@ fn crushing_ceiling_keeps_moving_and_damages_every_fourth_tic() {
 fn floor_rising_into_a_thing_reverts_unless_it_crushes() {
     let (mut gs, mut level) = setup(0, 0);
     level.sectors[LIFT].ceil_height = fx(64);
-    let live = add_thing(&mut gs, 32, 0, 0); // height 56: 8 units of room
+    let live = add_thing(&mut gs, &level, 32, 0, 0); // height 56: 8 units of room
     let res = step(&mut gs, &mut level, 16, 64, false, Surface::Floor, true);
     assert_eq!(res, PlaneResult::Crushed);
     assert_eq!(level.sectors[LIFT].floor_height, fx(0));
@@ -473,7 +477,7 @@ fn floor_rising_into_a_thing_reverts_unless_it_crushes() {
 #[test]
 fn pastdest_that_does_not_fit_goes_back_but_still_arrives() {
     let (mut gs, mut level) = setup(0, 0);
-    let _live = add_thing(&mut gs, 32, 0, 0);
+    let _live = add_thing(&mut gs, &level, 32, 0, 0);
     // Dest 40 is below the imp's head; the step passes it.
     let res = step(&mut gs, &mut level, 100, 40, false, Surface::Ceiling, false);
     assert_eq!(res, PlaneResult::PastDest, "vanilla `//return crushed;`");
@@ -484,7 +488,7 @@ fn pastdest_that_does_not_fit_goes_back_but_still_arrives() {
 fn a_rising_ceiling_never_reports_crushed() {
     let (mut gs, mut level) = setup(0, 0);
     level.sectors[LIFT].ceil_height = fx(40);
-    let _stuck = add_thing(&mut gs, 32, 0, 0); // already does not fit
+    let _stuck = add_thing(&mut gs, &level, 32, 0, 0); // already does not fit
     assert_eq!(
         step(&mut gs, &mut level, 8, 128, false, Surface::Ceiling, true),
         PlaneResult::Ok
@@ -514,7 +518,7 @@ fn closing_door(gs: &mut GameState, wait_tics: i32, reopen_height: i32) {
 fn door_over_imp() -> (GameState, Level, MobjHandle) {
     let (mut gs, mut level) = setup(0, 0);
     level.sectors[LIFT].ceil_height = fx(57);
-    let imp = add_thing(&mut gs, 32, 0, 0);
+    let imp = add_thing(&mut gs, &level, 32, 0, 0);
     (gs, level, imp)
 }
 
@@ -640,7 +644,7 @@ fn floor_arrives_one_tic_after_an_exact_landing() {
 fn floor_stalls_under_a_thing_until_it_leaves() {
     let (mut gs, mut level) = setup(0, 0);
     level.sectors[LIFT].ceil_height = fx(64);
-    let imp = add_thing(&mut gs, 32, 0, 0);
+    let imp = add_thing(&mut gs, &level, 32, 0, 0);
     gs.movers.active_floors.push(FloorMover {
         sector_index: LIFT,
         target_height: fx(32),
@@ -668,7 +672,7 @@ fn floor_stalls_under_a_thing_until_it_leaves() {
 fn lift_rising_into_a_thing_goes_back_down() {
     let (mut gs, mut level) = setup(0, 0);
     level.sectors[LIFT].ceil_height = fx(64);
-    let _imp = add_thing(&mut gs, 32, 0, 0);
+    let _imp = add_thing(&mut gs, &level, 32, 0, 0);
     gs.movers.lifts.push(LiftMover {
         sector_index: LIFT,
         low_height: fx(-64),
@@ -709,7 +713,7 @@ fn lift_is_removed_on_its_pastdest_tic() {
 fn perpetual_platform_rising_into_a_thing_goes_back_down() {
     let (mut gs, mut level) = setup(0, 0);
     level.sectors[LIFT].ceil_height = fx(64);
-    let _imp = add_thing(&mut gs, 32, 0, 0);
+    let _imp = add_thing(&mut gs, &level, 32, 0, 0);
     gs.movers.active_platforms.push(PerpetualPlatform {
         sector_index: LIFT,
         low_height: fx(-64),

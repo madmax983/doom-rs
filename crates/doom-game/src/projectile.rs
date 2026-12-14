@@ -77,9 +77,9 @@ pub fn p_spawn_missile(
     let info = projectile_info(kind)?;
 
     // Extract source position.
-    let (sx, sy, sz) = {
+    let (sx, sy, sz, s_floorz, s_ceilingz) = {
         let mo = gs.mobjslab.get(source)?;
-        (mo.x, mo.y, mo.z)
+        (mo.x, mo.y, mo.z, mo.floorz, mo.ceilingz)
     };
 
     // Extract dest position.
@@ -131,6 +131,12 @@ pub fn p_spawn_missile(
     let mut proj = Mobj::new(kind, sx, sy, angle);
     crate::spawn::apply_mobjinfo_defaults(&mut proj);
     proj.z = spawn_z;
+    // `P_SpawnMobj` seeds `floorz`/`ceilingz` from the sector under the
+    // spawn point, which is the shooter's own position. The missile's first
+    // `P_TryMove` (this same tic) replaces them before `P_ZMovement` reads
+    // them.
+    proj.floorz = s_floorz;
+    proj.ceilingz = s_ceilingz;
     proj.radius = info.radius;
     proj.height = info.height;
     proj.health = 1000; // projectiles have infinite effective health
@@ -211,9 +217,9 @@ pub fn p_spawn_player_missile(
     let info = projectile_info(kind)?;
 
     // Extract source position, feet z, and facing angle.
-    let (sx, sy, sz, base_angle) = {
+    let (sx, sy, sz, base_angle, s_floorz, s_ceilingz) = {
         let mo = gs.mobjslab.get(source)?;
-        (mo.x, mo.y, mo.z, mo.angle)
+        (mo.x, mo.y, mo.z, mo.angle, mo.floorz, mo.ceilingz)
     };
 
     // --- Autoaim (draws NO RNG), exactly as vanilla P_SpawnPlayerMissile. ---
@@ -260,6 +266,12 @@ pub fn p_spawn_player_missile(
     let mut proj = Mobj::new(kind, sx, sy, angle);
     crate::spawn::apply_mobjinfo_defaults(&mut proj);
     proj.z = spawn_z;
+    // `P_SpawnMobj` seeds `floorz`/`ceilingz` from the sector under the
+    // spawn point, which is the shooter's own position. The missile's first
+    // `P_TryMove` (this same tic) replaces them before `P_ZMovement` reads
+    // them.
+    proj.floorz = s_floorz;
+    proj.ceilingz = s_ceilingz;
     proj.radius = info.radius;
     proj.height = info.height;
     proj.health = 1000;
