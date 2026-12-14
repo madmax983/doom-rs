@@ -149,6 +149,16 @@ pub struct GameState {
     /// here and dispatched right after the actor pass (before the sector movers
     /// run) — the same tic, matching vanilla's appended-thinker timing.
     pub pending_monster_crossings: Vec<(usize, MobjHandle)>,
+    /// Actors spawned this tic by code that had no level to hand (a monster
+    /// killed through `P_DamageMobj` drops its item this way), with whether
+    /// the spawn asked for vanilla `ONFLOORZ`.
+    ///
+    /// Vanilla `P_SpawnMobj` seeds `floorz`/`ceilingz` (and resolves
+    /// `ONFLOORZ`) from the sector under the new actor at once; doom-rs does
+    /// it in `spawn::resolve_pending_spawns` as soon as `tick_world` has the
+    /// level again, before any of these actors thinks or the movers re-clip
+    /// it. Always empty between tics.
+    pub pending_spawns: Vec<(MobjHandle, bool)>,
 }
 
 /// The release an IWAD belongs to, as vanilla `gamemode` (`doomdef.h`)
@@ -212,6 +222,7 @@ impl GameState {
             #[cfg(feature = "telemetry")]
             telemetry: crate::telemetry::SessionTelemetry::new(),
             pending_monster_crossings: Vec::new(),
+            pending_spawns: Vec::new(),
         }
     }
 

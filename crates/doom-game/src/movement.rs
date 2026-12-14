@@ -201,6 +201,7 @@ fn p_try_move_commit_inner(
         mo.y = y;
     }
     slab.set_thing_position(handle);
+    store_tm_heights(slab, handle, level);
     if let (Some(sink), Some((old_x, old_y))) = (sink, old) {
         record_player_crossings(slab, handle, old_x, old_y, x, y, level, sink);
     }
@@ -694,111 +695,131 @@ pub(crate) fn support_state_at(
     Some((floor_z, level.subsector_index_at(x.to_int(), y.to_int())))
 }
 
-/// Vanilla `P_CheckPosition` line-opening scan over an actor's bounding box:
-/// returns `(tmfloorz, tmceilingz, touches_target)`.
+/// Vanilla `tmfloorz` / `tmceilingz` as `P_CheckPosition(thing, x, y)`
+/// leaves them, for `handle`'s bounding box at `(x, y)`.
 ///
-/// `tmfloorz` is the highest floor and `tmceilingz` the lowest ceiling opening
-/// over the bbox (`P_LineOpening` accumulated across every two-sided line the
-/// bbox straddles), seeded from the center subsector's sector. `touches_target`
-/// reports whether any straddled two-sided line borders `target_sector` (or the
-/// center is in it) — the `P_ChangeSector` "thing is in the moving sector's
-/// blockbox" gate. Used by the corpse-crush path.
+/// Faithful to vanilla's order of work, which decides how much of the line
+/// pass contributes:
+/// 1. seed both from the sector under the centre;
+/// 2. stop there for an `MF_NOCLIP` thing, or when a solid thing overlaps
+///    the box (the thing pass runs before the lines);
+/// 3. walk the blockmap cells column by column, each line once, and stop at
+///    the first line `PIT_CheckLine` rejects (one-sided, `ML_BLOCKING`, or
+///    `ML_BLOCKMONSTERS` for anything but the player); every two-sided line
+///    the box straddles before that lowers `tmceilingz` / raises `tmfloorz`
+///    to its opening (`P_LineOpening`).
+///
+/// `P_ThingHeightClip` stores whatever this leaves, even when the check
+/// failed, so an item touching a wall (or a player standing on it) keeps the
+/// centre sector's heights.
 #[must_use]
-pub(crate) fn bbox_open_heights(
+pub(crate) fn tm_heights(
     slab: &MobjSlab,
     handle: MobjHandle,
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-    target_sector: usize,
-) -> Option<(Fixed16_16, Fixed16_16, bool)> {
-    let radius = slab.get(handle).map(|mo| mo.radius)?;
+) -> Option<(Fixed16_16, Fixed16_16)> {
+    let mo = slab.get(handle)?;
+    let (radius, mo_flags, is_player) = (
+        mo.radius,
+        mo.flags,
+        mo.kind == doom_types::mobj_kind::MobjKind::Player,
+    );
+    // `newsubsec = R_PointInSubsector (x,y)` on the full fixed-point position.
+    let center = level
+        .sector_index_at_fixed(x.raw(), y.raw())
+        .and_then(|si| level.sectors.get(si));
+    let (mut floorz, mut ceilingz) = center.map_or((mo.floorz, mo.ceilingz), |s| {
+        (s.floor_height, s.ceil_height)
+    });
 
-    let left = x - radius;
-    let right = x + radius;
-    let bottom = y - radius;
-    let top = y + radius;
+    if mo_flags & flags::MF_NOCLIP != 0
+        || move_blocked_by_solid_thing(slab, handle, radius, mo_flags, x, y)
+    {
+        return Some((floorz, ceilingz));
+    }
 
-    let center_sector = level.sector_index_at(x.to_int(), y.to_int());
-    let (mut floor_z, mut ceil_z) = center_sector
-        .and_then(|si| level.sectors.get(si))
-        .map_or_else(
-            || {
-                (
-                    slab.get(handle).map_or(Fixed16_16::ZERO, |mo| mo.z),
-                    Fixed16_16::from_int(32767),
-                )
-            },
-            |s| (s.floor_height, s.ceil_height),
-        );
-    let mut touches = center_sector == Some(target_sector);
-
+    let is_missile = mo_flags & flags::MF_MISSILE != 0;
+    let (left, right, bottom, top) = (x - radius, x + radius, y - radius, y + radius);
     let bm = &level.blockmap;
-    let x_origin = i32::from(bm.x_origin);
-    let y_origin = i32::from(bm.y_origin);
-    let x_count = i32::from(bm.x_count);
-    let y_count = i32::from(bm.y_count);
-    let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
-        let cell = (world.to_int() - origin) / BLOCK_SIZE;
-        cell.max(0).min(count - 1) as usize
+    let to_block = |world: Fixed16_16, origin: i16, count: u16| -> usize {
+        let cell = (world.to_int() - i32::from(origin)) / BLOCK_SIZE;
+        cell.max(0).min(i32::from(count) - 1) as usize
     };
-
-    let col_lo = to_block(left, x_origin, x_count);
-    let col_hi = to_block(right, x_origin, x_count);
-    let row_lo = to_block(bottom, y_origin, y_count);
-    let row_hi = to_block(top, y_origin, y_count);
-
-    for row in row_lo..=row_hi {
-        for col in col_lo..=col_hi {
+    let mut seen: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
+    for col in to_block(left, bm.x_origin, bm.x_count)..=to_block(right, bm.x_origin, bm.x_count) {
+        for row in
+            to_block(bottom, bm.y_origin, bm.y_count)..=to_block(top, bm.y_origin, bm.y_count)
+        {
             for ld_idx in bm.block_linedefs(col, row) {
-                let Some(ld) = level.linedefs.get(ld_idx as usize) else {
-                    continue;
-                };
-                if !ld.is_two_sided() {
+                let ld_idx = usize::from(ld_idx);
+                if seen.contains(&ld_idx) {
                     continue;
                 }
-
+                seen.push(ld_idx);
+                let Some(ld) = level.linedefs.get(ld_idx) else {
+                    continue;
+                };
                 let v1 = &level.vertexes[ld.from_vertex as usize];
                 let v2 = &level.vertexes[ld.to_vertex as usize];
-                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
-                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
-                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
-                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
-
-                let lx_min = lx1.min(lx2);
-                let lx_max = lx1.max(lx2);
-                let ly_min = ly1.min(ly2);
-                let ly_max = ly1.max(ly2);
-                if right <= lx_min || left >= lx_max || top <= ly_min || bottom >= ly_max {
+                let (lx1, ly1) = (
+                    Fixed16_16::from_int(i32::from(v1.x)),
+                    Fixed16_16::from_int(i32::from(v1.y)),
+                );
+                let (lx2, ly2) = (
+                    Fixed16_16::from_int(i32::from(v2.x)),
+                    Fixed16_16::from_int(i32::from(v2.y)),
+                );
+                if right <= lx1.min(lx2)
+                    || left >= lx1.max(lx2)
+                    || top <= ly1.min(ly2)
+                    || bottom >= ly1.max(ly2)
+                {
                     continue;
                 }
                 if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
                     continue;
                 }
-
-                let Some(right_sd) = level.sidedefs.get(ld.right_sidedef as usize) else {
-                    continue;
-                };
-                let Some(left_sd) = level.sidedefs.get(ld.left_sidedef as usize) else {
-                    continue;
-                };
-                let front = &level.sectors[right_sd.sector as usize];
-                let back = &level.sectors[left_sd.sector as usize];
-                // P_LineOpening: opening = [max(floors), min(ceilings)].
-                let open_bottom = front.floor_height.max(back.floor_height);
-                let open_top = front.ceil_height.min(back.ceil_height);
-                floor_z = floor_z.max(open_bottom);
-                ceil_z = ceil_z.min(open_top);
-                if right_sd.sector as usize == target_sector
-                    || left_sd.sector as usize == target_sector
-                {
-                    touches = true;
+                if !ld.is_two_sided() {
+                    return Some((floorz, ceilingz));
                 }
+                if !is_missile
+                    && (ld.flags & doom_map::lumps::FLAG_BLOCKING != 0
+                        || (!is_player && ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0))
+                {
+                    return Some((floorz, ceilingz));
+                }
+                let (Some(front_sd), Some(back_sd)) = (
+                    level.sidedefs.get(ld.right_sidedef as usize),
+                    level.sidedefs.get(ld.left_sidedef as usize),
+                ) else {
+                    continue;
+                };
+                let front = &level.sectors[front_sd.sector as usize];
+                let back = &level.sectors[back_sd.sector as usize];
+                ceilingz = ceilingz.min(front.ceil_height.min(back.ceil_height));
+                floorz = floorz.max(front.floor_height.max(back.floor_height));
             }
         }
     }
+    Some((floorz, ceilingz))
+}
 
-    Some((floor_z, ceil_z, touches))
+/// The tail of a successful vanilla `P_TryMove` / `P_TeleportMove`:
+/// `thing->floorz = tmfloorz; thing->ceilingz = tmceilingz;` at the actor's
+/// (already committed) position.
+pub(crate) fn store_tm_heights(slab: &mut MobjSlab, handle: MobjHandle, level: &Level) {
+    let Some((x, y)) = slab.get(handle).map(|mo| (mo.x, mo.y)) else {
+        return;
+    };
+    let Some((floorz, ceilingz)) = tm_heights(slab, handle, x, y, level) else {
+        return;
+    };
+    if let Some(mo) = slab.get_mut(handle) {
+        mo.floorz = floorz;
+        mo.ceilingz = ceilingz;
+    }
 }
 
 fn clamp_i128_to_i32(v: i128) -> i32 {

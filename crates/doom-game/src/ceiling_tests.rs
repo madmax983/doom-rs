@@ -264,7 +264,7 @@ fn fast_crusher_moves_two_units_a_tic() {
 fn crusher_over_imp(kind: CeilingType) -> (GameState, Level, crate::mobj::MobjHandle) {
     let (mut gs, mut level) = tagged();
     level.sectors[LIFT].ceil_height = fx(57);
-    let imp = add_thing(&mut gs, 32, 0, 0);
+    let imp = add_thing(&mut gs, &level, 32, 0, 0);
     start(&mut gs, &level, kind);
     (gs, level, imp)
 }
@@ -372,7 +372,7 @@ fn crusher_kills_gibs_and_resets_its_speed_at_the_bottom() {
 fn a_crusher_gibs_a_corpse_without_slowing() {
     let (mut gs, mut level) = tagged();
     level.sectors[LIFT].ceil_height = fx(15);
-    let body = add_thing(&mut gs, 32, 0, 0);
+    let body = add_thing(&mut gs, &level, 32, 0, 0);
     make_corpse(&mut gs, body); // height 14
     start(&mut gs, &level, CeilingType::CrushAndRaise);
     tic(&mut gs, &mut level); // 15 -> 14: fits

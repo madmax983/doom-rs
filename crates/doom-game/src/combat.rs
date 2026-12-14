@@ -404,7 +404,8 @@ pub fn damage_mobj_source(
                 .get(target)
                 .map(|mo| (mo.x, mo.y, mo.z))
                 .unwrap_or_default();
-            let dh = crate::spawn::p_spawn_mobj(gs, None, dx, dy, dz, drop_kind);
+            // `P_SpawnMobj (target->x, target->y, ONFLOORZ, item)`.
+            let dh = crate::spawn::p_spawn_mobj_on_floor(gs, None, dx, dy, dz, drop_kind);
             if let Some(mo) = gs.mobjslab.get_mut(dh) {
                 mo.flags |= flags::MF_DROPPED;
             }

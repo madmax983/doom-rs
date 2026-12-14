@@ -113,7 +113,7 @@ differences (see below).
 ## Follow-ups (game state, not renderer)
 
 - `P_ZMovement` for non-player mobjs: blood, puffs, falling corpses and
-  dropped items keep the wrong height.
+  dropped items keep the wrong height. Done in ADR 0015.
 - Some sector movers are one tic off vanilla (a door ceiling 2 units off in
   places).
 - Donut and `lowerAndChange` texture changes happen at activation, not when

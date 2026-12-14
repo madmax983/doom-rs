@@ -128,11 +128,29 @@ fn sync_mobj_to_level(level: &Level, mo: &mut Mobj) {
     if let Some(sector_idx) = sector_idx
         && let Some(sector) = level.sectors.get(sector_idx)
     {
+        mo.floorz = sector.floor_height;
+        mo.ceilingz = sector.ceil_height;
         mo.z = if mo.flags & flags::MF_SPAWNCEILING != 0 {
             sector.ceil_height - mo.height
         } else {
             sector.floor_height
         };
+    }
+}
+
+/// Vanilla `P_SpawnMobj`'s `floorz`/`ceilingz` seed: the floor and ceiling of
+/// the sector under the actor's centre (not its bounding box).
+///
+/// The actor keeps these until its first committed move, so a thing spawned
+/// with its box overlapping a higher ledge still falls to the centre floor.
+pub(crate) fn seed_floor_ceiling(level: &Level, mo: &mut Mobj) {
+    // `R_PointInSubsector` on the full fixed-point position.
+    if let Some(sector) = level
+        .sector_index_at_fixed(mo.x.raw(), mo.y.raw())
+        .and_then(|si| level.sectors.get(si))
+    {
+        mo.floorz = sector.floor_height;
+        mo.ceilingz = sector.ceil_height;
     }
 }
 
@@ -157,12 +175,61 @@ pub fn p_spawn_mobj(
     let mut mo = Mobj::new(kind, x, y, Bam::ZERO);
     apply_mobjinfo_defaults(&mut mo);
     mo.z = z;
-    if let Some(level) = level
-        && let Some(ss) = level.subsector_index_at(x.to_int(), y.to_int())
-    {
-        mo.subsector = ss as u32;
+    if let Some(level) = level {
+        if let Some(ss) = level.subsector_index_at(x.to_int(), y.to_int()) {
+            mo.subsector = ss as u32;
+        }
+        seed_floor_ceiling(level, &mut mo);
     }
-    gs.mobjslab.alloc(mo)
+    let handle = gs.mobjslab.alloc(mo);
+    if level.is_none() {
+        gs.pending_spawns.push((handle, false));
+    }
+    handle
+}
+
+/// [`p_spawn_mobj`] at vanilla `ONFLOORZ`: the new actor stands on the floor
+/// of the sector under its centre.
+///
+/// Without a level the floor is not known yet: the actor is placed at
+/// `fallback_z` and dropped onto its floor by [`resolve_pending_spawns`]
+/// before it first thinks (`P_KillMobj`'s item drop, which runs inside
+/// `P_DamageMobj`, spawns this way).
+pub fn p_spawn_mobj_on_floor(
+    gs: &mut GameState,
+    level: Option<&Level>,
+    x: Fixed16_16,
+    y: Fixed16_16,
+    fallback_z: Fixed16_16,
+    kind: MobjKind,
+) -> MobjHandle {
+    let handle = p_spawn_mobj(gs, level, x, y, fallback_z, kind);
+    if level.is_some() {
+        if let Some(mo) = gs.mobjslab.get_mut(handle) {
+            mo.z = mo.floorz;
+        }
+    } else if let Some(entry) = gs.pending_spawns.last_mut() {
+        entry.1 = true;
+    }
+    handle
+}
+
+/// Finish the `P_SpawnMobj` placement of every actor spawned without a level
+/// since the last call: seed `floorz`/`ceilingz` from the sector under its
+/// centre and, for an `ONFLOORZ` spawn, stand it on that floor.
+pub fn resolve_pending_spawns(gs: &mut GameState, level: &Level) {
+    if gs.pending_spawns.is_empty() {
+        return;
+    }
+    for (handle, on_floor) in core::mem::take(&mut gs.pending_spawns) {
+        let Some(mo) = gs.mobjslab.get_mut(handle) else {
+            continue;
+        };
+        seed_floor_ceiling(level, mo);
+        if on_floor {
+            mo.z = mo.floorz;
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

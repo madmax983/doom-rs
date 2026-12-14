@@ -152,61 +152,32 @@ enum TickMobjResult {
 /// - Skips dead `MF_COUNTKILL` actors (corpses don't need AI processing,
 ///   but still need state machine advancement for death animations).
 fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> TickMobjResult {
-    // --- Phase 1: Missile momentum + collision (vanilla P_XYMovement / P_ZMovement) ---
-    // In `P_MobjThinker`, a missile advances by its momentum EVERY tic, BEFORE
-    // its state machine, through the same swept `P_XYMovement` path monsters
-    // use: it steps via `P_TryMove` (whose `PIT_CheckThing` missile branch
-    // damages a shootable actor it overlaps, drawing `(P_Random()%8+1)*damage`)
-    // and calls `P_ExplodeMissile` on a blocked step, then `P_ZMovement`
-    // explodes it on the floor/ceiling. This replaces the old naive
-    // `mo.x += momx` integration plus the separate, non-swept
-    // `p_move_projectiles` stepper — which moved missiles twice per tic, ignored
-    // z, and used an unswept AABB test, so a fireball reached and struck its
-    // target several tics early (DEMO3/E1M7 hit the player at lt192 instead of
-    // vanilla's lt206).
-    {
-        let is_missile = gs
-            .mobjslab
-            .get(handle)
-            .is_some_and(|m| m.flags & flags::MF_MISSILE != 0);
-        if is_missile {
-            // momentum movement (vanilla gate: momx || momy; skulls only for AI)
-            let has_momentum = gs
-                .mobjslab
-                .get(handle)
-                .is_some_and(|m| m.momx != Fixed16_16::ZERO || m.momy != Fixed16_16::ZERO);
-            if has_momentum {
-                p_xy_movement_missile(gs, handle, level);
-            }
-            // z movement — only while still a missile (P_XYMovement may have just
-            // exploded it, clearing MF_MISSILE).
-            let still_missile = gs
-                .mobjslab
-                .get(handle)
-                .is_some_and(|m| m.flags & flags::MF_MISSILE != 0);
-            if still_missile {
-                p_z_movement_missile(gs, handle, level);
-            }
-        }
-    }
-
-    // --- Phase 1b: Monster / thing momentum integration (vanilla P_XYMovement) ---
-    // In `P_MobjThinker` (p_mobj.c), ANY mobj carrying momentum runs
-    // `P_XYMovement` BEFORE its state machine (the AI) advances. Missiles are
-    // handled by Phase 1 above and the player by
-    // `p_move_player`; this covers monsters and anything holding residual
-    // thrust momentum (from `P_DamageMobj`) or a Lost Soul skull-fly charge.
-    // Vanilla `P_Move` does NOT create walk momentum, so an idle monster has
-    // zero momentum here and this is a cheap no-op; a shot monster's thrust
-    // momentum is integrated into position and decayed by friction each tic,
-    // matching vanilla's per-tic drift exactly.
-    {
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            return TickMobjResult::Remove;
-        };
-        if mo.flags & flags::MF_MISSILE == 0 {
+    // --- Phase 1: momentum movement (vanilla `P_MobjThinker`) ---
+    // Every thinker runs `P_XYMovement` while it has horizontal momentum (or
+    // is a charging lost soul), then `P_ZMovement` while it is off its floor
+    // or moving vertically, BEFORE its state machine advances. Missiles step
+    // through the swept missile branch (`PIT_CheckThing` damage, explode on a
+    // blocked step); the player moves in `p_move_player` and never gets here.
+    let Some((momx, momy, mo_flags)) = gs.mobjslab.get(handle).map(|m| (m.momx, m.momy, m.flags))
+    else {
+        return TickMobjResult::Remove;
+    };
+    if momx != Fixed16_16::ZERO || momy != Fixed16_16::ZERO || mo_flags & flags::MF_SKULLFLY != 0 {
+        if mo_flags & flags::MF_MISSILE != 0 {
+            p_xy_movement_missile(gs, handle, level);
+        } else {
             p_xy_movement_mobj(gs, handle, level);
         }
+    }
+    let Some(needs_z) = gs
+        .mobjslab
+        .get(handle)
+        .map(|m| m.z != m.floorz || m.momz != Fixed16_16::ZERO)
+    else {
+        return TickMobjResult::Remove;
+    };
+    if needs_z {
+        p_z_movement(gs, handle, level);
     }
 
     // --- Phase 2: State machine countdown ---
@@ -347,37 +318,40 @@ fn tick_existing_mobjs_in_gen_range(
 
 fn tick_same_tic_missiles(gs: &mut GameState, level: Option<&Level>, initial_generation: u32) {
     let player_handle = gs.player.handle;
-    // --- Same-tic missile spawn step (vanilla P_RunThinkers ordering) ---
-    // Vanilla appends a newly spawned thinker to the END of the list, so a
-    // missile a monster launches from its `A_*Attack` (fired DURING the loop
-    // above) is reached and thinker'd on the SAME tic — taking its first
-    // `P_XYMovement` step immediately. The loop above only visited mobjs that
-    // existed at tic start (`generation < initial_generation`), so those
-    // monster-fired missiles would otherwise sit still for a tic and reach
-    // their target one step late (a fireball would strike the player a tic off
-    // vanilla). Give every missile spawned this tic its first move now.
-    // Player-fired missiles are spawned in `tick_player` (before this function)
-    // so they already have `generation < initial_generation` and moved above;
-    // missiles never spawn further missiles, so one follow-up pass is exact.
-    // Tick this-tic-spawned missiles in generation (creation) order too, so a
-    // monster that fires several missiles in one tic advances them in the same
-    // order vanilla's tail-appended thinker list would.
-    let missile_order: Vec<MobjHandle> = actors_by_generation(&gs.mobjslab)
-        .into_iter()
-        .filter(|h| h.generation >= initial_generation && *h != player_handle)
-        .collect();
-    for handle in missile_order {
-        let is_missile = gs
-            .mobjslab
-            .get(handle)
-            .is_some_and(|m| m.flags & flags::MF_MISSILE != 0);
-        if !is_missile {
-            continue;
+    // --- Same-tic spawn step (vanilla P_RunThinkers ordering) ---
+    // Vanilla appends a newly spawned thinker to the END of the list, and
+    // `P_RunThinkers` walks the list until it reaches the end, so everything
+    // spawned DURING the thinker pass also thinks on the SAME tic: a missile a
+    // monster launches takes its first `P_XYMovement` step at once, and a
+    // puff or blood splat from a monster's hitscan rises and counts down its
+    // first tic straight away. The pass above only visited actors that
+    // existed at tic start (`generation < initial_generation`); visit the rest
+    // now, in generation (creation) order, and keep going while those spawn
+    // more (vanilla reaches them too). Player spawns happen in `tick_player`,
+    // before `initial_generation` is taken, so they already thought above.
+    let mut lo = initial_generation;
+    loop {
+        let hi = gs.mobjslab.next_generation();
+        if lo >= hi {
+            break;
         }
-        let result = tick_mobj(gs, handle, level);
-        if matches!(result, TickMobjResult::Remove) {
-            gs.mobjslab.free(handle);
+        // Spawns made without a level (item drops from `P_DamageMobj`)
+        // need their spawn floor before they first think.
+        resolve_pending_spawns(gs, level);
+        let order: Vec<MobjHandle> = actors_by_generation(&gs.mobjslab)
+            .into_iter()
+            .filter(|h| h.generation >= lo && h.generation < hi && *h != player_handle)
+            .collect();
+        for handle in order {
+            if gs.mobjslab.get(handle).is_none() {
+                continue;
+            }
+            let result = tick_mobj(gs, handle, level);
+            if matches!(result, TickMobjResult::Remove) {
+                gs.mobjslab.free(handle);
+            }
         }
+        lo = hi;
     }
 }
 
@@ -404,6 +378,9 @@ fn tick_same_tic_missiles(gs: &mut GameState, level: Option<&Level>, initial_gen
 ///
 /// This does NOT process player input — call `tick_player` before this.
 pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
+    // Actors spawned without a level since the last tic (the player's kills
+    // drop items from inside `P_DamageMobj`) get their spawn floor first.
+    resolve_pending_spawns(gs, level.as_deref());
     let initial_generation = gs.mobjslab.next_generation();
 
     // Vanilla's single thinker list runs in creation order:
@@ -418,6 +395,8 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
     if boundary == u32::MAX {
         // 1. Advance all actor state machines.
         tick_all_mobjs(gs, level.as_deref());
+
+        resolve_pending_spawns(gs, level.as_deref());
 
         // 1d. Walkover specials monsters crossed during the actor pass.
         if let Some(lv) = level.as_deref_mut() {
@@ -457,6 +436,7 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
             initial_generation,
         );
         tick_same_tic_missiles(gs, level.as_deref(), initial_generation);
+        resolve_pending_spawns(gs, level.as_deref());
 
         // 1d. Walkover specials monsters crossed during the actor pass (vanilla
         //     `P_CrossSpecialLine`), dispatched before the sector movers so an
@@ -486,8 +466,20 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
     //     runs `P_XYMovement`/`P_ZMovement` per missile in thinker order), so
     //     there is no longer a separate projectile-stepping pass here.
 
+    // Items dropped by things the movers crushed this tic.
+    resolve_pending_spawns(gs, level.as_deref());
+
     // 11. Increment level time.
     gs.stats.level_time = gs.stats.level_time.wrapping_add(1);
+}
+
+/// [`crate::spawn::resolve_pending_spawns`] when there is a level; without
+/// one (unit tests) the queue is simply dropped.
+fn resolve_pending_spawns(gs: &mut GameState, level: Option<&Level>) {
+    match level {
+        Some(lv) => crate::spawn::resolve_pending_spawns(gs, lv),
+        None => gs.pending_spawns.clear(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -905,6 +897,13 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         mo.momy = mo.momy.clamp(-MAXMOVE, MAXMOVE);
     }
 
+    // Vanilla `P_MobjThinker` only runs the player's `P_XYMovement` (and so
+    // its stop-moving check below) while it has horizontal momentum.
+    let had_momentum = gs
+        .mobjslab
+        .get(handle)
+        .is_some_and(|mo| mo.momx != Fixed16_16::ZERO || mo.momy != Fixed16_16::ZERO);
+
     // Walkover line-crossings accumulated across this tic's P_TryMove steps, in
     // vanilla `while(numspechit--)` dispatch order. Dispatched after the move
     // (below), where the level can be borrowed mutably.
@@ -986,6 +985,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     // 5. Friction (P_XYMovement) + clamp. Momentum is already the post-slide
     //    velocity (P_SlideMove updated it); do NOT recompute it from the net
     //    displacement, which would discard the tangential slide component.
+    let mut stopped = false;
     {
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
             return;
@@ -1011,6 +1011,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
             if below_stop && cmd.forward_move == 0 && cmd.side_move == 0 {
                 mo.momx = Fixed16_16::ZERO;
                 mo.momy = Fixed16_16::ZERO;
+                stopped = had_momentum;
             } else {
                 mo.momx = mo.momx.fixed_mul(FRICTION);
                 mo.momy = mo.momy.fixed_mul(FRICTION);
@@ -1018,6 +1019,22 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         }
         mo.momx = mo.momx.clamp(-MAXMOVE, MAXMOVE);
         mo.momy = mo.momy.clamp(-MAXMOVE, MAXMOVE);
+    }
+
+    // "if in a walking frame, stop moving": a player that comes to rest in
+    // one of the four run states drops back to `S_PLAY`.
+    if stopped
+        && gs
+            .mobjslab
+            .get(handle)
+            .is_some_and(|mo| mo.state.0.wrapping_sub(crate::states::ids::S_PLAY_RUN1) < 4)
+    {
+        p_set_mobj_state(
+            gs,
+            handle,
+            StateNum(crate::states::ids::S_PLAY),
+            level.as_deref(),
+        );
     }
 
     if let Some((support_floor, subsector)) = support
@@ -1085,14 +1102,11 @@ fn player_onground(gs: &GameState, level: Option<&Level>) -> bool {
         .unwrap_or(true)
 }
 
-/// Vanilla `mo->ceilingz` for the player at its current position: the lowest
-/// ceiling over its bounding box (`None` without a level).
+/// Vanilla `mo->ceilingz` for the player: the cached ceiling its last move or
+/// height clip stored (`None` without a level).
 fn player_ceilingz(gs: &GameState, level: Option<&Level>) -> Option<Fixed16_16> {
-    let handle = gs.player.handle;
-    let lv = level?;
-    let mo = gs.mobjslab.get(handle)?;
-    crate::movement::bbox_open_heights(&gs.mobjslab, handle, mo.x, mo.y, lv, usize::MAX)
-        .map(|(_, ceilingz, _)| ceilingz)
+    level?;
+    gs.mobjslab.get(gs.player.handle).map(|mo| mo.ceilingz)
 }
 
 // ---------------------------------------------------------------------------
@@ -1360,56 +1374,170 @@ fn corpse_skips_friction(
     has_momentum && support_floor != center_floor
 }
 
-/// Port of vanilla `P_ZMovement` (`p_mobj.c`) floor-clip for NON-PLAYER,
-/// NON-MISSILE mobjs — monsters and any thrust-sliding thing.
+/// Vanilla `P_ZMovement` (`p_mobj.c`) for every thinker but the player:
+/// gravity, floating toward the target, and the floor and ceiling clips
+/// against the actor's cached `floorz` / `ceilingz`.
 ///
-/// Missiles run `p_z_movement_missile`; the player runs its z-movement inline in
-/// `p_move_player`. doom-rs monsters carry no gravity (their z is seated on the
-/// support floor by the `A_Chase` `P_Move` walk step), but the residual-thrust
-/// momentum-slide path (`p_xy_movement_mobj`) moves x,y without re-clamping z.
-/// This reproduces vanilla's clip: `mo->z += mo->momz; if (mo->z <= mo->floorz)
-/// { if (mo->momz < 0) mo->momz = 0; mo->z = mo->floorz; }`, using the bbox
-/// support floor (= vanilla `mo->floorz`, the tmfloorz set by the last
-/// `P_TryMove`). The only non-idle effect is raising a monster that slid onto a
-/// higher step up to the new floor the same tic; an actor already resting on its
-/// floor (`z == floorz`, `momz == 0`) is a no-op, and an actor above its floor
-/// with no vertical momentum is left untouched (monsters model no gravity).
-fn p_z_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    let Some(lv) = level else {
+/// The player runs its own copy (with the smooth step-up and the landing
+/// squat) inline in `p_move_player`. Without a level (unit tests) only the
+/// `z += momz` step runs: there is no floor or ceiling to clip to.
+fn p_z_movement(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
+    let Some(mo) = gs.mobjslab.get(handle) else {
         return;
     };
-    let (x, y, z, momz, flags) = {
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            return;
-        };
-        (mo.x, mo.y, mo.z, mo.momz, mo.flags)
+    let mut zm = ZMove {
+        z: mo.z,
+        momz: mo.momz,
+        flags: mo.flags,
+        floorz: mo.floorz,
+        ceilingz: mo.ceilingz,
+        height: mo.height,
     };
-    // Missiles are handled by `p_z_movement_missile`; guard defensively.
-    if flags & flags::MF_MISSILE != 0 {
+    let (x, y, target) = (mo.x, mo.y, mo.target);
+    if level.is_none() {
+        if let Some(mo) = gs.mobjslab.get_mut(handle) {
+            mo.z += mo.momz;
+        }
         return;
     }
-    let Some((floorz, _)) = crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
-    else {
-        return;
-    };
+    // `if (mo->flags & MF_FLOAT && mo->target)`: the target's position, for
+    // floating toward it.
+    let float_target = gs
+        .mobjslab
+        .get(target)
+        .map(|t| (t.x, t.y, t.z))
+        .filter(|_| zm.flags & flags::MF_FLOAT != 0);
+    let outcome = z_movement_step(
+        &mut zm,
+        float_target.map(|(tx, ty, tz)| FloatTarget {
+            dist: Fixed16_16::from_raw(crate::geom::p_aprox_distance(
+                (x - tx).raw(),
+                (y - ty).raw(),
+            )),
+            z: tz,
+        }),
+        gs.ultimate_boss_rules,
+    );
+    if let Some(mo) = gs.mobjslab.get_mut(handle) {
+        mo.z = zm.z;
+        mo.momz = zm.momz;
+    }
+    if outcome == ZOutcome::Explode {
+        p_explode_missile(gs, handle, level);
+    }
+}
 
-    // Vanilla `mo->z += mo->momz;` then the floor-clip.
-    let new_z = z + momz;
-    if new_z <= floorz {
-        if let Some(mo) = gs.mobjslab.get_mut(handle) {
-            if mo.momz < Fixed16_16::ZERO {
-                mo.momz = Fixed16_16::ZERO;
-            }
-            mo.z = floorz;
-        }
-    } else if momz != Fixed16_16::ZERO {
-        // Above the floor with vertical momentum: advance z. Monsters never
-        // carry momz in doom-rs (no gravity), so this is inert for them; kept
-        // for faithfulness with the vanilla `mo->z += mo->momz` step.
-        if let Some(mo) = gs.mobjslab.get_mut(handle) {
-            mo.z = new_z;
+/// The part of an actor `P_ZMovement` reads and writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ZMove {
+    /// `mo->z`.
+    pub z: Fixed16_16,
+    /// `mo->momz`.
+    pub momz: Fixed16_16,
+    /// `mo->flags`.
+    pub flags: u32,
+    /// `mo->floorz`.
+    pub floorz: Fixed16_16,
+    /// `mo->ceilingz`.
+    pub ceilingz: Fixed16_16,
+    /// `mo->height`.
+    pub height: Fixed16_16,
+}
+
+/// A floating actor's target, as `P_ZMovement` sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FloatTarget {
+    /// `P_AproxDistance` from the actor to the target in the xy plane.
+    pub dist: Fixed16_16,
+    /// `mo->target->z`.
+    pub z: Fixed16_16,
+}
+
+/// What `P_ZMovement` asks of its caller after moving the actor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ZOutcome {
+    /// Nothing more to do.
+    Done,
+    /// A missile hit the floor or ceiling: `P_ExplodeMissile` it.
+    Explode,
+}
+
+/// The arithmetic of vanilla `P_ZMovement` for a non-player actor.
+///
+/// `target` is `Some` only for an `MF_FLOAT` actor with a target.
+/// `correct_lost_soul_bounce` is Chocolate's `gameversion >= exe_ultimate`:
+/// the Ultimate and Final Doom executables bounce a charging lost soul off
+/// the floor, while Doom 1.9 and Doom II zero its vertical momentum first.
+///
+/// Postconditions (see `proofs::zmove` for the Verus model): unless the
+/// opening is shorter than the actor, `floorz <= z` and
+/// `z + height <= ceilingz` afterwards; an actor resting on its floor with no
+/// vertical momentum and no float adjustment is left unchanged.
+pub(crate) fn z_movement_step(
+    m: &mut ZMove,
+    target: Option<FloatTarget>,
+    correct_lost_soul_bounce: bool,
+) -> ZOutcome {
+    let skullfly = m.flags & flags::MF_SKULLFLY != 0;
+    let explodes = m.flags & flags::MF_MISSILE != 0 && m.flags & flags::MF_NOCLIP == 0;
+
+    // adjust height
+    m.z += m.momz;
+
+    // float down towards target if too close
+    if let Some(t) = target
+        && !skullfly
+        && m.flags & flags::MF_INFLOAT == 0
+    {
+        let delta = (t.z.raw().wrapping_add(m.height.raw() >> 1)).wrapping_sub(m.z.raw());
+        let dist = t.dist.raw();
+        if delta < 0 && dist < delta.wrapping_mul(3).wrapping_neg() {
+            m.z -= crate::actions::FLOATSPEED;
+        } else if delta > 0 && dist < delta.wrapping_mul(3) {
+            m.z += crate::actions::FLOATSPEED;
         }
     }
+
+    // clip movement
+    if m.z <= m.floorz {
+        // hit the floor
+        if correct_lost_soul_bounce && skullfly {
+            // the skull slammed into something
+            m.momz = -m.momz;
+        }
+        if m.momz < Fixed16_16::ZERO {
+            m.momz = Fixed16_16::ZERO;
+        }
+        m.z = m.floorz;
+        if !correct_lost_soul_bounce && skullfly {
+            m.momz = -m.momz;
+        }
+        if explodes {
+            return ZOutcome::Explode;
+        }
+    } else if m.flags & flags::MF_NOGRAVITY == 0 {
+        if m.momz == Fixed16_16::ZERO {
+            m.momz = -(GRAVITY + GRAVITY);
+        } else {
+            m.momz -= GRAVITY;
+        }
+    }
+
+    if m.z + m.height > m.ceilingz {
+        // hit the ceiling
+        if m.momz > Fixed16_16::ZERO {
+            m.momz = Fixed16_16::ZERO;
+        }
+        m.z = m.ceilingz - m.height;
+        if skullfly {
+            // the skull slammed into something
+            m.momz = -m.momz;
+        }
+        if explodes {
+            return ZOutcome::Explode;
+        }
+    }
+    ZOutcome::Done
 }
 
 /// Port of vanilla `P_XYMovement` (`p_mobj.c`) for NON-PLAYER, NON-MISSILE
@@ -1529,17 +1657,6 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
         }
     }
 
-    // Vanilla `P_MobjThinker` runs `P_ZMovement` right after `P_XYMovement`.
-    // The `A_Chase` `P_Move` walk step already re-seats a monster's z on the
-    // support floor after each positional step, but this residual-thrust
-    // momentum slide moved x,y (above) without re-clamping z, so a monster
-    // sliding onto a higher step kept its old (lower) z. Reproduce vanilla's
-    // floor clip here (only for actors that actually carried momentum this tic —
-    // an idle monster returns early above, matching vanilla, which calls
-    // `P_ZMovement` only when `z != floorz || momz`). DEMO1/E1M5: a thrust imp
-    // slides north onto an 8-unit step at tic 3022 and must rise -168 -> -160.
-    p_z_movement_mobj(gs, handle, level);
-
     // Friction / STOPSPEED. Missiles and skull-fly charges never get friction.
     let (flags1, mz) = {
         let Some(mo) = gs.mobjslab.get(handle) else {
@@ -1551,14 +1668,16 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
         return;
     }
 
-    // No friction while airborne (`mo->z > mo->floorz`). With no level we fall
-    // back to the always-friction path (matching the unit-test convention).
+    // No friction while airborne (`mo->z > mo->floorz`, the cached floor the
+    // last `P_TryMove` stored). A thing that just slid onto a higher step is
+    // below its new `floorz` and gets friction; `P_ZMovement` lifts it after.
+    // With no level we fall back to the always-friction path (matching the
+    // unit-test convention).
     if let Some(lv) = level {
-        let (x, y, momx, momy) = {
+        let (x, y, momx, momy, floorz) = {
             let mo = gs.mobjslab.get(handle).expect("mobj exists");
-            (mo.x, mo.y, mo.momx, mo.momy)
+            (mo.x, mo.y, mo.momx, mo.momy, mo.floorz)
         };
-        if let Some((floorz, _)) = crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
         {
             if mz > floorz {
                 return;
@@ -1667,51 +1786,6 @@ fn p_xy_movement_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&
     }
 }
 
-/// Vanilla `P_ZMovement` restricted to the missile case. Projectiles carry
-/// `MF_NOGRAVITY`, so this simply advances `z` by `momz` and explodes the
-/// missile on contact with the floor or ceiling.
-fn p_z_movement_missile(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) {
-    // adjust height
-    let (x, y, new_z, height) = {
-        let Some(mo) = gs.mobjslab.get_mut(handle) else {
-            return;
-        };
-        mo.z += mo.momz;
-        (mo.x, mo.y, mo.z, mo.height)
-    };
-
-    let Some(lv) = level else {
-        return; // no level (unit tests): no floor/ceiling to hit
-    };
-
-    // Floor: highest contacted floor under the missile's bbox (~tmfloorz).
-    let floorz = crate::movement::support_state_at(&gs.mobjslab, handle, x, y, lv)
-        .map_or(Fixed16_16::ZERO, |(f, _)| f);
-    if new_z <= floorz {
-        if let Some(mo) = gs.mobjslab.get_mut(handle) {
-            mo.z = floorz;
-            mo.momz = Fixed16_16::ZERO;
-        }
-        p_explode_missile(gs, handle, level);
-        return;
-    }
-
-    // Ceiling: subsector-sector ceiling at the missile's origin (~tmceilingz).
-    let ceilingz = lv
-        .sector_index_at(x.to_int(), y.to_int())
-        .and_then(|si| lv.sectors.get(si))
-        .map(|s| s.ceil_height);
-    if let Some(cz) = ceilingz
-        && new_z + height > cz
-    {
-        if let Some(mo) = gs.mobjslab.get_mut(handle) {
-            mo.z = cz - height;
-            mo.momz = Fixed16_16::ZERO;
-        }
-        p_explode_missile(gs, handle, level);
-    }
-}
-
 /// Vanilla `P_TryMove` for a missile step: run the `PIT_CheckThing` missile
 /// pass (things are checked BEFORE lines in `P_CheckPosition`), then the
 /// line/geometry pass, committing the new position only when both succeed.
@@ -1743,6 +1817,7 @@ fn p_try_move_missile(
         mo.y = y;
     }
     gs.mobjslab.set_thing_position(handle);
+    crate::movement::store_tm_heights(&mut gs.mobjslab, handle, level);
     true
 }
 
@@ -4203,6 +4278,13 @@ mod tests {
         gs.mobjslab.set_thing_position(handle);
 
         p_xy_movement_mobj(&mut gs, handle, Some(&level));
+        // The slide stored the high sector's floor; `P_ZMovement` lifts the
+        // imp onto it in the same thinker call.
+        assert_eq!(
+            gs.mobjslab.get(handle).expect("imp exists").floorz,
+            Fixed16_16::from_int(8)
+        );
+        p_z_movement(&mut gs, handle, Some(&level));
 
         let after = gs.mobjslab.get(handle).expect("imp exists");
         assert!(
@@ -4498,3 +4580,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "zmove_tests.rs"]
+mod zmove_tests;

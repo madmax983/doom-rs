@@ -49,7 +49,9 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 /// Bumped to 9 when ceiling movers became vanilla `ceiling_t` (crush flag
 /// and stasis instead of crush damage, normal speed and the silent and
 /// one-shot flags).
-const SAVE_VERSION: u32 = 9;
+/// Bumped to 10 when every mobj gained the vanilla cached `floorz` and
+/// `ceilingz` that `P_ZMovement` falls and clips to.
+const SAVE_VERSION: u32 = 10;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -428,6 +430,8 @@ fn write_mobj(w: &mut WriteCursor, mo: &Mobj) {
     w.write_i32(mo.reactiontime);
     w.write_i32(mo.threshold);
     w.write_u32(mo.subsector);
+    write_fixed(w, mo.floorz);
+    write_fixed(w, mo.ceilingz);
 }
 
 fn read_mobj(r: &mut ReadCursor<'_>) -> Result<Mobj, SaveError> {
@@ -451,6 +455,8 @@ fn read_mobj(r: &mut ReadCursor<'_>) -> Result<Mobj, SaveError> {
     let reactiontime = r.read_i32()?;
     let threshold = r.read_i32()?;
     let subsector = r.read_u32()?;
+    let floorz = read_fixed(r)?;
+    let ceilingz = read_fixed(r)?;
 
     Ok(Mobj {
         kind,
@@ -474,6 +480,8 @@ fn read_mobj(r: &mut ReadCursor<'_>) -> Result<Mobj, SaveError> {
         reactiontime,
         threshold,
         subsector,
+        floorz,
+        ceilingz,
         // Blockmap links are rebuilt by `set_thing_position` on relink (via the
         // slab `alloc`), never serialized.
         bnext: MobjHandle::NULL,

@@ -35,6 +35,10 @@
 //!   ceiling forget its direction, and a crusher's speed is always one of
 //!   `CEILSPEED / 8`, `CEILSPEED` or `2 * CEILSPEED` (so it is never 0 and
 //!   a moving crusher always moves).
+//! - `tic::z_movement_step` (vanilla `P_ZMovement`) leaves an actor that fits
+//!   its opening between its floor and ceiling, never moves or accelerates
+//!   one resting on its floor, accelerates a falling one downward, and
+//!   explodes a missile exactly when it touches the floor or ceiling.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -788,6 +792,143 @@ proof fn lemma_ceiling_speed_stays_valid(speed: int, slows: bool, crushed: bool,
         valid_ceiling_speed(next_ceiling_speed(speed, slows, crushed, bottom)),
         speed > 0,
         ceilspeed() / 8 == 8192,
+{
+}
+
+
+// ---------------------------------------------------------------------------
+// tic.rs: P_ZMovement for every non-player thinker (vanilla p_mobj.c)
+// ---------------------------------------------------------------------------
+
+/// `GRAVITY` (`FRACUNIT`).
+pub open spec fn gravity() -> int { 65536 }
+
+/// `FLOATSPEED` (`4 * FRACUNIT`).
+pub open spec fn floatspeed() -> int { 262144 }
+
+/// The actor fields `tic::z_movement_step` reads and writes (`ZMove`), with
+/// the flag bits it tests split out. Fixed-point values are modelled as
+/// mathematical integers: map heights are far inside `i32`, so the real
+/// additions never wrap.
+pub struct ZState {
+    pub z: int,
+    pub momz: int,
+    pub floorz: int,
+    pub ceilingz: int,
+    pub height: int,
+    pub nogravity: bool,
+    pub skullfly: bool,
+    pub infloat: bool,
+    pub explodes: bool,
+}
+
+/// The float step: `Some((dist, target_z))` for an `MF_FLOAT` actor with a
+/// target. Models the `delta`/`dist` comparison in `z_movement_step`.
+pub open spec fn float_adjust(s: ZState, z: int, target: Option<(int, int)>) -> int {
+    match target {
+        Some((dist, tz)) => {
+            if s.skullfly || s.infloat {
+                z
+            } else {
+                let delta = tz + s.height / 2 - z;
+                if delta < 0 && dist < -(delta * 3) {
+                    z - floatspeed()
+                } else if delta > 0 && dist < delta * 3 {
+                    z + floatspeed()
+                } else {
+                    z
+                }
+            }
+        },
+        None => z,
+    }
+}
+
+/// Models `tic::z_movement_step`: returns the new state and whether the
+/// missile explodes. `bounce` is `correct_lost_soul_bounce`.
+pub open spec fn z_step(s: ZState, target: Option<(int, int)>, bounce: bool) -> (ZState, bool) {
+    let z1 = float_adjust(s, s.z + s.momz, target);
+    // Floor clip, or gravity.
+    let hit_floor = z1 <= s.floorz;
+    let m_a = if hit_floor && bounce && s.skullfly { -s.momz } else { s.momz };
+    let m_b = if hit_floor && m_a < 0 { 0 } else { m_a };
+    let m_c = if hit_floor && !bounce && s.skullfly { -m_b } else { m_b };
+    let z2 = if hit_floor { s.floorz } else { z1 };
+    let m_d = if !hit_floor && !s.nogravity {
+        if m_c == 0 { -2 * gravity() } else { m_c - gravity() }
+    } else {
+        m_c
+    };
+    if hit_floor && s.explodes {
+        (ZState { z: z2, momz: m_d, ..s }, true)
+    } else {
+        // Ceiling clip.
+        let hit_ceiling = z2 + s.height > s.ceilingz;
+        let m_e = if hit_ceiling && m_d > 0 { 0 } else { m_d };
+        let m_f = if hit_ceiling && s.skullfly { -m_e } else { m_e };
+        let z3 = if hit_ceiling { s.ceilingz - s.height } else { z2 };
+        (ZState { z: z3, momz: m_f, ..s }, hit_ceiling && s.explodes)
+    }
+}
+
+/// An actor that fits its opening ends between its floor and ceiling (unless
+/// a missile exploded on the floor, which stops it on the floor).
+proof fn lemma_z_step_stays_in_opening(s: ZState, target: Option<(int, int)>, bounce: bool)
+    requires
+        s.height >= 0,
+        s.ceilingz - s.floorz >= s.height,
+    ensures
+        z_step(s, target, bounce).0.z >= s.floorz,
+        z_step(s, target, bounce).0.z + s.height <= s.ceilingz,
+{
+}
+
+/// An actor resting on its floor with no vertical momentum, no float pull
+/// and room to stand is left exactly where it is.
+proof fn lemma_z_step_resting_is_still(s: ZState, bounce: bool)
+    requires
+        s.z == s.floorz,
+        s.momz == 0,
+        s.height >= 0,
+        s.ceilingz - s.floorz >= s.height,
+    ensures
+        z_step(s, None, bounce).0.z == s.z,
+        z_step(s, None, bounce).0.momz == 0,
+{
+}
+
+/// Gravity: an actor that is still above its floor after the step, without
+/// `MF_NOGRAVITY`, ends with strictly less vertical momentum than it had
+/// (at least `GRAVITY` less, `2 * GRAVITY` on the first tic of a fall).
+proof fn lemma_z_step_gravity_pulls_down(s: ZState, target: Option<(int, int)>, bounce: bool)
+    requires
+        !s.nogravity,
+        float_adjust(s, s.z + s.momz, target) > s.floorz,
+        s.z + s.momz + s.height <= s.ceilingz - floatspeed(),
+    ensures
+        z_step(s, target, bounce).0.momz <= s.momz - gravity(),
+        s.momz == 0 ==> z_step(s, target, bounce).0.momz == -2 * gravity(),
+{
+}
+
+/// A missile explodes exactly when it reaches its floor or its ceiling.
+proof fn lemma_z_step_missile_explodes_on_contact(s: ZState, bounce: bool)
+    requires
+        s.explodes,
+        !s.skullfly,
+        s.nogravity,
+        s.height >= 0,
+    ensures
+        z_step(s, None, bounce).1 == (s.z + s.momz <= s.floorz || s.z + s.momz + s.height
+            > s.ceilingz),
+{
+}
+
+/// A floating actor's step toward its target is at most `FLOATSPEED`.
+proof fn lemma_float_adjust_is_bounded(s: ZState, z: int, target: Option<(int, int)>)
+    ensures
+        float_adjust(s, z, target) - z <= floatspeed(),
+        z - float_adjust(s, z, target) <= floatspeed(),
 {
 }
 

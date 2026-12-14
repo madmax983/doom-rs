@@ -312,8 +312,16 @@ impl<'a> BspTree<'a> {
     /// [`point_in_subsector`]: Self::point_in_subsector
     #[must_use]
     pub fn point_in_subsector_fixed(&self, x: i32, y: i32) -> Option<&Ssector> {
+        self.ssectors
+            .get(self.point_in_subsector_index_fixed(x, y)?)
+    }
+
+    /// Index of the subsector [`Self::point_in_subsector_fixed`] finds, without
+    /// searching the subsector list for it afterwards.
+    #[must_use]
+    pub fn point_in_subsector_index_fixed(&self, x: i32, y: i32) -> Option<usize> {
         if self.nodes.is_empty() {
-            return self.ssectors.first();
+            return (!self.ssectors.is_empty()).then_some(0);
         }
 
         let mut node_idx = (self.nodes.len() - 1) as u16;
@@ -329,7 +337,8 @@ impl<'a> BspTree<'a> {
 
             match BspChild::decode(child_raw) {
                 BspChild::Subsector(ss_idx) => {
-                    return self.ssectors.get(ss_idx as usize);
+                    let ss_idx = usize::from(ss_idx);
+                    return (ss_idx < self.ssectors.len()).then_some(ss_idx);
                 }
                 BspChild::Node(next_node) => {
                     node_idx = next_node;

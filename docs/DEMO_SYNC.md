@@ -341,6 +341,14 @@ Reading this table:
 
 ### Known remaining work — full-actor fidelity (non-outcome)
 
+> **Update 2026-12-14 (ADR 0015):** the staged plan below is done. Every
+> thinker now has cached `floorz`/`ceilingz` and runs vanilla `P_ZMovement`
+> behind the `z != floorz || momz` gate, so falling corpses, blood, puffs and
+> floating monsters match the oracle's actor dump (0 / 6 / 15 differing
+> `z`/`momz` rows on DEMO1/2/3; the rest is the player picking up a fresh
+> drop one tic late, because its `P_XYMovement` runs before the weapon fires).
+> The text below is kept for history.
+
 The outcome fields (position/health/kills/items/secrets + `prndindex`) are
 bit-exact on all three demos. The **only** remaining divergence is at the
 *full-actor* level (every thing's per-tic state dump), and it is provably **not**

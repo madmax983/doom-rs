@@ -292,6 +292,9 @@ fn airborne_view_follows_z_without_bob() {
 fn low_ceiling_holds_the_view_4_units_under_it() {
     let mut level = room(40);
     let mut gs = player_at(FLOOR);
+    // `P_SpawnPlayer` seeds the cached ceiling `P_CalcHeight` reads.
+    let mo = gs.mobjslab.get_mut(gs.player.handle).expect("player");
+    crate::spawn::seed_floor_ceiling(&level, mo);
     tic(&mut gs, &mut level);
     assert_eq!(gs.player.viewz, unit(36));
 }

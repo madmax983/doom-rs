@@ -169,6 +169,15 @@ impl MobjStateEntry {
 // Mobj struct
 // ---------------------------------------------------------------------------
 
+/// `floorz` of an actor that was never placed in a level (unit tests, a
+/// freshly constructed [`Mobj`]): far below any real floor (`-32768` units),
+/// so `P_ZMovement` never clamps such an actor to it.
+pub const UNSET_FLOORZ: Fixed16_16 = Fixed16_16(-32768 << 16);
+
+/// `ceilingz` of an actor that was never placed in a level: the highest
+/// representable map height (`32767` units).
+pub const UNSET_CEILINGZ: Fixed16_16 = Fixed16_16(32767 << 16);
+
 /// A map object — player, monster, projectile, item, or decoration.
 ///
 /// Lives inside `MobjSlab`; external code references it via `MobjHandle`.
@@ -230,6 +239,19 @@ pub struct Mobj {
     // --- World linkage ---
     /// Index of the subsector this actor occupies.
     pub subsector: u32,
+    /// Vanilla `mobj_t::floorz`: the highest floor under the actor's box,
+    /// as of its last committed move.
+    ///
+    /// `P_SpawnMobj` seeds it from the centre subsector's sector, every
+    /// successful `P_TryMove` / `P_TeleportMove` stores `tmfloorz`, and
+    /// `P_ThingHeightClip` refreshes it when a sector plane moves. It is NOT
+    /// recomputed on demand: `P_ZMovement` falls to this cached height, so an
+    /// item spawned with its box over a ledge falls to the centre floor until
+    /// something moves it, exactly as in vanilla.
+    pub floorz: Fixed16_16,
+    /// Vanilla `mobj_t::ceilingz`: the lowest ceiling over the actor's box,
+    /// maintained alongside [`Self::floorz`].
+    pub ceilingz: Fixed16_16,
 
     // --- Blockmap thing-list links (vanilla `bnext`/`bprev`) ---
     /// Next actor in this actor's blockmap-cell list, or `NULL` if this is the
@@ -277,6 +299,8 @@ impl Mobj {
             reactiontime: 0,
             threshold: 0,
             subsector: 0,
+            floorz: UNSET_FLOORZ,
+            ceilingz: UNSET_CEILINGZ,
             bnext: MobjHandle::NULL,
             bprev: MobjHandle::NULL,
             spawn_x: Fixed16_16::ZERO,

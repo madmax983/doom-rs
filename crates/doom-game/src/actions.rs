@@ -711,14 +711,21 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
         // Relink into the blockmap at the new position (paired with the unlink
         // above), mirroring vanilla `P_TryMove`'s `P_SetThingPosition`.
         gs.mobjslab.set_thing_position(handle);
-        if let Some(lv) = level
-            && let Some((support_floor, subsector)) =
-                crate::movement::support_state_at(&gs.mobjslab, handle, new_x, new_y, lv)
-            && let Some(mo) = gs.mobjslab.get_mut(handle)
-        {
-            mo.z = support_floor;
-            if let Some(subsector) = subsector {
-                mo.subsector = subsector as u32;
+        if let Some(lv) = level {
+            // `P_TryMove`'s tail: `floorz = tmfloorz; ceilingz = tmceilingz`.
+            crate::movement::store_tm_heights(&mut gs.mobjslab, handle, lv);
+            let subsector = lv.subsector_index_at(new_x.to_int(), new_y.to_int());
+            if let Some(mo) = gs.mobjslab.get_mut(handle) {
+                if let Some(subsector) = subsector {
+                    mo.subsector = subsector as u32;
+                }
+                // `actor->flags &= ~MF_INFLOAT;` then, for a walker,
+                // `actor->z = actor->floorz;`. A floater keeps its height:
+                // `P_ZMovement` and the blocked-move branch below steer it.
+                mo.flags &= !flags::MF_INFLOAT;
+                if mo.flags & flags::MF_FLOAT == 0 {
+                    mo.z = mo.floorz;
+                }
             }
         }
         // Vanilla `P_TryMove` (`p_map.c`): after a successful move it walks the
@@ -741,6 +748,22 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
         }
         true
     } else {
+        // A floater whose box fits the opening (`floatok`) but that must
+        // climb or sink to get through rises or drops `FLOATSPEED` toward
+        // the opening's floor instead of turning, and counts as moved.
+        if let Some(lv) = level
+            && let Some(tmfloorz) = float_tm_floorz(gs, handle, new_x, new_y, lv)
+        {
+            if let Some(mo) = gs.mobjslab.get_mut(handle) {
+                if mo.z < tmfloorz {
+                    mo.z += FLOATSPEED;
+                } else {
+                    mo.z -= FLOATSPEED;
+                }
+                mo.flags |= flags::MF_INFLOAT;
+            }
+            return true;
+        }
         // Movement failed. Port of vanilla `P_Move`'s spechit path
         // (`p_enemy.c`): after `P_TryMove` fails, if the blocked move contacted
         // any special line (`numspechit > 0`), the monster stops
@@ -780,6 +803,33 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
         }
         good
     }
+}
+
+/// Vanilla `FLOATSPEED` (`p_local.h`): how far a floating monster climbs or
+/// sinks per adjustment.
+pub const FLOATSPEED: Fixed16_16 = Fixed16_16(4 << 16);
+
+/// Vanilla `P_Move`'s `actor->flags & MF_FLOAT && floatok` test after a
+/// failed `P_TryMove`: returns `tmfloorz` when `handle` floats and its box at
+/// `(x, y)` passes `P_CheckPosition` (no solid thing, no wall) with an opening
+/// tall enough for it (`tmceilingz - tmfloorz >= height`).
+fn float_tm_floorz(
+    gs: &GameState,
+    handle: MobjHandle,
+    x: Fixed16_16,
+    y: Fixed16_16,
+    level: &Level,
+) -> Option<Fixed16_16> {
+    let mo = gs.mobjslab.get(handle)?;
+    if mo.flags & flags::MF_FLOAT == 0 {
+        return None;
+    }
+    let height = mo.height;
+    if !crate::movement::p_check_position(&gs.mobjslab, handle, x, y, level, false) {
+        return None;
+    }
+    let (tmfloorz, tmceilingz) = crate::movement::tm_heights(&gs.mobjslab, handle, x, y, level)?;
+    (tmceilingz - tmfloorz >= height).then_some(tmfloorz)
 }
 
 /// Port of vanilla `P_UseSpecialLine` restricted to the monster (`!thing->player`)
