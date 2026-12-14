@@ -519,8 +519,10 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
 
     if gs.player.is_dead() {
         gs.player.attack_down = false;
-        gs.player.extra_light = 0;
         gs.player.use_down = false;
+        // `P_DeathThink` opens with `P_MovePsprites`: the weapon keeps
+        // lowering and a flash in progress (with its `extralight`) runs out.
+        crate::weapons::tick_psprites(gs, cmd, level.as_deref());
         p_death_think(gs, cmd, level.as_deref_mut());
         tick_player_mobj_state(gs, level.as_deref());
         return;
@@ -574,34 +576,6 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
         p_set_mobj_state(gs, handle, StateNum(crate::states::ids::S_PLAY_RUN1), None);
     }
 
-    // Pickup check: scan MF_SPECIAL actors.
-    //
-    // Vanilla collects items in `P_TouchSpecialThing`, called from
-    // `PIT_CheckThing` during `P_XYMovement` — i.e. AFTER this tic's XY move
-    // reaches its destination, but BEFORE `P_ZMovement` integrates the player's
-    // z. `P_TouchSpecialThing`'s opening Z-reach gate therefore samples the
-    // player's START-of-tic z (`toucher->z`), not the post-`P_ZMovement` z.
-    // doom-rs integrates z inline in `p_move_player`, so restore the pre-move z
-    // (keeping the post-move x,y that the AABB overlap uses) for the pickup scan,
-    // then put the real post-move z back. Without this, a player descending
-    // stairs onto a low item reaches Z-reach one tic early (DEMO3/E1M7 health
-    // bonus at z=24 collected at leveltime 530, matching vanilla, not 529).
-    if !gs.player.is_dead() {
-        let restore_z = pre_move_pos.and_then(|(_, _, pre_z, _)| {
-            gs.mobjslab.get_mut(gs.player.handle).map(|mo| {
-                let post_z = mo.z;
-                mo.z = pre_z;
-                post_z
-            })
-        });
-        crate::pickups::p_check_pickups(gs);
-        if let Some(post_z) = restore_z
-            && let Some(mo) = gs.mobjslab.get_mut(gs.player.handle)
-        {
-            mo.z = post_z;
-        }
-    }
-
     // BT_USE: activate linedef ahead of player on the leading edge only.
     let use_held = cmd.buttons & bt::BT_USE != 0;
     if use_held && !gs.player.use_down {
@@ -652,6 +626,38 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
         mo.y = y;
         mo.z = z;
         mo.subsector = subsector;
+    }
+
+    // Pickup check: scan MF_SPECIAL actors.
+    //
+    // This runs after the psprites and the end-of-think counters, as in
+    // vanilla, where the player's `P_MobjThinker` (in `P_RunThinkers`) only
+    // runs once `P_PlayerThink` is done: a weapon picked up this tic is
+    // switched to by next tic's `A_WeaponReady`, and a bonus flash starts at
+    // full strength. Vanilla collects items in `P_TouchSpecialThing`, called from
+    // `PIT_CheckThing` during `P_XYMovement` — i.e. AFTER this tic's XY move
+    // reaches its destination, but BEFORE `P_ZMovement` integrates the player's
+    // z. `P_TouchSpecialThing`'s opening Z-reach gate therefore samples the
+    // player's START-of-tic z (`toucher->z`), not the post-`P_ZMovement` z.
+    // doom-rs integrates z inline in `p_move_player`, so restore the pre-move z
+    // (keeping the post-move x,y that the AABB overlap uses) for the pickup scan,
+    // then put the real post-move z back. Without this, a player descending
+    // stairs onto a low item reaches Z-reach one tic early (DEMO3/E1M7 health
+    // bonus at z=24 collected at leveltime 530, matching vanilla, not 529).
+    if !gs.player.is_dead() {
+        let restore_z = pre_move_pos.and_then(|(_, _, pre_z, _)| {
+            gs.mobjslab.get_mut(gs.player.handle).map(|mo| {
+                let post_z = mo.z;
+                mo.z = pre_z;
+                post_z
+            })
+        });
+        crate::pickups::p_check_pickups(gs);
+        if let Some(post_z) = restore_z
+            && let Some(mo) = gs.mobjslab.get_mut(gs.player.handle)
+        {
+            mo.z = post_z;
+        }
     }
 
     tick_player_mobj_state(gs, level.as_deref());
@@ -1903,6 +1909,41 @@ mod tests {
         for _ in 0..24 {
             crate::weapons::tick_psprites(gs, TicCmd::default(), None);
         }
+    }
+
+    #[test]
+    fn a_weapon_picked_up_this_tic_is_switched_to_next_tic() {
+        // Vanilla touches items in the player's P_MobjThinker, after
+        // P_PlayerThink has already run A_WeaponReady for this tic.
+        let mut gs = make_game_state();
+        let shotgun = crate::spawn::p_spawn_mobj(
+            &mut gs,
+            None,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            MobjKind::Shotgun,
+        );
+        let ready = crate::tables::weaponinfo()[WeaponType::Pistol as usize].readystate;
+        let down = crate::tables::weaponinfo()[WeaponType::Pistol as usize].downstate;
+        assert_eq!(
+            gs.player.psprites[crate::player::psprite_slots::WEAPON].state,
+            ready
+        );
+
+        tick_player(&mut gs, TicCmd::default(), None);
+        assert!(gs.mobjslab.get(shotgun).is_none(), "picked up");
+        assert_eq!(gs.player.pending_weapon, Some(WeaponType::Shotgun));
+        assert_eq!(
+            gs.player.psprites[crate::player::psprite_slots::WEAPON].state,
+            ready
+        );
+
+        tick_player(&mut gs, TicCmd::default(), None);
+        assert_eq!(
+            gs.player.psprites[crate::player::psprite_slots::WEAPON].state,
+            down
+        );
     }
 
     /// A dead player's corpse only snaps its (sub-STOPSPEED) momentum to zero

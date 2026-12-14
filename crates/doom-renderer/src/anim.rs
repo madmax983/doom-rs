@@ -88,6 +88,18 @@ pub struct AnimSequence {
     pub anim_type: AnimType,
 }
 
+/// `P_UpdateSpecials` for one picture: see [`AnimState::flat_at`].
+fn animated_at(sequences: &[AnimSequence], name: [u8; 8], leveltime: u32) -> [u8; 8] {
+    for seq in sequences {
+        if let Some(i) = seq.frames.iter().position(|f| names_equal(f, &name)) {
+            let n = seq.frames.len() as u32;
+            let speed = seq.tics_per_frame.max(1);
+            return seq.frames[((leveltime / speed + i as u32) % n) as usize];
+        }
+    }
+    name
+}
+
 impl AnimSequence {
     /// Create a new animation sequence from raw 8-byte names.
     #[must_use]
@@ -373,6 +385,20 @@ impl AnimState {
             }
         }
         *name
+    }
+
+    /// The flat vanilla's `P_UpdateSpecials` shows for a surface whose base
+    /// picture is `name`, when it last ran at `leveltime`: a surface using
+    /// frame `i` of a sequence shows frame `(leveltime / speed + i) % n`.
+    #[must_use]
+    pub fn flat_at(&self, name: &[u8; 8], leveltime: u32) -> [u8; 8] {
+        animated_at(&self.flat_anims, *name, leveltime)
+    }
+
+    /// [`flat_at`](Self::flat_at) for wall textures.
+    #[must_use]
+    pub fn wall_at(&self, name: &[u8; 8], leveltime: u32) -> [u8; 8] {
+        animated_at(&self.wall_anims, *name, leveltime)
     }
 
     /// Resolve a wall texture name to the current animation frame.

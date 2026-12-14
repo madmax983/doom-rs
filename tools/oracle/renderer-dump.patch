@@ -1,0 +1,79 @@
+diff --git a/src/doom/d_main.c b/src/doom/d_main.c
+index 014e4872..53a83e20 100644
+--- a/src/doom/d_main.c
++++ b/src/doom/d_main.c
+@@ -229,6 +229,41 @@ boolean D_Display (void)
+     if (gamestate == GS_LEVEL && !automapactive && gametic)
+ 	R_RenderPlayerView (&players[displayplayer]);
+ 
++    if (gamestate == GS_LEVEL && getenv("CHOCO_SEC"))
++    {
++        int i; unsigned int h = 0;
++        for (i = 0; i < numsectors; i++)
++            h = h * 31u + (unsigned)sectors[i].floorheight * 7u + (unsigned)sectors[i].ceilingheight * 13u + (unsigned)sectors[i].lightlevel * 17u;
++        fprintf(stderr, "sec %d %u\n", gametic, h);
++        if (getenv("CHOCO_SECDUMP") && gametic == atoi(getenv("CHOCO_SECDUMP"))) for (i = 0; i < numsectors; i++) fprintf(stderr, "s %d %d %d %d %d\n", i, sectors[i].floorheight>>16, sectors[i].ceilingheight>>16, sectors[i].lightlevel, sectors[i].special);
++    }
++    if (gamestate == GS_LEVEL && getenv("CHOCO_PSP"))
++    {
++        player_t *pl = &players[displayplayer];
++        fprintf(stderr, "psp %d %d:%d %d:%d xl=%d sx=%d sy=%d\n", gametic,
++                pl->psprites[0].state ? (int)(pl->psprites[0].state - states) : -1, pl->psprites[0].tics,
++                pl->psprites[1].state ? (int)(pl->psprites[1].state - states) : -1, pl->psprites[1].tics,
++                pl->extralight, pl->psprites[0].sx, pl->psprites[0].sy);
++    }
++    // doom-rs oracle: dump the indexed frame after the 3D view is drawn.
++    if (gamestate == GS_LEVEL && !automapactive && gametic && getenv("CHOCO_SHOT_DIR"))
++    {
++        const char *every = getenv("CHOCO_SHOT_EVERY");
++        int n = every ? atoi(every) : 35;
++        if (n > 0 && gametic % n == 0)
++        {
++            char path[512];
++            FILE *f;
++            M_snprintf(path, sizeof(path), "%s/shot_%05d.raw", getenv("CHOCO_SHOT_DIR"), gametic);
++            f = fopen(path, "wb");
++            if (f)
++            {
++                fwrite(I_VideoBuffer, 1, SCREENWIDTH * SCREENHEIGHT, f);
++                fclose(f);
++            }
++        }
++    }
++
+     if (gamestate == GS_LEVEL && gametic)
+ 	HU_Drawer ();
+     
+diff --git a/src/doom/r_segs.c b/src/doom/r_segs.c
+index 06881a52..a535fa98 100644
+--- a/src/doom/r_segs.c
++++ b/src/doom/r_segs.c
+@@ -354,6 +354,7 @@ void R_RenderSegLoop (void)
+ 	    }
+ 	}
+ 		
++	if (getenv("CHOCO_COL") && gametic == atoi(getenv("CHOCO_SEG")) && rw_x == atoi(getenv("CHOCO_COL"))) fprintf(stderr, "col seg %d yl %d yh %d tc %d scale %d cc %d fc %d mt %d tt %d bt %d\n", (int)(curline - segs), yl, yh, texturecolumn, rw_scale, ceilingclip[rw_x], floorclip[rw_x], midtexture, toptexture, bottomtexture);
+ 	rw_scale += rw_scalestep;
+ 	topfrac += topstep;
+ 	bottomfrac += bottomstep;
+@@ -708,6 +709,7 @@ R_StoreWallRange
+     if (markfloor)
+ 	floorplane = R_CheckPlane (floorplane, rw_x, rw_stopx-1);
+ 
++    if (getenv("CHOCO_SEG") && gametic == atoi(getenv("CHOCO_SEG"))) fprintf(stderr, "seg %d x %d..%d scale1 %d step %d dist %d off %d ca %#x tm %d bm %d top %d bot %d mid %d\n", (int)(curline - segs), rw_x, rw_stopx - 1, rw_scale, rw_scalestep, rw_distance, rw_offset, rw_centerangle, rw_midtexturemid, rw_bottomtexturemid, toptexture, bottomtexture, midtexture);
+     R_RenderSegLoop ();
+ 
+     
+diff --git a/src/doom/r_things.c b/src/doom/r_things.c
+index 5533fd9b..67a56590 100644
+--- a/src/doom/r_things.c
++++ b/src/doom/r_things.c
+@@ -962,6 +962,8 @@ void R_DrawMasked (void)
+ 	     spr != &vsprsortedhead ;
+ 	     spr=spr->next)
+ 	{
++	    if (getenv("CHOCO_VIS"))
++	        fprintf(stderr, "vis %d %.8s scale=%d x=%d..%d gz=%d\n", gametic, lumpinfo[spr->patch+firstspritelump]->name, spr->scale, spr->x1, spr->x2, spr->gz);
+ 	    
+ 	    R_DrawSprite (spr);
+ 	}

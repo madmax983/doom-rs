@@ -33,6 +33,11 @@ if ! git -C "$SRC" apply --reverse --check "$HERE/oracle-instrumentation.patch" 
   git -C "$SRC" apply "$HERE/oracle-instrumentation.patch"
 fi
 
+# 3b. Apply the renderer frame-dump patch on top (idempotent).
+if ! git -C "$SRC" apply --reverse --check "$HERE/renderer-dump.patch" 2>/dev/null; then
+  git -C "$SRC" apply "$HERE/renderer-dump.patch"
+fi
+
 # 4. Configure + build. autogen.sh runs autoreconf + ./configure.
 cd "$SRC"
 ./autogen.sh

@@ -33,7 +33,7 @@ fn game_with_player() -> GameState {
 
 #[test]
 fn installed_weapon_ammo_and_misc_sections_drive_play() {
-    // Frame 10 is S_PISTOL, the pistol's ready frame.
+    // Frame 12 is S_PISTOLUP, the pistol's raise frame.
     let patch = DehPatch::parse(
         "Patch File for DeHackEd v3.0\n\
          Doom version = 19\n\
@@ -53,7 +53,7 @@ fn installed_weapon_ammo_and_misc_sections_drive_play() {
          God Mode Health = 250\n\
          Monsters Infight = 202\n\
          \n\
-         Frame 10\n\
+         Frame 12\n\
          Unknown 1 = 5\n\
          Unknown 2 = 40\n",
     )
@@ -90,12 +90,15 @@ fn installed_weapon_ammo_and_misc_sections_drive_play() {
     assert!(doom_game::pickups::p_touch_special_thing(&mut gs, clip));
     assert_eq!(gs.player.ammo(AmmoType::Bullets as usize), 37);
 
-    // Frame Unknown 1/2: the ready frame places the weapon 5 pixels across.
+    // Frame Unknown 1/2: every entry to the raise frame places the weapon
+    // at (5, 40) before `A_Raise` lifts it 6, so it hovers at y = 34.
+    // (A ready frame's offsets would be overwritten by `A_WeaponReady`'s bob.)
     setup_psprites(&mut gs.player);
     for _ in 0..24 {
         tick_psprites(&mut gs, TicCmd::default(), None);
     }
-    assert_eq!(gs.player.psprites[psprite_slots::WEAPON].sx, 5);
+    let weapon = gs.player.psprites[psprite_slots::WEAPON];
+    assert_eq!((weapon.sx, weapon.sy), (5 << 16, 34 << 16));
 
     // Misc God Mode Health: IDDQD restores the patched value.
     gs.player.apply_damage(100);

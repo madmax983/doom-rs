@@ -351,13 +351,13 @@ pub fn damage_mobj_source(
         // Player-death block (p_inter.c:705-724): the corpse becomes non-solid
         // so monsters walk over it (and its slide is unobstructed), and its
         // `playerstate` flips to PST_DEAD — tracked here by health <= 0, which
-        // routes `tick_player` into the P_DeathThink corpse path. `P_DropWeapon`
-        // only lowers the weapon psprite (no RNG, not observable in the demo
-        // snapshot), so it is intentionally omitted.
-        if target == gs.player.handle
-            && let Some(mo) = gs.mobjslab.get_mut(target)
-        {
-            mo.flags &= !flags::MF_SOLID;
+        // routes `tick_player` into the P_DeathThink corpse path.
+        // `P_DropWeapon` then sends the weapon psprite into its lowering state.
+        if target == gs.player.handle {
+            if let Some(mo) = gs.mobjslab.get_mut(target) {
+                mo.flags &= !flags::MF_SOLID;
+            }
+            crate::weapons::drop_weapon(gs);
         }
 
         // Over-kill (gib) path (p_inter.c:726-732):
@@ -1356,6 +1356,27 @@ mod tests {
         let handle = gs.mobjslab.alloc(mo);
         gs.player = PlayerState::pistol_start(handle);
         gs
+    }
+
+    #[test]
+    fn killing_the_player_drops_the_weapon() {
+        // Vanilla P_KillMobj ends its player block with P_DropWeapon.
+        let mut gs = make_game_state();
+        crate::weapons::setup_psprites(&mut gs.player);
+        for _ in 0..24 {
+            crate::weapons::tick_psprites(&mut gs, TicCmd::default(), None);
+        }
+        let trooper = spawn_trooper(&mut gs, 64, 0);
+        let player = gs.player.handle;
+        damage_mobj(&mut gs, player, trooper, 1000);
+        assert!(gs.player.is_dead());
+        let down = crate::tables::weaponinfo()[gs.player.weapon as usize].downstate;
+        assert_eq!(
+            gs.player.psprites[crate::player::psprite_slots::WEAPON].state,
+            down
+        );
+        let mo = gs.mobjslab.get(player).expect("player corpse");
+        assert_eq!(mo.flags & flags::MF_SOLID, 0, "corpse is not solid");
     }
 
     fn spawn_trooper(gs: &mut GameState, x: i32, y: i32) -> MobjHandle {
