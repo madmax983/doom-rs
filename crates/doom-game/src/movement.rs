@@ -163,6 +163,16 @@ pub fn p_try_move_commit(
     p_try_move_commit_inner(slab, handle, x, y, level, None)
 }
 
+/// A special line a move crossed, with the side the mover came from: the
+/// arguments of vanilla `P_CrossSpecialLine(line, oldside, thing)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCrossing {
+    /// Index of the crossed linedef.
+    pub line: usize,
+    /// `P_PointOnLineSide` of the start of the move: `0` front, `1` back.
+    pub oldside: u8,
+}
+
 /// Like [`p_try_move_commit`], but on a successful move also appends the
 /// walkover line-crossings (vanilla `P_TryMove`'s `spechit` walk) to `sink`.
 ///
@@ -175,7 +185,7 @@ pub fn p_try_move_commit_tracked(
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-    sink: &mut Vec<usize>,
+    sink: &mut Vec<LineCrossing>,
 ) -> bool {
     p_try_move_commit_inner(slab, handle, x, y, level, Some(sink))
 }
@@ -186,7 +196,7 @@ fn p_try_move_commit_inner(
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-    sink: Option<&mut Vec<usize>>,
+    sink: Option<&mut Vec<LineCrossing>>,
 ) -> bool {
     if !p_try_move(slab, handle, x, y, level) {
         return false;
@@ -460,7 +470,7 @@ pub fn p_slide_move_vanilla(
     slab: &mut MobjSlab,
     handle: MobjHandle,
     level: &Level,
-    sink: &mut Vec<usize>,
+    sink: &mut Vec<LineCrossing>,
 ) {
     use crate::geom::fixed_mul;
 
@@ -603,7 +613,12 @@ pub fn p_slide_move_vanilla(
 }
 
 /// Vanilla `stairstep` fallback inside `P_SlideMove`.
-fn slide_stairstep(slab: &mut MobjSlab, handle: MobjHandle, level: &Level, sink: &mut Vec<usize>) {
+fn slide_stairstep(
+    slab: &mut MobjSlab,
+    handle: MobjHandle,
+    level: &Level,
+    sink: &mut Vec<LineCrossing>,
+) {
     let Some((mo_x, mo_y, momx, momy)) = slab.get(handle).map(|mo| (mo.x, mo.y, mo.momx, mo.momy))
     else {
         return;
@@ -1382,7 +1397,7 @@ fn record_player_crossings(
     new_x: Fixed16_16,
     new_y: Fixed16_16,
     level: &Level,
-    sink: &mut Vec<usize>,
+    sink: &mut Vec<LineCrossing>,
 ) {
     use crate::geom::p_point_on_line_side;
 
@@ -1395,7 +1410,10 @@ fn record_player_crossings(
         let side = p_point_on_line_side(new_x.raw(), new_y.raw(), g.v1x, g.v1y, g.dx, g.dy);
         let oldside = p_point_on_line_side(old_x.raw(), old_y.raw(), g.v1x, g.v1y, g.dx, g.dy);
         if side != oldside {
-            sink.push(ld_idx);
+            sink.push(LineCrossing {
+                line: ld_idx,
+                oldside: u8::from(oldside != 0),
+            });
         }
     }
 }

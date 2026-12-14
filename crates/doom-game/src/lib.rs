@@ -68,6 +68,7 @@ pub mod strings;
 pub mod style;
 pub mod switch;
 pub mod tables;
+pub mod teleport;
 
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
@@ -131,10 +132,10 @@ pub use sound_prop::{PickupClass, SectorId, SoundOrigin, SoundPropagation, Sound
 pub use spawn::{GameMode, Skill, spawn_level_things};
 pub use specials::{
     StairType, USE_RANGE, activate_linedef, ev_build_stairs, ev_do_donut, ev_do_lift,
-    ev_perpetual_platform, ev_teleport, highest_adjacent_ceiling, highest_adjacent_floor,
-    init_conveyors, init_scrolling_walls, init_sector_lights, lowest_adjacent_ceiling,
-    lowest_adjacent_floor, next_highest_floor, p_use_lines, player_sector_index, sector_linedefs,
-    tick_conveyors, tick_floors, tick_lifts, tick_platforms, tick_scrollers, tick_sector_damage,
+    ev_perpetual_platform, highest_adjacent_ceiling, highest_adjacent_floor, init_conveyors,
+    init_scrolling_walls, init_sector_lights, lowest_adjacent_ceiling, lowest_adjacent_floor,
+    next_highest_floor, p_use_lines, player_sector_index, sector_linedefs, tick_conveyors,
+    tick_floors, tick_lifts, tick_platforms, tick_scrollers, tick_sector_damage,
     tick_sector_lights, tick_sector_secrets, tick_sector_specials,
 };
 pub use state::{Edition, ExitRequest, GameState, LockedDoorColor};
@@ -149,6 +150,7 @@ pub use switch::{
 };
 #[cfg(feature = "telemetry")]
 pub use telemetry::{SessionTelemetry, TelemetryEvent, TelemetryKind};
+pub use teleport::ev_teleport;
 pub use tic::{
     FRICTION, MAXMOVE, PLAYER_SPEED_SCALE, p_set_mobj_state, tick_all_mobjs, tick_player,
     tick_world,

@@ -17,7 +17,7 @@ use doom_map::Level;
 use doom_types::Fixed16_16;
 use doom_types::mobj_kind::MobjKind;
 
-use crate::mobj::{MobjHandle, StateNum, flags};
+use crate::mobj::{MobjHandle, StateNum};
 use crate::sound_prop::SoundRequest;
 use crate::spawn::Skill;
 use crate::state::GameState;
@@ -26,10 +26,6 @@ use doom_types::sfx::SfxId;
 
 /// `FRACUNIT` as a raw 16.16 value.
 const FRACUNIT: i32 = 1 << 16;
-/// `MAXRADIUS` (32 map units), used to widen blockmap searches.
-const MAXRADIUS: i32 = 32 * FRACUNIT;
-/// `MAPBLOCKSHIFT = FRACBITS + 7` (128-unit blockmap cells).
-const MAPBLOCKSHIFT: i32 = 16 + 7;
 
 /// Queue an origin-less sound (vanilla `S_StartSound(NULL, sfx)`).
 fn global_sound(gs: &mut GameState, sfx: SfxId) {
@@ -219,61 +215,35 @@ pub(crate) fn a_spawn_fly(gs: &mut GameState, handle: MobjHandle, level: Option<
         crate::tic::p_set_mobj_state(gs, newmobj, see, level);
     }
 
-    // Telefrag anything in this spot.
-    p_teleport_stomp(gs, newmobj);
+    // Telefrag anything in this spot: `P_TeleportMove(newmobj, x, y)`.
+    match level {
+        Some(lv) => {
+            let (x, y) = gs.mobjslab.get(newmobj).map_or((tx, ty), |m| (m.x, m.y));
+            crate::teleport::p_teleport_move(gs, lv, newmobj, x, y);
+        }
+        None => {
+            p_teleport_stomp(gs, newmobj);
+        }
+    }
 
     // Remove self (i.e., the cube).
     gs.mobjslab.free(handle);
 }
 
-/// The stomping half of vanilla `P_TeleportMove(thing, thing->x, thing->y)`:
-/// kill every shootable thing overlapping `thing`, walking the blockmap in
-/// vanilla order (`PIT_StompThing`).
-///
-/// Monsters only telefrag on MAP30 (`gamemap == 30`); elsewhere the first
-/// overlapping thing stops the walk. Returns whether the walk completed.
+/// The stomping half of vanilla `P_TeleportMove(thing, thing->x, thing->y)`
+/// (see [`crate::teleport::stomp_things`]). Returns whether the walk
+/// completed.
 pub(crate) fn p_teleport_stomp(gs: &mut GameState, thing: MobjHandle) -> bool {
-    let Some(t) = gs.mobjslab.get(thing) else {
+    let Some((x, y)) = gs.mobjslab.get(thing).map(|t| (t.x, t.y)) else {
         return false;
     };
-    let (tmx, tmy, radius) = (t.x.raw(), t.y.raw(), t.radius.raw());
-    let is_player = thing == gs.player.handle;
-    let boss_map = crate::phase::MapId::from_name(&gs.level_name).is_some_and(|m| m.map == 30);
-    let (orgx, orgy) = (gs.mobjslab.bmap_orgx(), gs.mobjslab.bmap_orgy());
-    let xl = (tmx - radius - orgx - MAXRADIUS) >> MAPBLOCKSHIFT;
-    let xh = (tmx + radius - orgx + MAXRADIUS) >> MAPBLOCKSHIFT;
-    let yl = (tmy - radius - orgy - MAXRADIUS) >> MAPBLOCKSHIFT;
-    let yh = (tmy + radius - orgy + MAXRADIUS) >> MAPBLOCKSHIFT;
-    for bx in xl..=xh {
-        for by in yl..=yh {
-            let mut h = gs.mobjslab.block_things_head(bx, by);
-            while h != MobjHandle::NULL {
-                let Some(m) = gs.mobjslab.get(h) else {
-                    break;
-                };
-                let next = m.bnext;
-                let blockdist = m.radius.raw() + radius;
-                let touching = m.flags & flags::MF_SHOOTABLE != 0
-                    && (m.x.raw() - tmx).abs() < blockdist
-                    && (m.y.raw() - tmy).abs() < blockdist
-                    && h != thing;
-                if touching {
-                    if !is_player && !boss_map {
-                        return false;
-                    }
-                    crate::combat::damage_mobj(gs, h, thing, 10000);
-                }
-                h = next;
-            }
-        }
-    }
-    true
+    crate::teleport::stomp_things(gs, thing, x, y)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mobj::Mobj;
+    use crate::mobj::{Mobj, flags};
     use crate::player::PlayerState;
     use crate::state::ExitRequest;
     use doom_types::Bam;

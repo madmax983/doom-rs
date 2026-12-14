@@ -238,7 +238,7 @@ fn tick_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> T
 /// after — shifting which `P_Random` byte its damage roll consumes (e.g. an imp
 /// fireball rolling a different `(P_Random()%8+1)*3`) and desyncing from vanilla
 /// even though the total per-tic draw count matches.
-fn actors_by_generation(slab: &crate::mobj::MobjSlab) -> Vec<MobjHandle> {
+pub(crate) fn actors_by_generation(slab: &crate::mobj::MobjSlab) -> Vec<MobjHandle> {
     let mut handles: Vec<MobjHandle> = (0..slab.slot_count())
         .filter_map(|i| slab.handle_at(i))
         .collect();
@@ -554,12 +554,24 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
         .get(gs.player.handle)
         .map(|mo| (mo.x, mo.y, mo.z, mo.subsector));
 
+    // `P_PlayerThink`: a teleport's `reactiontime` holds the player still,
+    // counting down instead of running `P_MovePlayer` (no turn, no thrust).
+    let handle = gs.player.handle;
+    let can_move = gs.mobjslab.get_mut(handle).is_none_or(|mo| {
+        if mo.reactiontime == 0 {
+            true
+        } else {
+            mo.reactiontime -= 1;
+            false
+        }
+    });
+
     // Movement + attack (immutable level borrow).
-    p_move_player(gs, cmd, level.as_deref_mut());
+    let xy_moved = p_move_player(gs, cmd, can_move, level.as_deref_mut());
 
     // P_MovePlayer: a moving player standing in S_PLAY starts the run cycle.
-    let handle = gs.player.handle;
-    if (cmd.forward_move != 0 || cmd.side_move != 0)
+    if can_move
+        && (cmd.forward_move != 0 || cmd.side_move != 0)
         && gs
             .mobjslab
             .get(handle)
@@ -636,7 +648,11 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
     // then put the real post-move z back. Without this, a player descending
     // stairs onto a low item reaches Z-reach one tic early (DEMO3/E1M7 health
     // bonus at z=24 collected at leveltime 530, matching vanilla, not 529).
-    if !gs.player.is_dead() {
+    //
+    // A player at rest runs no `P_XYMovement`, so it touches nothing: one
+    // teleported onto an item, or standing where a corpse drops one, picks it
+    // up only once it moves.
+    if !gs.player.is_dead() && xy_moved {
         let restore_z = pre_move_pos.and_then(|(_, _, pre_z, _)| {
             gs.mobjslab.get_mut(gs.player.handle).map(|mo| {
                 let post_z = mo.z;
@@ -826,7 +842,18 @@ impl GameState {
 /// 3. Apply `side_move` thrust (perpendicular)
 /// 4. Collision check via `P_TryMove`
 /// 5. Apply friction and velocity clamping
-fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
+///
+/// Steps 1-3 are skipped when `can_move` is false (`P_PlayerThink` while a
+/// teleport's `reactiontime` runs down). Returns whether the player's
+/// `P_XYMovement` ran a `P_TryMove` at its final position, the only way
+/// vanilla's player touches items (`PIT_CheckThing`): false at rest, and
+/// false when the last step teleported.
+fn p_move_player(
+    gs: &mut GameState,
+    cmd: TicCmd,
+    can_move: bool,
+    mut level: Option<&mut Level>,
+) -> bool {
     let handle = gs.player.handle;
 
     // Vanilla `onground` (P_MovePlayer): the player may only accelerate while
@@ -848,9 +875,9 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     };
 
     // Thrust block: apply turn + acceleration, then release borrow.
-    {
+    if can_move {
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
-            return;
+            return false;
         };
 
         // 1. Turn: cmd.angle_turn is 16-bit BAM; shift to 32-bit BAM space.
@@ -879,19 +906,19 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     // call moves the eye height (`viewheight`, `viewz`) from the start-of-tic
     // `z`, before this tic's `P_ZMovement`.
     if gs.mobjslab.get(handle).is_none() {
-        return;
+        return false;
     }
     let ceilingz = player_ceilingz(gs, level.as_deref());
     crate::player_view::calc_height(gs, onground, ceilingz);
 
     // 4. P_XYMovement: clamp momentum to MAXMOVE, then step-and-collide.
     if gs.mobjslab.get(handle).is_none() {
-        return;
+        return false;
     }
 
     {
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
-            return;
+            return false;
         };
         mo.momx = mo.momx.clamp(-MAXMOVE, MAXMOVE);
         mo.momy = mo.momy.clamp(-MAXMOVE, MAXMOVE);
@@ -904,15 +931,19 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         .get(handle)
         .is_some_and(|mo| mo.momx != Fixed16_16::ZERO || mo.momy != Fixed16_16::ZERO);
 
-    // Walkover line-crossings accumulated across this tic's P_TryMove steps, in
-    // vanilla `while(numspechit--)` dispatch order. Dispatched after the move
-    // (below), where the level can be borrowed mutably.
-    let mut player_crossings: Vec<usize> = Vec::new();
+    // Walkover line-crossings of one `P_XYMovement` step, in vanilla
+    // `while(numspechit--)` order, fired before the next step as vanilla's
+    // `P_TryMove` does: a teleport mid-move sends the rest of the move on from
+    // the destination.
+    let mut player_crossings: Vec<crate::movement::LineCrossing> = Vec::new();
+    // A teleport ends the step's `P_TryMove`; items at the destination are
+    // only touched by a later step of the same move.
+    let (mut teleported, mut stepped_after_teleport) = (false, false);
 
     // Vanilla P_XYMovement move-stepping: split moves whose magnitude exceeds
     // MAXMOVE/2 into halves (P_TryMove per step), sliding along walls on a
     // blocked step. With no level (unit tests) apply the momentum directly.
-    match level.as_deref() {
+    match level.as_deref_mut() {
         Some(lv) => {
             let (mut xmove, mut ymove) = {
                 let mo = gs.mobjslab.get(handle).expect("player exists");
@@ -958,6 +989,21 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
                     );
                 }
 
+                // Vanilla `P_TryMove` fires the step's crossings before it
+                // returns (`P_CrossSpecialLine`).
+                if crate::linedef_dispatch::dispatch_player_crossings(
+                    gs,
+                    lv,
+                    handle,
+                    &player_crossings,
+                ) {
+                    teleported = true;
+                    stepped_after_teleport = false;
+                } else if teleported {
+                    stepped_after_teleport = true;
+                }
+                player_crossings.clear();
+
                 if xmove == 0 && ymove == 0 {
                     break;
                 }
@@ -988,7 +1034,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
     let mut stopped = false;
     {
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
-            return;
+            return false;
         };
 
         // Vanilla P_XYMovement applies friction only when the actor is resting
@@ -1045,7 +1091,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         crate::player_view::step_up(gs, z0, support_floor);
 
         let Some(mo) = gs.mobjslab.get_mut(handle) else {
-            return;
+            return false;
         };
         if let Some(subsector) = subsector {
             mo.subsector = subsector as u32;
@@ -1074,16 +1120,7 @@ fn p_move_player(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         }
     }
 
-    // Fire the walkover crossings accumulated during the move (vanilla
-    // `P_CrossSpecialLine`, in `while(numspechit--)` order). Detection is the
-    // exact vanilla box-straddle + `P_PointOnLineSide` centre side-change test
-    // (see `record_player_crossings`), not the old truncated-integer segment
-    // intersection.
-    if !player_crossings.is_empty()
-        && let Some(lv) = level
-    {
-        crate::linedef_dispatch::dispatch_player_crossings(gs, lv, handle, &player_crossings);
-    }
+    had_momentum && (!teleported || stepped_after_teleport)
 }
 
 /// Vanilla `mo->z <= mo->floorz` for the player at its current position
@@ -1131,7 +1168,7 @@ fn player_ceilingz(gs: &GameState, level: Option<&Level>) -> Option<Fixed16_16> 
 /// Order matches vanilla: the angle rotation (in `P_PlayerThink` →
 /// `P_DeathThink`) uses the start-of-tic player/attacker positions, and runs
 /// BEFORE the corpse slide (`P_XYMovement`, in `P_RunThinkers`).
-fn p_death_think(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
+fn p_death_think(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level>) {
     // ANG5 = ANG90 / 18 (p_user.c). Rotate the view angle toward the attacker.
     const ANG5: u32 = ANG90.0 / 18;
     const ANG180: u32 = 0x8000_0000;
@@ -1206,8 +1243,8 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
         mo.momy = mo.momy.clamp(-MAXMOVE, MAXMOVE);
     }
 
-    let mut player_crossings: Vec<usize> = Vec::new();
-    match level.as_deref() {
+    let mut player_crossings: Vec<crate::movement::LineCrossing> = Vec::new();
+    match level.as_deref_mut() {
         Some(lv) => {
             let (mut xmove, mut ymove) = {
                 let mo = gs.mobjslab.get(handle).expect("player corpse exists");
@@ -1246,6 +1283,16 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
                         &mut player_crossings,
                     );
                 }
+
+                // Vanilla `P_TryMove` fires the step's crossings before it
+                // returns (`P_CrossSpecialLine`).
+                crate::linedef_dispatch::dispatch_player_crossings(
+                    gs,
+                    lv,
+                    handle,
+                    &player_crossings,
+                );
+                player_crossings.clear();
 
                 if xmove == 0 && ymove == 0 {
                     break;
@@ -1311,14 +1358,6 @@ fn p_death_think(gs: &mut GameState, cmd: TicCmd, level: Option<&mut Level>) {
             mo.momx = mo.momx.fixed_mul(FRICTION);
             mo.momy = mo.momy.fixed_mul(FRICTION);
         }
-    }
-
-    // Dispatch any walkover line crossings the corpse straddled (vanilla
-    // `P_CrossSpecialLine` still fires for a player corpse).
-    if !player_crossings.is_empty()
-        && let Some(lv) = level
-    {
-        crate::linedef_dispatch::dispatch_player_crossings(gs, lv, handle, &player_crossings);
     }
 }
 
@@ -1987,6 +2026,23 @@ mod tests {
     }
 
     #[test]
+    fn a_player_at_rest_does_not_touch_items() {
+        // Vanilla touches items only from `P_TryMove` (`PIT_CheckThing`),
+        // which a player with no momentum never runs.
+        let mut gs = make_game_state();
+        let shotgun = crate::spawn::p_spawn_mobj(
+            &mut gs,
+            None,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            MobjKind::Shotgun,
+        );
+        tick_player(&mut gs, TicCmd::default(), None);
+        assert!(gs.mobjslab.get(shotgun).is_some(), "still there");
+    }
+
+    #[test]
     fn a_weapon_picked_up_this_tic_is_switched_to_next_tic() {
         // Vanilla touches items in the player's P_MobjThinker, after
         // P_PlayerThink has already run A_WeaponReady for this tic.
@@ -1999,6 +2055,10 @@ mod tests {
             Fixed16_16::ZERO,
             MobjKind::Shotgun,
         );
+        // Touching needs a `P_XYMovement` step: nudge the player.
+        if let Some(mo) = gs.mobjslab.get_mut(gs.player.handle) {
+            mo.momx = Fixed16_16::from_int(1);
+        }
         let ready = crate::tables::weaponinfo()[WeaponType::Pistol as usize].readystate;
         let down = crate::tables::weaponinfo()[WeaponType::Pistol as usize].downstate;
         assert_eq!(

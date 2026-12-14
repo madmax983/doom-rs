@@ -12,7 +12,6 @@
 //! - `spawn_level_specials`: initialise light thinkers on level load.
 //! - `p_use_lines`: player USE activation, dispatches to `activate_linedef`.
 //! - `activate_linedef`: doors, exits, crushers, lifts, floors, teleporters (39, 97, 125, 126).
-//! - `ev_teleport`: teleport an actor to a teleport destination thing (kind 14).
 //! - `player_sector_index`: find which sector the player is standing in.
 
 use doom_map::{Level, SIDEDEF_NONE};
@@ -365,82 +364,6 @@ pub fn tick_sector_secrets(gs: &mut GameState, level: &mut Level) {
             level.sectors[sector_idx].special = 0;
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Teleporters
-// ---------------------------------------------------------------------------
-
-/// `DoomEd` thing type for Teleport Destination markers.
-const TELEPORT_DEST_THING: u16 = 14;
-
-/// BAM units per degree: 2^32 / 360.
-const BAM_PER_DEGREE: u32 = (0x1_0000_0000u64 / 360) as u32;
-
-/// Teleport an actor to a teleport destination in a sector matching `tag`.
-///
-/// Scans all things in the level for a Teleport Destination (`DoomEd` type 14)
-/// that is placed in a sector with the matching tag. The actor is moved to
-/// the destination's position, angle, and floor height.
-///
-/// Returns `true` if a teleport destination was found and the actor was moved.
-pub fn ev_teleport(gs: &mut GameState, level: &Level, tag: u16, mobj_handle: MobjHandle) -> bool {
-    // Collect sector indices matching the tag.
-    let first_tagged_sector = level.sectors.iter().position(|s| s.tag == tag);
-
-    let Some(first_tagged_idx) = first_tagged_sector else {
-        return false;
-    };
-
-    // Find the first Teleport Destination thing (kind == 14) in the level.
-    // In Doom, teleport destinations are placed by mappers inside the target
-    // sector. We simplify by finding any thing with kind==14 and accepting it
-    // if any tagged sector exists.
-    for thing in &level.things {
-        if thing.kind != TELEPORT_DEST_THING {
-            continue;
-        }
-
-        // Check if this teleport destination is roughly in one of the tagged
-        // sectors. Since we don't have point-in-sector, we accept any teleport
-        // destination thing when at least one tagged sector exists.
-        // This matches Doom's approach where teleport destinations are only
-        // placed in the appropriate target sector by the mapper.
-
-        // Get the floor height of the first tagged sector for Z placement.
-        let dest_floor = level.sectors[first_tagged_idx].floor_height;
-
-        // Move the actor to the destination.  Unlink from the blockmap before
-        // the coordinate change and relink after, as vanilla `EV_Teleport` does
-        // via `P_UnsetThingPosition` / `P_SetThingPosition`.
-        gs.mobjslab.unset_thing_position(mobj_handle);
-        if let Some(mo) = gs.mobjslab.get_mut(mobj_handle) {
-            mo.x = Fixed16_16::from_int(i32::from(thing.x));
-            mo.y = Fixed16_16::from_int(i32::from(thing.y));
-            mo.z = dest_floor;
-            mo.angle = doom_types::Bam(u32::from(thing.angle).wrapping_mul(BAM_PER_DEGREE));
-            // Clear momentum on teleport (Doom standard).
-            mo.momx = Fixed16_16::ZERO;
-            mo.momy = Fixed16_16::ZERO;
-            mo.momz = Fixed16_16::ZERO;
-        } else {
-            return false;
-        }
-        gs.mobjslab.set_thing_position(mobj_handle);
-        // `P_TeleportMove` stores `tmfloorz` / `tmceilingz` like `P_TryMove`.
-        crate::movement::store_tm_heights(&mut gs.mobjslab, mobj_handle, level);
-
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::Teleport(
-                Fixed16_16::from_int(i32::from(thing.x)),
-                Fixed16_16::from_int(i32::from(thing.y)),
-            ));
-
-        return true;
-    }
-
-    false
 }
 
 // ---------------------------------------------------------------------------
@@ -2552,7 +2475,7 @@ pub fn activate_linedef(gs: &mut GameState, level: &mut Level, linedef_idx: usiz
         }
         // Teleports
         39 | 97 | 125 | 126 => {
-            activate_teleports(gs, level, special, left_sidedef as i16, linedef_idx);
+            activate_teleports(gs, level, special, linedef_idx);
         }
         // Misc
         9 | 146 => activate_misc(gs, level, special, left_sidedef as i16, linedef_idx),
@@ -3572,45 +3495,12 @@ fn activate_platforms(
     }
 }
 
-#[allow(unused_variables)]
-fn activate_teleports(
-    gs: &mut GameState,
-    level: &Level,
-    special: u16,
-    left_sidedef: i16,
-    linedef_idx: usize,
-) {
-    match special {
-        // -----------------------------------------------------------------
-        // Teleporters
-        // -----------------------------------------------------------------
-
-        // Type 39: W1 Teleport (walk trigger, one-shot).
-        39 => {
-            let tag = level.linedefs[linedef_idx].tag;
-            let handle = gs.player.handle;
-            ev_teleport(gs, level, tag, handle);
-        }
-
-        // Type 97: WR Teleport (walk trigger, repeatable).
-        97 => {
-            let tag = level.linedefs[linedef_idx].tag;
-            let handle = gs.player.handle;
-            ev_teleport(gs, level, tag, handle);
-        }
-
-        // Type 125: W1 Teleport Monsters Only.
-        125 => {
-            // Monsters-only teleport — no-op for player activation.
-            // In a full implementation, this would only teleport monster actors.
-        }
-
-        // Type 126: WR Teleport Monsters Only (repeatable).
-        126 => {
-            // Monsters-only teleport — no-op for player activation.
-        }
-        _ => {}
-    }
+/// Legacy player activation of a teleport line: the player crosses it from
+/// the front (`P_CrossSpecialLine`'s teleport cases).
+fn activate_teleports(gs: &mut GameState, level: &Level, special: u16, linedef_idx: usize) {
+    let tag = level.linedefs[linedef_idx].tag;
+    let handle = gs.player.handle;
+    crate::teleport::cross_teleport_line(gs, level, special, tag, 0, handle);
 }
 
 #[allow(unused_variables)]
@@ -5427,215 +5317,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Tests: Teleporters
-    // -----------------------------------------------------------------------
-
-    /// Build a level with a teleport destination thing (kind 14) and a tagged sector.
-    fn make_teleport_level(
-        dest_x: i16,
-        dest_y: i16,
-        dest_angle: u16,
-        dest_sector_floor: i16,
-        sector_tag: u16,
-        ld_special: u16,
-    ) -> doom_map::Level {
-        let reject = doom_map::Reject::parse_lump(&[0u8; 1], 2).expect("value must exist in test");
-
-        let sectors = vec![
-            // Sector 0: source sector (player starts here).
-            doom_map::Sector {
-                floor_height: doom_types::Fixed16_16::from_int(0),
-                ceil_height: doom_types::Fixed16_16::from_int(128),
-                floor_flat: *b"FLAT1\0\0\0",
-                ceil_flat: *b"FLAT2\0\0\0",
-                light_level: 192,
-                special: 0,
-                tag: 0,
-            },
-            // Sector 1: destination sector (tagged).
-            doom_map::Sector {
-                floor_height: doom_types::Fixed16_16::from_int(i32::from(dest_sector_floor)),
-                ceil_height: doom_types::Fixed16_16::from_int(i32::from(dest_sector_floor + 128)),
-                floor_flat: *b"FLAT1\0\0\0",
-                ceil_flat: *b"FLAT2\0\0\0",
-                light_level: 192,
-                special: 0,
-                tag: sector_tag,
-            },
-        ];
-
-        let vertexes = vec![
-            doom_map::Vertex { x: 0, y: -10 },
-            doom_map::Vertex { x: 0, y: 10 },
-        ];
-
-        let sidedefs = vec![
-            doom_map::Sidedef {
-                x_offset: 0,
-                y_offset: 0,
-                upper_texture: [0; 8],
-                lower_texture: [0; 8],
-                middle_texture: [0; 8],
-                sector: 0,
-            },
-            doom_map::Sidedef {
-                x_offset: 0,
-                y_offset: 0,
-                upper_texture: [0; 8],
-                lower_texture: [0; 8],
-                middle_texture: [0; 8],
-                sector: 1,
-            },
-        ];
-
-        let linedefs = vec![doom_map::Linedef {
-            from_vertex: 0,
-            to_vertex: 1,
-            flags: 0x0004,
-            special: ld_special,
-            tag: sector_tag,
-            right_sidedef: 0,
-            left_sidedef: 1,
-        }];
-
-        // Teleport destination thing (DoomEd type 14).
-        let things = vec![doom_map::Thing {
-            x: dest_x,
-            y: dest_y,
-            angle: dest_angle,
-            kind: 14,
-            flags: 7,
-        }];
-
-        doom_map::Level {
-            name: "TEST".to_string(),
-            things,
-            linedefs,
-            sidedefs,
-            vertexes,
-            segs: vec![],
-            ssectors: vec![],
-            nodes: vec![],
-            sectors,
-            reject,
-            blockmap: make_minimal_blockmap(),
-        }
-    }
-
-    #[test]
-    fn ev_teleport_no_matching_sector_returns_false() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        // Level with no sectors matching tag 99.
-        let level = make_damage_level(0, 0);
-        assert!(!ev_teleport(&mut gs, &level, 99, handle));
-    }
-
-    #[test]
-    fn ev_teleport_moves_mobj_to_destination() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        let level = make_teleport_level(500, 600, 90, 32, 1, 39);
-
-        let result = ev_teleport(&mut gs, &level, 1, handle);
-        assert!(
-            result,
-            "ev_teleport must return true when destination found"
-        );
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        assert_eq!(mo.x, doom_types::Fixed16_16::from_int(500));
-        assert_eq!(mo.y, doom_types::Fixed16_16::from_int(600));
-    }
-
-    #[test]
-    fn ev_teleport_sets_angle_to_destination() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        let level = make_teleport_level(100, 200, 180, 0, 1, 39);
-
-        ev_teleport(&mut gs, &level, 1, handle);
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        // 180 degrees ~ 0x8000_0000 BAM. Check approximate match.
-        let expected = doom_types::Bam(0x8000_0000);
-        let diff = mo.angle.0.wrapping_sub(expected.0);
-        assert!(
-            !(0x0100_0000..=0xFF00_0000).contains(&diff),
-            "angle must be approximately 180 degrees after teleport, got {:08X}",
-            mo.angle.0
-        );
-    }
-
-    #[test]
-    fn ev_teleport_sets_z_to_dest_floor() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        let level = make_teleport_level(100, 200, 0, 64, 1, 39);
-
-        ev_teleport(&mut gs, &level, 1, handle);
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        assert_eq!(
-            mo.z,
-            doom_types::Fixed16_16::from_int(64),
-            "z must be set to destination sector floor height"
-        );
-    }
-
-    #[test]
-    fn activate_linedef_type_39_triggers_teleport() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        gs.player = crate::player::PlayerState::pistol_start(handle);
-        let mut level = make_teleport_level(500, 600, 0, 0, 1, 39);
-
-        activate_linedef(&mut gs, &mut level, 0);
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        assert_eq!(
-            mo.x,
-            doom_types::Fixed16_16::from_int(500),
-            "type 39 must teleport player"
-        );
-    }
-
-    #[test]
-    fn activate_linedef_type_97_triggers_teleport() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        gs.player = crate::player::PlayerState::pistol_start(handle);
-        let mut level = make_teleport_level(300, 400, 90, 0, 1, 97);
-
-        activate_linedef(&mut gs, &mut level, 0);
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        assert_eq!(
-            mo.x,
-            doom_types::Fixed16_16::from_int(300),
-            "type 97 must teleport player"
-        );
-    }
-
-    #[test]
-    fn activate_linedef_type_125_monsters_only_recognized() {
-        let mut gs = GameState::new("TEST");
-        let handle = make_actor_at_z(&mut gs, 0);
-        gs.player = crate::player::PlayerState::pistol_start(handle);
-        let mut level = make_teleport_level(500, 600, 0, 0, 1, 125);
-
-        // Type 125 is monsters-only — should not teleport the player.
-        activate_linedef(&mut gs, &mut level, 0);
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        assert_eq!(
-            mo.x,
-            doom_types::Fixed16_16::ZERO,
-            "type 125 (monsters only) must not teleport player"
-        );
-    }
-
-    // -----------------------------------------------------------------------
     // Tests: Sector Damage (periodic)
     // -----------------------------------------------------------------------
 
@@ -6017,40 +5698,6 @@ mod tests {
             idx,
             Some(1),
             "player at z=32 should match sector 1 (floor=32)"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Tests: ev_teleport clears momentum
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn ev_teleport_clears_momentum() {
-        let mut gs = GameState::new("TEST");
-        let mut mo = crate::mobj::Mobj::new(
-            doom_types::mobj_kind::MobjKind::Player,
-            doom_types::Fixed16_16::ZERO,
-            doom_types::Fixed16_16::ZERO,
-            doom_types::Bam::ZERO,
-        );
-        mo.health = 100;
-        mo.momx = doom_types::Fixed16_16::from_int(5);
-        mo.momy = doom_types::Fixed16_16::from_int(3);
-        let handle = gs.mobjslab.alloc(mo);
-        let level = make_teleport_level(100, 200, 0, 0, 1, 39);
-
-        ev_teleport(&mut gs, &level, 1, handle);
-
-        let mo = gs.mobjslab.get(handle).expect("value must exist in test");
-        assert_eq!(
-            mo.momx,
-            doom_types::Fixed16_16::ZERO,
-            "momx must be cleared after teleport"
-        );
-        assert_eq!(
-            mo.momy,
-            doom_types::Fixed16_16::ZERO,
-            "momy must be cleared after teleport"
         );
     }
 
