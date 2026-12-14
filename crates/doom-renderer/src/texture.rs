@@ -15,6 +15,7 @@
 //!   then column posts (`topdelta`, `length`, pad, pixels, pad; 0xFF = end)
 
 use crate::prelude::*;
+use crate::texture_columns::{PlacedPatch, VanillaColumns};
 use doom_wad::{WadFile, WadStack};
 use hashbrown::HashMap;
 
@@ -36,6 +37,22 @@ pub struct WallTexture {
     pub height: u32,
     /// Column-major texel data: `data[col * height + row]`.
     pub data: Vec<u8>,
+    /// The columns as vanilla's `R_GetColumn` reads them, for the 3D view.
+    pub columns: VanillaColumns,
+}
+
+impl WallTexture {
+    /// `texturewidthmask`: the largest power of two not above the width,
+    /// minus one. `R_GetColumn` masks column numbers with it.
+    #[inline]
+    #[must_use]
+    pub const fn width_mask(&self) -> u32 {
+        if self.width == 0 {
+            0
+        } else {
+            (1u32 << self.width.ilog2()) - 1
+        }
+    }
 }
 
 use doom_wad::lump::LumpName;
@@ -294,6 +311,16 @@ fn parse_texture_lump<'a, F>(
         // Allocate the column-major texture buffer (all palette index 0 = transparent).
         let mut texdata = vec![0u8; width as usize * height_pow2 as usize];
 
+        let placed: Vec<PlacedPatch<'a>> = patches
+            .iter()
+            .map(|mp| PlacedPatch {
+                origin_x: i32::from(mp.origin_x),
+                origin_y: i32::from(mp.origin_y),
+                lump: pnames.get(mp.patch as usize).and_then(|n| find_patch(n)),
+            })
+            .collect();
+        let columns = VanillaColumns::build(width as usize, height as usize, &placed);
+
         // Blit each patch into the texture.
         for mp in &patches {
             let patch_name = match pnames.get(mp.patch as usize) {
@@ -332,6 +359,7 @@ fn parse_texture_lump<'a, F>(
                 logical_height: height,
                 height: height_pow2,
                 data: texdata,
+                columns,
             },
         );
     }

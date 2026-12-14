@@ -68,7 +68,7 @@ pub mod strings;
 pub mod style;
 pub mod switch;
 pub mod tables;
-mod tantoangle;
+
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 pub mod tic;

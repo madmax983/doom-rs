@@ -1,225 +1,237 @@
-#![allow(missing_docs)]
-
-//! Criterion benchmarks for the doom-renderer hot paths.
+#![allow(missing_docs)] // criterion_group! generates an undocumented fn.
+//! Criterion benchmarks for the vanilla 3D view.
 //!
-//! Covers:
-//! - `draw_column` — `R_DrawColumn` throughput (textured vertical strip)
-//! - `draw_span`   — `R_DrawSpan` throughput (textured horizontal strip)
-//! - `Framebuffer::clear` — full-framebuffer clear baseline
-//! - `render_level` — full BSP traversal + perspective projection on a minimal level
+//! Run with:
+//!   cargo bench -p doom-renderer --bench `renderer_bench`
+//!
+//! Groups:
+//! - `Framebuffer::clear` — the cost of wiping the back buffer each frame.
+//! - `view room` — a full `R_RenderPlayerView` (BSP, walls, visplanes, one
+//!   sprite) of a textured 256x256 room, at full and low detail.
+//!
+//! The real-world number is the timedemo (`doom-app --warp E1M1 --timedemo
+//! DEMO1.lmp`); these catch regressions in the inner loops without an IWAD.
+
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
-use doom_map::{Blockmap, Level, Linedef, Reject, Sector, Seg, Sidedef, Ssector, Thing, Vertex};
-use doom_renderer::{
-    DrawColumnParams, DrawSpanParams, Framebuffer, IDENTITY_COLORMAP, PaletteLut, draw_column,
-    draw_span, render_level,
-};
-use doom_types::Bam;
+use doom_map::Level;
+use doom_map::lumps::{Blockmap, Linedef, Reject, Sector, Seg, Sidedef, Ssector, Vertex};
+use doom_renderer::view::{Scene, ThingSprite, ViewRenderer, Viewer};
+use doom_renderer::{FlatCache, Framebuffer, SpriteCache, TextureCache};
+use doom_types::{Detail, Fixed16_16, ViewWindow};
+use doom_wad::WadFile;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+const FRAC: i32 = 1 << 16;
 
-/// Build a minimal `Level` with one sector and one seg (identical to the
-/// helper in `render.rs` tests).  Constructed once per benchmark group so
-/// we're measuring render time, not level-construction time.
-fn make_minimal_level() -> Level {
-    let vertexes = vec![Vertex { x: 0, y: 128 }, Vertex { x: 128, y: 128 }];
-    let sectors = vec![Sector {
-        floor_height: doom_types::Fixed16_16::from_int(0),
-        ceil_height: doom_types::Fixed16_16::from_int(128),
-        floor_flat: *b"FLAT1\0\0\0",
-        ceil_flat: *b"FLAT2\0\0\0",
-        light_level: 192,
-        special: 0,
-        tag: 0,
-    }];
-    let sidedefs = vec![Sidedef {
-        x_offset: 0,
-        y_offset: 0,
-        upper_texture: *b"WALL1\0\0\0",
-        lower_texture: *b"WALL2\0\0\0",
-        middle_texture: *b"WALL3\0\0\0",
-        sector: 0,
-    }];
-    let linedefs = vec![Linedef {
-        from_vertex: 0,
-        to_vertex: 1,
-        flags: 0,
-        special: 0,
-        tag: 0,
-        right_sidedef: 0,
-        left_sidedef: 0xFFFF,
-    }];
-    let segs = vec![Seg {
-        from_vertex: 0,
-        to_vertex: 1,
-        angle: 0,
-        linedef: 0,
-        direction: 0,
-        offset: 0,
-    }];
-    let ssectors = vec![Ssector {
-        seg_count: 1,
-        first_seg: 0,
-    }];
-    let things = vec![Thing {
-        x: 0,
-        y: 0,
-        angle: 0,
-        kind: 1,
-        flags: 7,
-    }];
+fn name8(name: &str) -> [u8; 8] {
+    let mut raw = [0u8; 8];
+    raw[..name.len()].copy_from_slice(name.as_bytes());
+    raw
+}
 
-    // Reject: 1 sector → ceil(1/8) = 1 byte
-    let reject = Reject::parse_lump(&[0u8; 1], 1).expect("reject parse");
+fn wad(lumps: &[(&str, Vec<u8>)]) -> WadFile {
+    let mut data = b"IWAD".to_vec();
+    data.extend_from_slice(
+        &i32::try_from(lumps.len())
+            .expect("lump count")
+            .to_le_bytes(),
+    );
+    data.extend_from_slice(&0i32.to_le_bytes());
+    let mut at = Vec::new();
+    for (_, payload) in lumps {
+        at.push((data.len(), payload.len()));
+        data.extend_from_slice(payload);
+    }
+    let dir = i32::try_from(data.len()).expect("wad size");
+    data[8..12].copy_from_slice(&dir.to_le_bytes());
+    for ((name, _), (pos, len)) in lumps.iter().zip(at) {
+        data.extend_from_slice(&i32::try_from(pos).expect("pos").to_le_bytes());
+        data.extend_from_slice(&i32::try_from(len).expect("len").to_le_bytes());
+        data.extend_from_slice(&name8(name));
+    }
+    WadFile::parse(data).expect("bench wad parses")
+}
 
-    // Minimal blockmap: 1×1 grid, one empty list
-    let mut bm_data = vec![0u8; 8 + 2 + 4];
-    bm_data[4..6].copy_from_slice(&1u16.to_le_bytes()); // x_count = 1
-    bm_data[6..8].copy_from_slice(&1u16.to_le_bytes()); // y_count = 1
-    bm_data[8..10].copy_from_slice(&5u16.to_le_bytes()); // offset to list
-    bm_data[10..12].copy_from_slice(&0u16.to_le_bytes()); // sentinel
-    bm_data[12..14].copy_from_slice(&0xFFFFu16.to_le_bytes()); // terminator
-    let blockmap = Blockmap::parse_lump(&bm_data).expect("blockmap parse");
+/// A picture with a different colour per row, each column one post.
+fn picture(width: u16, height: u8, left: i16, top: i16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&u16::from(height).to_le_bytes());
+    out.extend_from_slice(&left.to_le_bytes());
+    out.extend_from_slice(&top.to_le_bytes());
+    let table = out.len();
+    out.resize(table + 4 * usize::from(width), 0);
+    for col in 0..usize::from(width) {
+        let ofs = u32::try_from(out.len()).expect("offset");
+        out[table + col * 4..table + col * 4 + 4].copy_from_slice(&ofs.to_le_bytes());
+        out.extend_from_slice(&[0, height, 0]);
+        out.extend(0..height);
+        out.extend_from_slice(&[0, 0xFF]);
+    }
+    out
+}
 
+fn assets() -> (TextureCache, FlatCache, SpriteCache) {
+    let mut texture1 = 1i32.to_le_bytes().to_vec();
+    texture1.extend_from_slice(&8i32.to_le_bytes());
+    texture1.extend_from_slice(&name8("WALL"));
+    texture1.extend_from_slice(&0i32.to_le_bytes());
+    texture1.extend_from_slice(&64u16.to_le_bytes());
+    texture1.extend_from_slice(&128u16.to_le_bytes());
+    texture1.extend_from_slice(&0i32.to_le_bytes());
+    texture1.extend_from_slice(&1i16.to_le_bytes());
+    for v in [0i16, 0, 0, 1, 0] {
+        texture1.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut pnames = 1i32.to_le_bytes().to_vec();
+    pnames.extend_from_slice(&name8("WALLP"));
+    let flat: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+    let w = wad(&[
+        ("PNAMES", pnames),
+        ("TEXTURE1", texture1),
+        ("WALLP", picture(64, 128, 0, 0)),
+        ("F_START", Vec::new()),
+        ("FLOOR", flat.clone()),
+        ("CEIL", flat),
+        ("F_END", Vec::new()),
+        ("S_START", Vec::new()),
+        ("BAR1A0", picture(23, 32, 11, 32)),
+        ("S_END", Vec::new()),
+    ]);
+    (
+        TextureCache::load(&w),
+        FlatCache::load(&w),
+        SpriteCache::load(&w),
+    )
+}
+
+/// A 256x256 room around the origin: one sector, one subsector, no nodes.
+fn room() -> Level {
+    let vertexes = vec![
+        Vertex { x: -128, y: 128 },
+        Vertex { x: 128, y: 128 },
+        Vertex { x: 128, y: -128 },
+        Vertex { x: -128, y: -128 },
+    ];
+    let walls = [
+        (0u16, 1u16, 0u16),
+        (1, 2, 0xC000),
+        (2, 3, 0x8000),
+        (3, 0, 0x4000),
+    ];
+    let mut linedefs = Vec::new();
+    let mut sidedefs = Vec::new();
+    let mut segs = Vec::new();
+    for (i, &(v1, v2, angle)) in (0u16..).zip(walls.iter()) {
+        linedefs.push(Linedef {
+            from_vertex: v1,
+            to_vertex: v2,
+            flags: 1,
+            special: 0,
+            tag: 0,
+            right_sidedef: i,
+            left_sidedef: 0xFFFF,
+        });
+        sidedefs.push(Sidedef {
+            x_offset: 0,
+            y_offset: 0,
+            upper_texture: name8("-"),
+            lower_texture: name8("-"),
+            middle_texture: name8("WALL"),
+            sector: 0,
+        });
+        segs.push(Seg {
+            from_vertex: v1,
+            to_vertex: v2,
+            angle,
+            linedef: i,
+            direction: 0,
+            offset: 0,
+        });
+    }
+    let mut bm = vec![0u8; 14];
+    bm[4..6].copy_from_slice(&1u16.to_le_bytes());
+    bm[6..8].copy_from_slice(&1u16.to_le_bytes());
+    bm[8..10].copy_from_slice(&5u16.to_le_bytes());
+    bm[12..14].copy_from_slice(&0xFFFFu16.to_le_bytes());
     Level {
-        name: "TEST".to_owned(),
-        things,
+        name: "E1M1".to_owned(),
+        things: vec![],
         linedefs,
         sidedefs,
         vertexes,
         segs,
-        ssectors,
+        ssectors: vec![Ssector {
+            seg_count: 4,
+            first_seg: 0,
+        }],
         nodes: vec![],
-        sectors,
-        reject,
-        blockmap,
+        sectors: vec![Sector {
+            floor_height: Fixed16_16::from_int(0),
+            ceil_height: Fixed16_16::from_int(128),
+            floor_flat: name8("FLOOR"),
+            ceil_flat: name8("CEIL"),
+            light_level: 160,
+            special: 0,
+            tag: 0,
+        }],
+        reject: Reject::parse_lump(&[0], 1).expect("reject"),
+        blockmap: Blockmap::parse_lump(&bm).expect("blockmap"),
     }
 }
 
-// ---------------------------------------------------------------------------
-// Benchmarks
-// ---------------------------------------------------------------------------
-
-/// `R_DrawColumn` throughput: textured 200-pixel-tall column (full screen height).
-fn bench_draw_column(c: &mut Criterion) {
-    let mut fb = Framebuffer::new();
-
-    // Texture: 128-texel column (power of 2), all zeroed (maps to colormap[0]).
-    let source = [0u8; 128];
-
-    let params = DrawColumnParams {
-        x: 160, // center column
-        y_top: 0,
-        y_bot: 199, // full height = 200 pixels
-        frac: 0,
-        fracstep: 1 << 16, // 1 texel per pixel
-        source: &source,
-        colormap: &IDENTITY_COLORMAP,
-    };
-
-    c.bench_function("draw_column 200px textured", |bencher| {
-        bencher.iter(|| draw_column(&mut fb, black_box(&params)));
-    });
-}
-
-/// `R_DrawSpan` throughput: textured 320-pixel-wide floor span (full screen width).
-fn bench_draw_span(c: &mut Criterion) {
-    let mut fb = Framebuffer::new();
-
-    // Flat texture: 64×64 palette indices, all zeroed.
-    let source = [0u8; 4096];
-
-    let params = DrawSpanParams {
-        y: 100, // middle row
-        x1: 0,
-        x2: 319, // full width = 320 pixels
-        ds_xfrac: 0,
-        ds_yfrac: 0,
-        ds_xstep: 1 << 16,
-        ds_ystep: 1 << 16,
-        source: &source,
-        colormap: &IDENTITY_COLORMAP,
-    };
-
-    c.bench_function("draw_span 320px textured", |bencher| {
-        bencher.iter(|| draw_span(&mut fb, black_box(&params)));
-    });
-}
-
-/// `Framebuffer::clear` — baseline for "wipe the back-buffer each frame".
 fn bench_framebuffer_clear(c: &mut Criterion) {
     let mut fb = Framebuffer::new();
-    c.bench_function("Framebuffer::clear 320x200", |bencher| {
-        bencher.iter(|| fb.clear(black_box(0)));
+    c.bench_function("Framebuffer::clear 320x200", |b| {
+        b.iter(|| fb.clear(black_box(0)));
     });
 }
 
-/// Full render pipeline: BSP traversal + per-seg projection on a minimal level.
-///
-/// Player faces the single wall seg; exercises background fill, trig lookup,
-/// near-clip, column projection, and Z-buffer in one shot.
-fn bench_render_level_minimal(c: &mut Criterion) {
-    // init_trig_tables is required for sin/cos used inside render_level.
-    // SAFETY: single-threaded benchmark init.
-    Bam::init_trig_tables();
-
-    let level = make_minimal_level();
-    let palette = PaletteLut::grayscale();
+fn bench_view_room(c: &mut Criterion) {
+    let (textures, flats, sprites) = assets();
+    let level = room();
+    let barrel = (0..u16::MAX)
+        .find(|&i| doom_game::tables::sprite_name(i) == Some("BAR1"))
+        .expect("BAR1 sprite");
+    let things = [ThingSprite {
+        x: 0,
+        y: 0,
+        z: 0,
+        angle: 0,
+        sprite: barrel,
+        frame: 0,
+        flags: 0,
+    }];
+    let scene = Scene {
+        level: &level,
+        viewer: Viewer {
+            x: -100 * FRAC,
+            y: -20 * FRAC,
+            z: 41 * FRAC,
+            // About 20 degrees left of east, so three walls are in view.
+            angle: 0x0E00_0000,
+            extralight: 0,
+            fixed_colormap: None,
+            shadow_weapon: false,
+        },
+        textures: Some(&textures),
+        flats: Some(&flats),
+        colormaps: None,
+        sprites: Some(&sprites),
+        anim: None,
+        anim_time: 0,
+        sky_texture: name8("SKY1"),
+        things: &things,
+        psprites: &[],
+    };
+    let mut renderer = ViewRenderer::new();
     let mut fb = Framebuffer::new();
-
-    // Player at origin, facing north (ANG90) so the wall at y=128 is visible.
-    let player_angle = Bam(0x4000_0000); // ANG90
-
-    c.bench_function("render_level minimal (1 seg)", |bencher| {
-        bencher.iter(|| {
-            render_level(
-                black_box(&level),
-                black_box(0_i32),
-                black_box(0_i32),
-                black_box(player_angle),
-                &mut fb,
-                black_box(&palette),
-                None,
-                None,
-                None,
-                None,
-                false,
-            )
+    let low = ViewWindow::new(11, Detail::Low);
+    for (label, view) in [("full", ViewWindow::FULL), ("low detail", low)] {
+        c.bench_function(&format!("view room {label}"), |b| {
+            b.iter(|| renderer.render(&mut fb, black_box(&scene), &view));
         });
-    });
+    }
 }
 
-/// `draw_column` in a tight inner loop simulating 320 wall columns per frame.
-fn bench_draw_column_320_columns(c: &mut Criterion) {
-    let mut fb = Framebuffer::new();
-    let source = [32u8; 128]; // non-zero texel so colormap is exercised
-
-    c.bench_function("draw_column 320 columns full-height", |bencher| {
-        bencher.iter(|| {
-            for x in 0..320usize {
-                let params = DrawColumnParams {
-                    x,
-                    y_top: 0,
-                    y_bot: 199,
-                    frac: 0,
-                    fracstep: 0x8000, // half-texel step
-                    source: &source,
-                    colormap: &IDENTITY_COLORMAP,
-                };
-                draw_column(&mut fb, &params);
-            }
-            black_box(fb.as_slice()[0])
-        });
-    });
-}
-
-criterion_group!(
-    renderer_benches,
-    bench_draw_column,
-    bench_draw_span,
-    bench_framebuffer_clear,
-    bench_render_level_minimal,
-    bench_draw_column_320_columns,
-);
-criterion_main!(renderer_benches);
+criterion_group!(benches, bench_framebuffer_clear, bench_view_room);
+criterion_main!(benches);

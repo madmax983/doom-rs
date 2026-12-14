@@ -1,5 +1,5 @@
 //! Drawing the 3D view into its window: vanilla `R_RenderPlayerView`'s
-//! frame buffer layout, `R_DrawPSprite`, `R_DrawColumnLow` and
+//! frame buffer layout, `R_DrawColumnLow`'s doubled columns and
 //! `R_FillBackScreen`.
 //!
 //! The renderer draws a frame in view-local coordinates (columns
@@ -14,13 +14,7 @@ use doom_types::limits::{FB_HEIGHT, FB_WIDTH};
 use doom_types::view_size::STATUS_BAR_HEIGHT;
 
 use crate::framebuffer::Framebuffer;
-use crate::sprite::SpriteFrame;
 use crate::texture_compose::PatchImage;
-
-/// Vanilla `BASEYCENTER`: the psprite vertical reference row.
-const BASE_Y_CENTER: i64 = 100;
-/// Vanilla `WEAPONTOP` in whole pixels.
-pub const PSPRITE_WEAPON_TOP: i32 = 32;
 
 /// Copy a view-local frame from `view_fb` into its window on `screen`.
 ///
@@ -129,99 +123,11 @@ pub fn draw_view_border(fb: &mut Framebuffer, view: &ViewWindow, border: &ViewBo
     }
 }
 
-/// Draw a player sprite (weapon or muzzle flash) into the view window, as
-/// vanilla `R_DrawPSprite` + `R_DrawVisSprite` do.
-///
-/// `psp_x`/`psp_y` are the psprite's `sx`/`sy` in whole pixels (vanilla
-/// `WEAPONTOP` is 32). The sprite is scaled by `pspritescale`
-/// (`view.width / 320`) across and `pspritescale << detailshift` down, its
-/// top row sits at `centery - (BASEYCENTER - (sy - topoffset)) * scale`,
-/// and it is clipped to the window (`screenheightarray`). So the weapon
-/// shrinks with the window and, with the status bar, its bottom 16 rows
-/// fall below the view exactly as in vanilla.
-pub fn draw_psprite_in_view(
-    fb: &mut Framebuffer,
-    frame: &SpriteFrame,
-    psp_x: i32,
-    psp_y: i32,
-    colormap: &[u8; 256],
-    view: &ViewWindow,
-) {
-    let fw = i64::from(frame.width);
-    let fh = i64::from(frame.height);
-    if fw == 0 || fh == 0 {
-        return;
-    }
-    let vw = i64::from(view.width.min(FB_WIDTH as u32));
-    let vh = i64::from(view.height.min(FB_HEIGHT as u32));
-    let center_x = i64::from(view.center_x()) << 16;
-    let center_y = i64::from(view.center_y()) << 16;
-    // pspritescale / pspriteiscale (16.16), from the rendered width.
-    let xscale = (65536 * vw) / 320;
-    let xiscale = (65536 * 320) / vw.max(1);
-    let yscale = xscale << view.detail.shift();
-    if xscale <= 0 || yscale <= 0 {
-        return;
-    }
-
-    // Horizontal: x1..=x2 in rendered columns.
-    let tx = (i64::from(psp_x) - 160 - i64::from(frame.left_offset)) << 16;
-    let x1 = (center_x + ((tx * xscale) >> 16)) >> 16;
-    let x2 = ((center_x + (((tx + (fw << 16)) * xscale) >> 16)) >> 16) - 1;
-    if x1 > vw - 1 || x2 < 0 {
-        return;
-    }
-
-    // Vertical: texturemid in 16.16 texels above the horizon.
-    let texturemid =
-        (BASE_Y_CENTER << 16) + 32768 - ((i64::from(psp_y) - i64::from(frame.top_offset)) << 16);
-    let sprtopscreen = center_y - ((texturemid * yscale) >> 16);
-    let iscale = (65536 * 65536) / yscale;
-    let y_first = ((sprtopscreen + 65535) >> 16).max(0);
-    let y_last = ((sprtopscreen + fh * yscale - 1) >> 16).min(vh - 1);
-    if y_first > y_last {
-        return;
-    }
-
-    let mut frac = 0i64;
-    let mut x = x1;
-    if x < 0 {
-        frac += xiscale * -x;
-        x = 0;
-    }
-    while x <= x2.min(vw - 1) {
-        let col = (frac >> 16).clamp(0, fw - 1) as usize;
-        let base = col * frame.height as usize;
-        for y in y_first..=y_last {
-            let texel = (texturemid + (y - (center_y >> 16)) * iscale) >> 16;
-            let row = texel.clamp(0, fh - 1) as usize;
-            // `texturemid` measures texels from the sprite top; the vertical
-            // span above already keeps `row` inside the patch.
-            if let Some(Some(index)) = frame.pixels.get(base + row) {
-                fb.data[y as usize * FB_WIDTH + x as usize] = colormap[*index as usize];
-            }
-        }
-        frac += xiscale;
-        x += 1;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::column::IDENTITY_COLORMAP;
     use crate::texture_compose::PatchPost;
     use doom_types::Detail;
-
-    fn solid_frame(width: u16, height: u16, left: i16, top: i16, pixel: u8) -> SpriteFrame {
-        SpriteFrame {
-            width,
-            height,
-            left_offset: left,
-            top_offset: top,
-            pixels: vec![Some(pixel); usize::from(width) * usize::from(height)],
-        }
-    }
 
     fn painted_bounds(fb: &Framebuffer, pixel: u8) -> Option<(usize, usize, usize, usize)> {
         let mut out: Option<(usize, usize, usize, usize)> = None;
@@ -325,89 +231,5 @@ mod tests {
     fn border_flat_follows_game_mode() {
         assert_eq!(border_flat_name(false), "FLOOR7_2");
         assert_eq!(border_flat_name(true), "GRNROCK");
-    }
-
-    /// A 57×62 pistol with vanilla offsets at `WEAPONTOP`: bottom row on
-    /// the last screen row at full screen, 16 rows below a status-bar view.
-    #[test]
-    fn psprite_matches_vanilla_placement() {
-        let pistol = solid_frame(57, 62, -126, -106, 3);
-        let mut fb = Framebuffer::new();
-        draw_psprite_in_view(
-            &mut fb,
-            &pistol,
-            0,
-            PSPRITE_WEAPON_TOP,
-            &IDENTITY_COLORMAP,
-            &ViewWindow::FULL,
-        );
-        assert_eq!(painted_bounds(&fb, 3), Some((126, 138, 126 + 56, 199)));
-
-        let mut fb = Framebuffer::new();
-        let view = ViewWindow::new(10, Detail::High);
-        draw_psprite_in_view(
-            &mut fb,
-            &pistol,
-            0,
-            PSPRITE_WEAPON_TOP,
-            &IDENTITY_COLORMAP,
-            &view,
-        );
-        assert_eq!(painted_bounds(&fb, 3), Some((126, 122, 126 + 56, 167)));
-    }
-
-    #[test]
-    fn psprite_scales_with_window_and_detail() {
-        let pistol = solid_frame(57, 62, -126, -106, 3);
-        let view = ViewWindow::new(5, Detail::High); // 160x80
-        let mut fb = Framebuffer::new();
-        draw_psprite_in_view(
-            &mut fb,
-            &pistol,
-            0,
-            PSPRITE_WEAPON_TOP,
-            &IDENTITY_COLORMAP,
-            &view,
-        );
-        let (x1, y1, x2, y2) = painted_bounds(&fb, 3).expect("drawn");
-        assert_eq!((x1, y1), (63, 59));
-        assert_eq!((x2, y2), (90, 79));
-
-        let low = ViewWindow::new(5, Detail::Low); // 80 columns, same rows
-        let mut fb = Framebuffer::new();
-        draw_psprite_in_view(
-            &mut fb,
-            &pistol,
-            0,
-            PSPRITE_WEAPON_TOP,
-            &IDENTITY_COLORMAP,
-            &low,
-        );
-        let (lx1, ly1, lx2, ly2) = painted_bounds(&fb, 3).expect("drawn");
-        assert_eq!((ly1, ly2), (y1, y2), "low detail keeps the vertical scale");
-        assert!(lx2 - lx1 <= (x2 - x1) / 2 + 1, "and halves the columns");
-    }
-
-    #[test]
-    fn psprite_off_window_draws_nothing() {
-        let frame = solid_frame(10, 10, 0, 0, 4);
-        let mut fb = Framebuffer::new();
-        draw_psprite_in_view(
-            &mut fb,
-            &frame,
-            900,
-            PSPRITE_WEAPON_TOP,
-            &IDENTITY_COLORMAP,
-            &ViewWindow::FULL,
-        );
-        draw_psprite_in_view(
-            &mut fb,
-            &frame,
-            0,
-            400,
-            &IDENTITY_COLORMAP,
-            &ViewWindow::FULL,
-        );
-        assert_eq!(painted_bounds(&fb, 4), None);
     }
 }

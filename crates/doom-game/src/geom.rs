@@ -5,8 +5,8 @@
 //! C originals exactly (including truncation / wrap-around behaviour) so the
 //! demo simulation stays in lock-step with vanilla.
 
-use crate::tantoangle::TANTOANGLE;
 use doom_types::Bam;
+use doom_types::trig::TANTOANGLE;
 
 /// `SLOPERANGE` from `tables.h`.
 const SLOPERANGE: u32 = 2048;

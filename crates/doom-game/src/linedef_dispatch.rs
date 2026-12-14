@@ -57,9 +57,9 @@ pub const fn classify_trigger(special: u16) -> Option<TriggerType> {
     use TriggerType::*;
     match special {
         // --- W1: Walk once ---
-        2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 13 | 16 | 17 | 19 | 22 | 25 | 30 | 36 | 37 | 38 | 39
-        | 40 | 44 | 52 | 53 | 54 | 56 | 57 | 58 | 59 | 100 | 104 | 108 | 109 | 110 | 124 | 125
-        | 141 => Some(WalkOnce),
+        2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 13 | 16 | 17 | 19 | 22 | 25 | 30 | 35 | 36 | 37 | 38
+        | 39 | 40 | 44 | 52 | 53 | 54 | 56 | 57 | 58 | 59 | 100 | 104 | 108 | 109 | 110 | 124
+        | 125 | 141 => Some(WalkOnce),
 
         // --- WR: Walk repeat ---
         72 | 73 | 74 | 75 | 76 | 77 | 79 | 80 | 81 | 82 | 83 | 84 | 86 | 87 | 88 | 89 | 90 | 91
@@ -73,7 +73,7 @@ pub const fn classify_trigger(special: u16) -> Option<TriggerType> {
 
         // --- SR: Switch repeat ---
         42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 78 | 99 | 111
-        | 117 | 118 | 123 | 134 | 136 | 138 => Some(SwitchRepeat),
+        | 117 | 118 | 123 | 134 | 136 | 138 | 139 => Some(SwitchRepeat),
 
         // --- DR: Door use repeat (special category, treated as SwitchRepeat) ---
         1 | 26 | 27 | 28 => Some(SwitchRepeat),
@@ -202,9 +202,11 @@ pub enum LinedefEffect {
     // Lights
     /// Turn sector light to 255.
     LightTurnOn255,
+    /// Turn sector light to 35 ("lights very dark").
+    LightTurnOn35,
     /// Turn sector light to max neighbor brightness.
     LightTurnOnMaxNeighbor,
-    /// Turn sector light off (to minimum neighbor).
+    /// Turn sector light off (to the darkest of itself and its neighbors).
     LightTurnOff,
     /// Start light blinking.
     LightStartBlinking,
@@ -290,10 +292,12 @@ pub const fn linedef_effect(special: u16) -> Option<LinedefEffect> {
         100 | 127 => Some(StairsTurbo16),
 
         // Lights
-        12 | 81 => Some(LightTurnOn255),
-        80 => Some(LightTurnOnMaxNeighbor),
-        13 => Some(LightTurnOnMaxNeighbor),
-        79 | 104 => Some(LightTurnOff),
+        // p_spec.c / p_switch.c: EV_LightTurnOn(line, 0 | 255 | 35) and
+        // EV_TurnTagLightsOff.
+        12 | 80 => Some(LightTurnOnMaxNeighbor),
+        13 | 81 | 138 => Some(LightTurnOn255),
+        35 | 79 | 139 => Some(LightTurnOn35),
+        104 => Some(LightTurnOff),
         17 => Some(LightStartBlinking),
 
         // Specials
@@ -408,7 +412,7 @@ fn dispatch_effect(
         | FloorLowerToLowest
         | FloorLowerToHighest
         | FloorLowerToHighestMinus8
-        | FloorLowerAndChange => dispatch_floors(gs, level, tag, effect),
+        | FloorLowerAndChange => dispatch_floors(gs, level, linedef_index, tag, effect),
 
         // --- Ceilings ---
         CeilingLowerToFloor
@@ -428,9 +432,11 @@ fn dispatch_effect(
         StairsBuild8 | StairsTurbo16 => dispatch_stairs(gs, level, tag, effect),
 
         // --- Lights ---
-        LightTurnOn255 | LightTurnOnMaxNeighbor | LightTurnOff | LightStartBlinking => {
-            dispatch_lights(gs, level, tag, effect)
-        }
+        LightTurnOn255
+        | LightTurnOn35
+        | LightTurnOnMaxNeighbor
+        | LightTurnOff
+        | LightStartBlinking => dispatch_lights(gs, level, tag, effect),
 
         // --- Specials ---
         Donut | Exit | SecretExit | Teleport | TeleportMonstersOnly => {
@@ -631,9 +637,14 @@ fn dispatch_locked_doors(
 /// Vanilla `EV_DoPlat` plays `sfx_stnmov` from each new raise-and-change
 /// platform as it starts (`raiseAndChange`, `raiseToNearestAndChange`), where
 /// other platforms play `sfx_pstart`.
+/// Start a raise-and-change plat (`EV_DoPlat` `raiseToNearestAndChange` /
+/// `raiseAndChange`) and return the sectors it newly set moving. Each takes
+/// the floor flat of the activating line's front sector right away, as
+/// vanilla does (`sec->floorpic = sides[line->sidenum[0]].sector->floorpic`).
 fn start_change_plats(
     gs: &mut GameState,
-    level: &Level,
+    level: &mut Level,
+    linedef_index: usize,
     spawn: impl FnOnce(&mut GameState, &Level),
 ) -> Vec<usize> {
     let before: Vec<usize> = gs
@@ -650,13 +661,28 @@ fn start_change_plats(
         .map(|f| f.sector_index)
         .filter(|idx| !before.contains(idx))
         .collect();
+    let front_flat = level
+        .linedefs
+        .get(linedef_index)
+        .and_then(|ld| level.sidedefs.get(ld.right_sidedef as usize))
+        .and_then(|sd| level.sectors.get(sd.sector as usize))
+        .map(|sec| sec.floor_flat);
     for &idx in &newly {
         crate::mover_sound::start_sector_sound(gs, level, idx, SfxId::STNMOV);
+        if let (Some(flat), Some(sector)) = (front_flat, level.sectors.get_mut(idx)) {
+            sector.floor_flat = flat;
+        }
     }
     newly
 }
 
-fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: LinedefEffect) -> bool {
+fn dispatch_floors(
+    gs: &mut GameState,
+    level: &mut Level,
+    linedef_index: usize,
+    tag: u16,
+    effect: LinedefEffect,
+) -> bool {
     use LinedefEffect::*;
     match effect {
         FloorRaiseToLowestCeiling => {
@@ -683,7 +709,7 @@ fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: Line
             // Vanilla EV_DoPlat(raiseToNearestAndChange) clears the damaging
             // special of every sector it newly activates ("NO MORE DAMAGE, IF
             // APPLICABLE" — p_plats.c: `sec->special = 0`).
-            let newly = start_change_plats(gs, level, |gs, level| {
+            let newly = start_change_plats(gs, level, linedef_index, |gs, level| {
                 crate::specials::ev_floor_raise_to_nearest(gs, level, tag, PLAT_HALF_SPEED);
             });
             for idx in newly {
@@ -694,13 +720,13 @@ fn dispatch_floors(gs: &mut GameState, level: &mut Level, tag: u16, effect: Line
             true
         }
         PlatRaiseAndChange24 => {
-            start_change_plats(gs, level, |gs, level| {
+            start_change_plats(gs, level, linedef_index, |gs, level| {
                 crate::specials::ev_floor_raise_24(gs, level, tag, PLAT_HALF_SPEED);
             });
             true
         }
         PlatRaiseAndChange32 => {
-            start_change_plats(gs, level, |gs, level| {
+            start_change_plats(gs, level, linedef_index, |gs, level| {
                 crate::specials::ev_floor_raise_32(gs, level, tag, PLAT_HALF_SPEED);
             });
             true
@@ -833,17 +859,19 @@ fn dispatch_lights(
     use LinedefEffect::*;
     match effect {
         LightTurnOn255 => {
-            set_sector_light_by_tag(level, tag, 255);
+            ev_light_turn_on(level, tag, 255);
+            true
+        }
+        LightTurnOn35 => {
+            ev_light_turn_on(level, tag, 35);
             true
         }
         LightTurnOnMaxNeighbor => {
-            let max_light = max_neighbor_light(level, tag);
-            set_sector_light_by_tag(level, tag, max_light);
+            ev_light_turn_on(level, tag, 0);
             true
         }
         LightTurnOff => {
-            let min_light = min_neighbor_light(level, tag);
-            set_sector_light_by_tag(level, tag, min_light);
+            ev_turn_tag_lights_off(level, tag);
             true
         }
         LightStartBlinking => {
@@ -1229,92 +1257,56 @@ fn close_blazing_door_helper(gs: &mut GameState, level: &Level, sector_idx: usiz
 // Light helpers
 // ---------------------------------------------------------------------------
 
-/// Set the light level of all sectors matching `tag`.
-fn set_sector_light_by_tag(level: &mut Level, tag: u16, light: i16) {
-    for sector in &mut level.sectors {
-        if sector.tag == tag {
-            sector.light_level = light;
+/// The sectors across the two-sided lines of sector `index`
+/// (`getNextSector` over `sector->lines`).
+fn neighbor_sectors(level: &Level, index: usize) -> impl Iterator<Item = usize> + '_ {
+    level.linedefs.iter().filter_map(move |ld| {
+        if ld.left_sidedef == doom_map::SIDEDEF_NONE {
+            return None;
         }
+        let right = level.sidedefs.get(ld.right_sidedef as usize)?.sector as usize;
+        let left = level.sidedefs.get(ld.left_sidedef as usize)?.sector as usize;
+        if right == index {
+            Some(left)
+        } else if left == index {
+            Some(right)
+        } else {
+            None
+        }
+    })
+}
+
+/// Vanilla `EV_LightTurnOn` (`p_lights.c`): set every tagged sector to
+/// `bright`, or with `bright == 0` to the brightest neighbor. The running
+/// `bright` is not reset between sectors, so once a sector found a lit
+/// neighbor every later tagged sector takes that value too.
+fn ev_light_turn_on(level: &mut Level, tag: u16, mut bright: i16) {
+    for i in 0..level.sectors.len() {
+        if level.sectors[i].tag != tag {
+            continue;
+        }
+        if bright == 0 {
+            for n in neighbor_sectors(level, i) {
+                bright = bright.max(level.sectors[n].light_level);
+            }
+        }
+        level.sectors[i].light_level = bright;
     }
 }
 
-/// Find the maximum neighbor light level for sectors matching `tag`.
-fn max_neighbor_light(level: &Level, tag: u16) -> i16 {
-    let mut max_light: i16 = 0;
-    for (i, sector) in level.sectors.iter().enumerate() {
-        if sector.tag != tag {
+/// Vanilla `EV_TurnTagLightsOff` (`p_lights.c`): every tagged sector drops
+/// to the darkest of its own light and its neighbors'.
+fn ev_turn_tag_lights_off(level: &mut Level, tag: u16) {
+    for i in 0..level.sectors.len() {
+        if level.sectors[i].tag != tag {
             continue;
         }
-        // Check adjacent sectors via shared linedefs.
-        for ld in &level.linedefs {
-            let right_sector = level
-                .sidedefs
-                .get(ld.right_sidedef as usize)
-                .map(|sd| sd.sector as usize);
-            let left_sector = if ld.left_sidedef == doom_map::SIDEDEF_NONE {
-                None
-            } else {
-                level
-                    .sidedefs
-                    .get(ld.left_sidedef as usize)
-                    .map(|sd| sd.sector as usize)
-            };
-            let other = if right_sector == Some(i) {
-                left_sector
-            } else if left_sector == Some(i) {
-                right_sector
-            } else {
-                continue;
-            };
-            if let Some(oi) = other {
-                if let Some(os) = level.sectors.get(oi) {
-                    if os.light_level > max_light {
-                        max_light = os.light_level;
-                    }
-                }
-            }
+        let mut min = level.sectors[i].light_level;
+        for n in neighbor_sectors(level, i) {
+            min = min.min(level.sectors[n].light_level);
         }
+        level.sectors[i].light_level = min;
     }
-    max_light
-}
-
-/// Find the minimum neighbor light level for sectors matching `tag`.
-fn min_neighbor_light(level: &Level, tag: u16) -> i16 {
-    let mut min_light: i16 = 255;
-    for (i, sector) in level.sectors.iter().enumerate() {
-        if sector.tag != tag {
-            continue;
-        }
-        for ld in &level.linedefs {
-            let right_sector = level
-                .sidedefs
-                .get(ld.right_sidedef as usize)
-                .map(|sd| sd.sector as usize);
-            let left_sector = if ld.left_sidedef == doom_map::SIDEDEF_NONE {
-                None
-            } else {
-                level
-                    .sidedefs
-                    .get(ld.left_sidedef as usize)
-                    .map(|sd| sd.sector as usize)
-            };
-            let other = if right_sector == Some(i) {
-                left_sector
-            } else if left_sector == Some(i) {
-                right_sector
-            } else {
-                continue;
-            };
-            if let Some(oi) = other {
-                if let Some(os) = level.sectors.get(oi) {
-                    if os.light_level < min_light {
-                        min_light = os.light_level;
-                    }
-                }
-            }
-        }
-    }
-    min_light
 }
 
 // ---------------------------------------------------------------------------
@@ -2665,8 +2657,115 @@ mod tests {
     }
 
     #[test]
-    fn effect_type_12_is_light_on_255() {
-        assert_eq!(linedef_effect(12), Some(LinedefEffect::LightTurnOn255));
+    fn light_effects_match_vanilla_line_types() {
+        use LinedefEffect::{LightTurnOff, LightTurnOn35, LightTurnOn255, LightTurnOnMaxNeighbor};
+        for (special, effect) in [
+            (12, LightTurnOnMaxNeighbor),
+            (80, LightTurnOnMaxNeighbor),
+            (13, LightTurnOn255),
+            (81, LightTurnOn255),
+            (138, LightTurnOn255),
+            (35, LightTurnOn35),
+            (79, LightTurnOn35),
+            (139, LightTurnOn35),
+            (104, LightTurnOff),
+        ] {
+            assert_eq!(linedef_effect(special), Some(effect), "line type {special}");
+        }
+        assert_eq!(classify_trigger(35), Some(TriggerType::WalkOnce));
+        assert_eq!(classify_trigger(139), Some(TriggerType::SwitchRepeat));
+    }
+
+    /// `make_test_level_with_tag` plus a third, tagged sector with no
+    /// two-sided lines (no neighbors).
+    fn level_with_lonely_tagged_sector(tag: u16) -> doom_map::Level {
+        let mut level = make_test_level_with_tag(tag);
+        let mut lonely = level.sectors[1].clone();
+        lonely.light_level = 90;
+        level.sectors.push(lonely);
+        level
+    }
+
+    #[test]
+    fn light_turn_on_carries_the_brightest_neighbor_to_later_sectors() {
+        // Vanilla EV_LightTurnOn never resets `bright`: sector 1 finds its
+        // neighbor's 192, and the neighborless sector 2 takes it too.
+        let mut level = level_with_lonely_tagged_sector(7);
+        level.sectors[1].light_level = 40;
+        ev_light_turn_on(&mut level, 7, 0);
+        assert_eq!(level.sectors[1].light_level, 192);
+        assert_eq!(level.sectors[2].light_level, 192);
+        assert_eq!(
+            level.sectors[0].light_level, 192,
+            "untagged sector untouched"
+        );
+    }
+
+    #[test]
+    fn light_turn_on_with_a_fixed_level_sets_every_tagged_sector() {
+        let mut level = level_with_lonely_tagged_sector(7);
+        ev_light_turn_on(&mut level, 7, 35);
+        assert_eq!(level.sectors[1].light_level, 35);
+        assert_eq!(level.sectors[2].light_level, 35);
+        assert_eq!(level.sectors[0].light_level, 192);
+    }
+
+    #[test]
+    fn lights_off_takes_the_darkest_of_the_sector_and_its_neighbors() {
+        let mut level = level_with_lonely_tagged_sector(7);
+        // Darker than its neighbor: stays as it is.
+        level.sectors[1].light_level = 100;
+        ev_turn_tag_lights_off(&mut level, 7);
+        assert_eq!(level.sectors[1].light_level, 100);
+        // A darker neighbor wins.
+        level.sectors[0].light_level = 50;
+        ev_turn_tag_lights_off(&mut level, 7);
+        assert_eq!(level.sectors[1].light_level, 50);
+        // No neighbors: its own light is the minimum.
+        assert_eq!(level.sectors[2].light_level, 90);
+    }
+
+    #[test]
+    fn line_104_turns_tagged_lights_off_through_dispatch() {
+        let (mut gs, handle) = make_gs_with_player();
+        let mut level = make_test_level_with_tag(7);
+        level.sectors[0].light_level = 64;
+        assert!(dispatch_linedef(
+            &mut gs,
+            &mut level,
+            0,
+            104,
+            TriggerType::WalkOnce,
+            handle,
+            0
+        ));
+        assert_eq!(level.sectors[1].light_level, 64);
+    }
+
+    #[test]
+    fn raise_and_change_plat_takes_the_front_floor_flat_at_activation() {
+        // Vanilla EV_DoPlat copies `sides[line->sidenum[0]].sector->floorpic`
+        // when the plat starts, not when it arrives.
+        let (mut gs, handle) = make_gs_with_player();
+        let mut level = make_test_level_with_tag(7);
+        level.sectors[0].floor_height = Fixed16_16::from_int(16);
+        level.sectors[0].floor_flat = *b"NUKAGE1\0";
+        assert!(dispatch_linedef(
+            &mut gs,
+            &mut level,
+            0,
+            22,
+            TriggerType::WalkOnce,
+            handle,
+            0
+        ));
+        assert_eq!(&level.sectors[1].floor_flat, b"NUKAGE1\0");
+        assert_eq!(
+            level.sectors[1].floor_height,
+            Fixed16_16::ZERO,
+            "still at the bottom"
+        );
+        assert_eq!(gs.movers.active_floors.len(), 1);
     }
 
     #[test]
