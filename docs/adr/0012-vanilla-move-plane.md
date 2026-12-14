@@ -59,9 +59,7 @@ flowchart LR
    does, so a reversal needs no new field. Close-wait-open doors reopen to
    the ceiling they started at (`topheight = sec->ceilingheight`).
 
-Ceilings (`tick_ceilings`) are not converted yet: crushers still use their
-own movement and a simplified crush. Porting `T_MoveCeiling` onto
-`t_move_plane` is the follow-up.
+Ceilings (`tick_ceilings`) were converted later, in ADR 0013.
 
 ## Consequences
 

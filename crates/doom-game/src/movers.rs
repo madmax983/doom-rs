@@ -41,54 +41,62 @@ pub enum MoveDirection {
     Down,
 }
 
-/// The type of ceiling motion behavior.
+/// Vanilla `ceiling_e`: the kind of ceiling mover.
+///
+/// The `repr(u8)` values are saved in savegames: do not reorder.
 #[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CeilingType {
-    /// Lower ceiling to floor height.
+    /// `lowerToFloor` (lines 41, 43): lower to the floor and stop.
     LowerToFloor,
-    /// Perpetual: lower to floor+8, raise back, repeat.
+    /// `crushAndRaise` (lines 25, 49, 73): perpetual crusher at `CEILSPEED`
+    /// between its start height and floor + 8, slowed to `CEILSPEED / 8`
+    /// while crushing.
     CrushAndRaise,
-    /// Lower to floor+8 and stop.
+    /// `lowerAndCrush` (lines 44, 72): lower to floor + 8 and stop. Does not
+    /// crush: it stalls (and slows to `CEILSPEED / 8`) on a live thing.
     LowerAndCrush,
-    /// Like `CrushAndRaise` but faster.
+    /// `fastCrushAndRaise` (lines 6, 77): perpetual crusher at
+    /// `2 * CEILSPEED` that never slows down.
     FastCrushAndRaise,
-    /// Crush without sound flag.
+    /// `silentCrushAndRaise` (line 141): `CrushAndRaise` without `stnmov`,
+    /// with `pstop` at each end of the stroke.
     SilentCrush,
-    /// Raise ceiling to highest adjacent ceiling and stop.
+    /// `raiseToHighest` (line 40): raise to the highest neighbouring ceiling
+    /// and stop.
     RaiseToHighest,
 }
 
-/// A ceiling crusher that oscillates between top and bottom heights,
-/// damaging actors caught in between.
+/// Vanilla `ceiling_t`: an active ceiling mover (`p_ceilng.c`).
 ///
-/// Added to `GameState::active_ceilings` when a crusher linedef is activated.
-/// Ticked each tic by `specials::tick_ceilings`.
-#[derive(Clone, Debug)]
+/// Created by [`crate::ceiling::ev_do_ceiling`], kept in
+/// `GameState::movers.active_ceilings` (vanilla `activeceilings[]`) and moved
+/// one step per tic by [`crate::ceiling::t_move_ceiling`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CeilingMover {
     /// Index into `level.sectors`.
     pub sector_index: usize,
-    /// Original ceiling height (return position).
-    pub top_height: Fixed16_16,
-    /// Lowest point the ceiling descends to (usually 8 units above floor).
-    pub bottom_height: Fixed16_16,
-    /// Movement speed in map units per tic (typically 1 for slow, 2 for fast).
-    pub speed: Fixed16_16,
-    /// Normal (un-slowed) speed, remembered for resume after crush slow-down.
-    pub normal_speed: Fixed16_16,
-    /// Damage per tic when crushing an actor (typically 10).
-    pub crush_damage: i32,
-    /// Current movement direction.
-    pub direction: MoveDirection,
-    /// Some crushers make no sound.
-    pub silent: bool,
-    /// `true` for one-shot crushers that remove themselves when done,
-    /// `false` for perpetual oscillating crushers.
-    pub remove_when_done: bool,
-    /// Tag from the activating linedef (used by line type 57 to stop crushers).
-    pub tag: u16,
-    /// The type of ceiling motion.
+    /// Vanilla `type`: what the ceiling does at each end of its stroke.
     pub ceiling_type: CeilingType,
+    /// Vanilla `topheight`: where a rising ceiling stops.
+    pub top_height: Fixed16_16,
+    /// Vanilla `bottomheight`: where a lowering ceiling stops.
+    pub bottom_height: Fixed16_16,
+    /// Vanilla `speed`. Crushers drop to `CEILSPEED / 8` while crushing and
+    /// go back to `CEILSPEED` at the bottom of their stroke.
+    pub speed: Fixed16_16,
+    /// Vanilla `crush`: a lowering ceiling keeps moving into things that do
+    /// not fit, damaging them, instead of stalling.
+    pub crush: bool,
+    /// The direction the ceiling moves, or will move again once it leaves
+    /// stasis (vanilla `direction`, or `olddirection` while `direction == 0`).
+    pub direction: MoveDirection,
+    /// Vanilla `direction == 0`: stopped by `EV_CeilingCrushStop` (lines 57
+    /// and 74) until a crusher line with the same tag restarts it.
+    pub in_stasis: bool,
+    /// Tag of the ceiling's sector (vanilla `tag`), matched by stop and
+    /// restart lines.
+    pub tag: u16,
 }
 
 /// Defines whether a floor mover applies crushing damage when moving.
@@ -430,7 +438,7 @@ pub struct SectorMovers {
     pub active_doors: Vec<DoorMover>,
     /// Active light specials (ticked by `specials::tick_lights`).
     pub active_lights: Vec<LightSpecial>,
-    /// Active ceiling movers / crushers (ticked by `specials::tick_ceilings`).
+    /// Active ceiling movers / crushers (ticked by `ceiling::tick_ceilings`).
     pub active_ceilings: Vec<CeilingMover>,
     /// Active floor movers / lifts (ticked by `specials::tick_floors`).
     pub active_floors: Vec<FloorMover>,
@@ -444,4 +452,29 @@ pub struct SectorMovers {
     pub scrolling_walls: Vec<ScrollingWall>,
     /// Active conveyor belt sectors (ticked by `specials::tick_conveyors`).
     pub conveyors: Vec<ConveyorBelt>,
+}
+
+impl SectorMovers {
+    /// Vanilla `sec->specialdata != NULL`: whether a door, ceiling, floor,
+    /// lift or platform thinker owns `sector_index`.
+    ///
+    /// A ceiling in stasis or a stopped perpetual platform still owns its
+    /// sector, as in vanilla.
+    #[must_use]
+    pub fn sector_has_mover(&self, sector_index: usize) -> bool {
+        self.active_doors.iter().any(|d| d.sector == sector_index)
+            || self
+                .active_ceilings
+                .iter()
+                .any(|c| c.sector_index == sector_index)
+            || self
+                .active_floors
+                .iter()
+                .any(|f| f.sector_index == sector_index)
+            || self.lifts.iter().any(|l| l.sector_index == sector_index)
+            || self
+                .active_platforms
+                .iter()
+                .any(|p| p.sector_index == sector_index)
+    }
 }

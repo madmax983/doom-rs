@@ -1,5 +1,5 @@
 diff --git a/src/doom/p_tick.c b/src/doom/p_tick.c
-index 5a93b80..df643cf 100644
+index 5a93b80f..7aa00f75 100644
 --- a/src/doom/p_tick.c
 +++ b/src/doom/p_tick.c
 @@ -23,6 +23,12 @@
@@ -15,7 +15,7 @@ index 5a93b80..df643cf 100644
  
  int	leveltime;
  
-@@ -149,5 +155,53 @@ void P_Ticker (void)
+@@ -149,5 +155,90 @@ void P_Ticker (void)
      P_RespawnSpecials ();
  
      // for par times
@@ -66,6 +66,43 @@ index 5a93b80..df643cf 100644
 +                    leveltime);             /* leveltime (post-increment) */
 +                fflush(choco_csv);
 +            }
++        }
++    }
++    // Optional full-actor dump, byte-diffable against doom-rs
++    // `--verify-actors`: one row per mobj in thinker (creation) order.
++    //   tic,ord,sprite,frame,x,y,z,momx,momy,momz,angle,health,tics
++    {
++        static FILE *actors_csv = NULL;
++        static int   actors_open_tried = 0;
++        if (!actors_open_tried)
++        {
++            const char *path = getenv("CHOCO_ACTORS_CSV");
++            actors_open_tried = 1;
++            if (path != NULL)
++            {
++                actors_csv = fopen(path, "w");
++                if (actors_csv != NULL)
++                    fprintf(actors_csv,
++                        "tic,ord,sprite,frame,x,y,z,momx,momy,momz,angle,health,tics\n");
++            }
++        }
++        if (actors_csv != NULL)
++        {
++            thinker_t *th;
++            int ord = 0;
++            for (th = thinkercap.next; th != &thinkercap; th = th->next)
++            {
++                mobj_t *m;
++                if (th->function.acp1 != (actionf_p1) P_MobjThinker)
++                    continue;
++                m = (mobj_t *) th;
++                fprintf(actors_csv, "%d,%d,%s,%d,%d,%d,%d,%d,%d,%d,%u,%d,%d\n",
++                    leveltime - 1, ord++, sprnames[m->sprite],
++                    m->frame & FF_FRAMEMASK, (int)m->x, (int)m->y, (int)m->z,
++                    (int)m->momx, (int)m->momy, (int)m->momz,
++                    (unsigned)m->angle, m->health, m->tics);
++            }
++            fflush(actors_csv);
 +        }
 +    }
 +    // --- end instrumentation ---

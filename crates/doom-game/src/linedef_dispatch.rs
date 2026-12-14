@@ -66,8 +66,8 @@ pub const fn classify_trigger(special: u16) -> Option<TriggerType> {
         | 92 | 93 | 94 | 95 | 96 | 97 | 98 | 105 | 106 | 107 | 120 | 126 => Some(WalkRepeat),
 
         // --- S1: Switch once ---
-        7 | 9 | 11 | 14 | 15 | 18 | 20 | 21 | 23 | 29 | 49 | 51 | 55 | 71 | 101 | 102 | 103
-        | 112 | 113 | 114 | 115 | 116 | 122 | 127 | 131 | 132 | 133 | 135 | 137 | 140 => {
+        7 | 9 | 11 | 14 | 15 | 18 | 20 | 21 | 23 | 29 | 41 | 49 | 51 | 55 | 71 | 101 | 102
+        | 103 | 112 | 113 | 114 | 115 | 116 | 122 | 127 | 131 | 132 | 133 | 135 | 137 | 140 => {
             Some(SwitchOnce)
         }
 
@@ -269,12 +269,15 @@ pub const fn linedef_effect(special: u16) -> Option<LinedefEffect> {
         37 | 84 => Some(FloorLowerAndChange),
 
         // Ceilings
+        // Vanilla line 40 also calls `EV_DoFloor(line, lowerFloorToLowest)`,
+        // but the ceiling it just started owns the sector, so the floor
+        // never moves.
         40 => Some(CeilingRaiseToHighest),
-        43 => Some(CeilingLowerToFloor),
-        44 | 49 | 72 => Some(CeilingLowerTo8AboveFloor),
-        6 | 25 | 73 => Some(CeilingCrushAndRaise),
+        41 | 43 => Some(CeilingLowerToFloor),
+        44 | 72 => Some(CeilingLowerTo8AboveFloor),
+        25 | 49 | 73 => Some(CeilingCrushAndRaise),
         57 | 74 => Some(CeilingCrushStop),
-        77 => Some(CeilingFastCrush),
+        6 | 77 => Some(CeilingFastCrush),
         141 => Some(CeilingSilentCrush),
 
         // Lifts
@@ -342,7 +345,9 @@ pub fn dispatch_linedef(
 
     let executed = dispatch_effect(gs, level, linedef_index, tag, effect, activator);
 
-    if executed {
+    // Vanilla `P_CrossSpecialLine` clears a W1 special whether or not its
+    // effect started anything; switches and gun lines only when it did.
+    if executed || trigger == TriggerType::WalkOnce {
         // For once-triggers, clear the special so it cannot fire again.
         match trigger {
             TriggerType::WalkOnce | TriggerType::SwitchOnce | TriggerType::GunOnce => {
@@ -773,38 +778,20 @@ fn dispatch_floors(
 }
 
 fn dispatch_ceilings(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEffect) -> bool {
+    use crate::ceiling::CeilingAction::{Start, Stop};
+    use crate::state::CeilingType;
     use LinedefEffect::*;
-    match effect {
-        CeilingLowerToFloor => {
-            crate::specials::ev_ceiling_lower_to_floor(gs, level, tag, Fixed16_16::from_int(2));
-            true
-        }
-        CeilingLowerTo8AboveFloor => {
-            crate::specials::ev_ceiling_lower_and_crush(gs, level, tag, Fixed16_16::from_int(2));
-            true
-        }
-        CeilingRaiseToHighest => {
-            crate::specials::ev_ceiling_raise_to_highest(gs, level, tag);
-            true
-        }
-        CeilingCrushAndRaise => {
-            crate::specials::ev_ceiling_crush_and_raise(gs, level, tag, Fixed16_16::from_int(1));
-            true
-        }
-        CeilingCrushStop => {
-            crate::specials::ev_ceiling_crush_stop(gs, tag);
-            true
-        }
-        CeilingFastCrush => {
-            crate::specials::ev_ceiling_crush_raise_fast(gs, level, tag, Fixed16_16::from_int(2));
-            true
-        }
-        CeilingSilentCrush => {
-            crate::specials::ev_ceiling_silent_crush(gs, level, tag);
-            true
-        }
-        _ => false,
-    }
+    let action = match effect {
+        CeilingLowerToFloor => Start(CeilingType::LowerToFloor),
+        CeilingLowerTo8AboveFloor => Start(CeilingType::LowerAndCrush),
+        CeilingRaiseToHighest => Start(CeilingType::RaiseToHighest),
+        CeilingCrushAndRaise => Start(CeilingType::CrushAndRaise),
+        CeilingCrushStop => Stop,
+        CeilingFastCrush => Start(CeilingType::FastCrushAndRaise),
+        CeilingSilentCrush => Start(CeilingType::SilentCrush),
+        _ => return false,
+    };
+    crate::ceiling::do_ceiling_action(gs, level, tag, action)
 }
 
 fn dispatch_lifts(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEffect) -> bool {
@@ -2664,8 +2651,9 @@ mod tests {
     }
 
     #[test]
-    fn effect_type_6_is_ceiling_crush() {
-        assert_eq!(linedef_effect(6), Some(LinedefEffect::CeilingCrushAndRaise));
+    fn effect_type_6_is_fast_ceiling_crush() {
+        // Vanilla line 6 is `fastCrushAndRaise`, like 77.
+        assert_eq!(linedef_effect(6), Some(LinedefEffect::CeilingFastCrush));
     }
 
     #[test]

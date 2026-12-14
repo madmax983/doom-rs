@@ -46,7 +46,10 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 /// Bumped to 7 when the player gained the vanilla `backpack` flag.
 /// Bumped to 8 when the automap's mapped lines (`ML_MAPPED`, which vanilla
 /// saves in each line's flags) were added after the conveyor belts.
-const SAVE_VERSION: u32 = 8;
+/// Bumped to 9 when ceiling movers became vanilla `ceiling_t` (crush flag
+/// and stasis instead of crush damage, normal speed and the silent and
+/// one-shot flags).
+const SAVE_VERSION: u32 = 9;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -692,31 +695,30 @@ fn read_ceiling_type(r: &mut ReadCursor<'_>) -> Result<CeilingType, SaveError> {
 
 fn write_ceiling_mover(w: &mut WriteCursor, c: &CeilingMover) {
     w.write_u32(c.sector_index as u32);
+    write_ceiling_type(w, c.ceiling_type);
     w.write_i32(c.top_height.raw());
     w.write_i32(c.bottom_height.raw());
     w.write_i32(c.speed.raw());
-    w.write_i32(c.normal_speed.raw());
-    w.write_i32(c.crush_damage);
+    w.write_bool(c.crush);
     write_move_direction(w, c.direction);
-    w.write_bool(c.silent);
-    w.write_bool(c.remove_when_done);
+    w.write_bool(c.in_stasis);
     w.write_u16(c.tag);
-    write_ceiling_type(w, c.ceiling_type);
 }
+
+/// Bytes [`write_ceiling_mover`] writes per ceiling.
+const CEILING_MOVER_BYTES: usize = 4 + 1 + 4 + 4 + 4 + 1 + 1 + 1 + 2;
 
 fn read_ceiling_mover(r: &mut ReadCursor<'_>) -> Result<CeilingMover, SaveError> {
     Ok(CeilingMover {
         sector_index: r.read_u32()? as usize,
+        ceiling_type: read_ceiling_type(r)?,
         top_height: Fixed16_16::from_raw(r.read_i32()?),
         bottom_height: Fixed16_16::from_raw(r.read_i32()?),
         speed: Fixed16_16::from_raw(r.read_i32()?),
-        normal_speed: Fixed16_16::from_raw(r.read_i32()?),
-        crush_damage: r.read_i32()?,
+        crush: r.read_bool()?,
         direction: read_move_direction(r)?,
-        silent: r.read_bool()?,
-        remove_when_done: r.read_bool()?,
+        in_stasis: r.read_bool()?,
         tag: r.read_u16()?,
-        ceiling_type: read_ceiling_type(r)?,
     })
 }
 
@@ -1182,7 +1184,7 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
 
     // --- Ceiling movers ---
     let ceiling_count = r.read_u32()? as usize;
-    let max_ceilings = (r.data.len().saturating_sub(r.pos)) / 36;
+    let max_ceilings = (r.data.len().saturating_sub(r.pos)) / CEILING_MOVER_BYTES;
     if ceiling_count > max_ceilings {
         return Err(SaveError::Truncated);
     }
@@ -1944,24 +1946,21 @@ mod tests {
     #[test]
     fn roundtrip_ceiling_movers() {
         let mut gs = test_game_state();
-        gs.movers.active_ceilings.push(CeilingMover {
+        let ceiling = CeilingMover {
             sector_index: 7,
+            ceiling_type: CeilingType::SilentCrush,
             top_height: doom_types::Fixed16_16::from_int(128),
             bottom_height: doom_types::Fixed16_16::from_int(8),
-            speed: doom_types::Fixed16_16::from_int(1),
-            normal_speed: doom_types::Fixed16_16::from_int(1),
-            crush_damage: 10,
+            speed: doom_types::Fixed16_16::from_raw(0x2000),
+            crush: true,
             direction: MoveDirection::Down,
-            silent: false,
-            remove_when_done: false,
+            in_stasis: true,
             tag: 42,
-            ceiling_type: CeilingType::CrushAndRaise,
-        });
+        };
+        gs.movers.active_ceilings.push(ceiling.clone());
         let data = save_game(&gs, &test_level_name(), 2, "ceiling test");
         let loaded = load_game(&data).expect("load must succeed");
-        assert_eq!(loaded.state.movers.active_ceilings.len(), 1);
-        assert_eq!(loaded.state.movers.active_ceilings[0].sector_index, 7);
-        assert_eq!(loaded.state.movers.active_ceilings[0].crush_damage, 10);
+        assert_eq!(loaded.state.movers.active_ceilings, vec![ceiling]);
         assert_eq!(loaded.state.movers.active_ceilings[0].tag, 42);
     }
 

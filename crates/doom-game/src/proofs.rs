@@ -29,7 +29,12 @@
 //! - `plane::t_move_plane` (vanilla `T_MovePlane`) never moves an unblocked
 //!   plane past its destination, reports `pastdest` only when a full step
 //!   would overshoot (so an exact landing arrives one tic later), and an
-//!   unblocked mover arrives after exactly `(h - dest) / speed + 1` steps.
+//!   unblocked mover arrives after exactly `(h - dest) / speed + 1` steps;
+//! - `ceiling` (vanilla `p_ceilng.c`): a crush stop followed by a restart
+//!   gives back the ceiling exactly as it was, a second stop cannot make the
+//!   ceiling forget its direction, and a crusher's speed is always one of
+//!   `CEILSPEED / 8`, `CEILSPEED` or `2 * CEILSPEED` (so it is never 0 and
+//!   a moving crusher always moves).
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -711,6 +716,79 @@ proof fn lemma_div_minus_one(x: int, d: int)
         (x - d) / d + 1 == x / d,
 {
     vstd::arithmetic::div_mod::lemma_div_plus_one(x - d, d);
+}
+
+
+// ---------------------------------------------------------------------------
+// ceiling.rs: stasis and crusher speeds (vanilla p_ceilng.c)
+// ---------------------------------------------------------------------------
+
+/// `CEILSPEED` (`FRACUNIT`).
+pub open spec fn ceilspeed() -> int { 65536 }
+
+/// The parts of `CeilingMover` the stasis lines touch:
+/// `(direction_up, in_stasis)`.
+pub struct CeilingStasis {
+    pub up: bool,
+    pub in_stasis: bool,
+}
+
+/// Models `ceiling::ev_ceiling_crush_stop` for one ceiling with the line's
+/// tag: a moving ceiling enters stasis; one already in stasis is untouched
+/// (vanilla tests `direction != 0`, so `olddirection` is not overwritten).
+pub open spec fn crush_stop(c: CeilingStasis) -> CeilingStasis {
+    CeilingStasis { up: c.up, in_stasis: true }
+}
+
+/// Models `ceiling::activate_in_stasis_ceiling` for one ceiling with the
+/// line's tag.
+pub open spec fn restart(c: CeilingStasis) -> CeilingStasis {
+    CeilingStasis { up: c.up, in_stasis: false }
+}
+
+/// A stop then a restart gives back the moving ceiling unchanged, in the
+/// direction it had; stopping twice is the same as stopping once; and a
+/// restart does nothing to a moving ceiling.
+proof fn lemma_stasis_round_trip(c: CeilingStasis)
+    ensures
+        !c.in_stasis ==> restart(crush_stop(c)) == c,
+        crush_stop(crush_stop(c)) == crush_stop(c),
+        crush_stop(c).up == c.up,
+        !c.in_stasis ==> restart(c) == c,
+{
+}
+
+/// The speeds a crusher can hold: `CEILSPEED / 8`, `CEILSPEED`, or
+/// `2 * CEILSPEED` for `fastCrushAndRaise`.
+pub open spec fn valid_ceiling_speed(speed: int) -> bool {
+    speed == ceilspeed() / 8 || speed == ceilspeed() || speed == 2 * ceilspeed()
+}
+
+/// Models the speed update of `ceiling::t_move_ceiling`: `crushed` slows a
+/// slowing kind to `CEILSPEED / 8`, `pastdest` at the bottom resets the
+/// `CEILSPEED` kinds, and nothing else changes the speed.
+pub open spec fn next_ceiling_speed(speed: int, slows: bool, crushed: bool, bottom: bool) -> int {
+    if crushed && slows {
+        ceilspeed() / 8
+    } else if bottom && slows {
+        ceilspeed()
+    } else {
+        speed
+    }
+}
+
+/// Every speed a ceiling starts with is valid, every update keeps it valid,
+/// and a valid speed is a positive step that never exceeds a 128-unit cell.
+proof fn lemma_ceiling_speed_stays_valid(speed: int, slows: bool, crushed: bool, bottom: bool)
+    requires
+        valid_ceiling_speed(speed),
+    ensures
+        valid_ceiling_speed(ceilspeed()),
+        valid_ceiling_speed(2 * ceilspeed()),
+        valid_ceiling_speed(next_ceiling_speed(speed, slows, crushed, bottom)),
+        speed > 0,
+        ceilspeed() / 8 == 8192,
+{
 }
 
 } // verus!

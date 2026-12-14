@@ -427,7 +427,7 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
         // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
         if let Some(lv) = level.as_deref_mut() {
             crate::specials::tick_doors(gs, lv);
-            crate::specials::tick_ceilings(gs, lv);
+            crate::ceiling::tick_ceilings(gs, lv);
             crate::specials::tick_floors(gs, lv);
             crate::specials::tick_lifts(gs, lv);
             crate::specials::tick_platforms(gs, lv);
@@ -469,7 +469,7 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
         //      RNG-neutral; kept after the actor passes as before.
         if let Some(lv) = level.as_deref_mut() {
             crate::specials::tick_doors(gs, lv);
-            crate::specials::tick_ceilings(gs, lv);
+            crate::ceiling::tick_ceilings(gs, lv);
             crate::specials::tick_floors(gs, lv);
             crate::specials::tick_lifts(gs, lv);
             crate::specials::tick_platforms(gs, lv);

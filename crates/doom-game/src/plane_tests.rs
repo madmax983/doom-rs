@@ -9,15 +9,15 @@ use crate::state::{PerpetualPlatform, PlatformStatus};
 use doom_types::Bam;
 use doom_types::sfx::SfxId;
 
-const LIFT: usize = 1;
+pub const LIFT: usize = 1;
 
-fn fx(v: i32) -> Fixed16_16 {
+pub fn fx(v: i32) -> Fixed16_16 {
     Fixed16_16::from_int(v)
 }
 
 /// [`make_lift_bsp_level`] plus a `GameState` whose thing blockmap matches it,
 /// so allocated things are linked where `P_ChangeSector` looks for them.
-fn setup(right_floor: i16, left_floor: i16) -> (GameState, Level) {
+pub fn setup(right_floor: i16, left_floor: i16) -> (GameState, Level) {
     let level = make_lift_bsp_level(right_floor, left_floor);
     let mut gs = GameState::new("TEST");
     let bm = &level.blockmap;
@@ -26,7 +26,7 @@ fn setup(right_floor: i16, left_floor: i16) -> (GameState, Level) {
     (gs, level)
 }
 
-fn sector_sounds(gs: &GameState) -> Vec<SfxId> {
+pub fn sector_sounds(gs: &GameState) -> Vec<SfxId> {
     gs.sound
         .sound_queue
         .iter()
@@ -206,7 +206,7 @@ fn make_lift_bsp_level(right_floor: i16, left_floor: i16) -> doom_map::Level {
     }
 }
 
-fn add_thing(gs: &mut GameState, x: i32, y: i32, z: i32) -> MobjHandle {
+pub fn add_thing(gs: &mut GameState, x: i32, y: i32, z: i32) -> MobjHandle {
     let mut mo = Mobj::new(
         MobjKind::Imp,
         Fixed16_16::from_int(x),
@@ -223,7 +223,7 @@ fn add_thing(gs: &mut GameState, x: i32, y: i32, z: i32) -> MobjHandle {
 
 /// Turn a live actor into a resting corpse (vanilla `P_KillMobj`: height >> 2,
 /// health <= 0).
-fn make_corpse(gs: &mut GameState, handle: MobjHandle) {
+pub fn make_corpse(gs: &mut GameState, handle: MobjHandle) {
     let mo = gs.mobjslab.get_mut(handle).unwrap();
     mo.health = -60;
     mo.height = Fixed16_16(mo.height.raw() >> 2); // 56 -> 14

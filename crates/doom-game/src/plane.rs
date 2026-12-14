@@ -343,4 +343,4 @@ pub fn t_move_plane(
 
 #[cfg(test)]
 #[path = "plane_tests.rs"]
-mod tests;
+pub(crate) mod tests;
