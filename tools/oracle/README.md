@@ -87,6 +87,23 @@ Header: `i,rndindex,px,py,pz,angle,health,kills,items,secrets,leveltime`
 - **`kills/items/secrets`** = `players[consoleplayer].killcount/itemcount/secretcount`.
 - **`leveltime`** = the global `leveltime`, post-increment.
 
+### Actor dump (`CHOCO_ACTORS_CSV`)
+
+Set `CHOCO_ACTORS_CSV=<path>` as well to get one row per mobj per tic, in
+thinker order, in the same layout as `doom-app --verify-actors`:
+`tic,ord,sprite,frame,x,y,z,momx,momy,momz,angle,health,tics`.
+
+### Crusher map (`crusher_map.py`)
+
+`python3 -I crusher_map.py ../../test-wads/doom1.wad /tmp/crush` (needs
+`zdbsp`, `sudo apt-get install zdbsp`) writes `crush.wad`, the shareware IWAD
+with E1M1 replaced by a crusher test map, and `crush.lmp`, a demo that walks
+over every crusher, stop and restart line and then stands under a crusher
+until it dies. Run it with `./run.sh /tmp/crush/crush out.csv /tmp/crush/crush.wad`
+and `doom-app --iwad /tmp/crush/crush.wad --verify-demo /tmp/crush/crush.lmp
+--verify-log ours.csv --verify-actors ours-actors.csv`. See ADR 0013 for the
+known blood-spray differences.
+
 ## Diffing
 
 `diff_csv.py <choco.csv> <doomrs.csv>` — first significant divergence (ignores
@@ -135,6 +152,7 @@ the first divergence overall is `rndindex` at 1920, first geometry is `pz` at 19
 
 - `oracle-instrumentation.patch` — the standalone instrumentation diff.
 - `build.sh`, `run.sh` — reproduction scripts.
+- `crusher_map.py` — crusher test map + demo builder (ADR 0013).
 - `diff_csv.py`, `perfield.py` — analysis.
 - `README.md` — this file.
 

@@ -74,7 +74,7 @@ fn two_sector_level(outer: (i32, i32), mover: (i32, i32)) -> Level {
 /// Every mover thinker, in `tick_world` order.
 fn tick_movers(gs: &mut GameState, level: &mut Level) {
     specials::tick_doors(gs, level);
-    specials::tick_ceilings(gs, level);
+    crate::ceiling::tick_ceilings(gs, level);
     specials::tick_floors(gs, level);
     specials::tick_lifts(gs, level);
     specials::tick_platforms(gs, level);
@@ -264,7 +264,7 @@ fn stairs_grind_like_floors() {
 fn lowering_ceiling_grinds_and_stops_silently() {
     let mut level = two_sector_level((0, 128), (0, 64));
     let mut gs = GameState::new("TEST");
-    specials::ev_ceiling_lower_to_floor(&mut gs, &level, TAG, Fixed16_16::from_int(1));
+    crate::ceiling::ev_do_ceiling(&mut gs, &level, TAG, CeilingType::LowerToFloor);
     let (events, last) = run(&mut gs, &mut level, 200);
 
     assert_eq!(level.sectors[MOVER].ceil_height, Fixed16_16::ZERO);
@@ -277,7 +277,7 @@ fn lowering_ceiling_grinds_and_stops_silently() {
 fn crusher_grinds_both_ways_without_pstop() {
     let mut level = two_sector_level((0, 128), (0, 32));
     let mut gs = GameState::new("TEST");
-    specials::ev_ceiling_crush_and_raise(&mut gs, &level, TAG, Fixed16_16::from_int(1));
+    crate::ceiling::ev_do_ceiling(&mut gs, &level, TAG, CeilingType::CrushAndRaise);
     let (events, _) = run(&mut gs, &mut level, 120);
 
     let expected: Vec<u32> = (0..120).filter(|t| t % 8 == 0).collect();
@@ -289,7 +289,7 @@ fn crusher_grinds_both_ways_without_pstop() {
 fn silent_crusher_only_plays_pstop_at_each_end() {
     let mut level = two_sector_level((0, 128), (0, 32));
     let mut gs = GameState::new("TEST");
-    specials::ev_ceiling_silent_crush(&mut gs, &level, TAG);
+    crate::ceiling::ev_do_ceiling(&mut gs, &level, TAG, CeilingType::SilentCrush);
     assert_eq!(
         gs.movers.active_ceilings[0].speed,
         Fixed16_16::from_int(1),
