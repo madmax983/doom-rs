@@ -131,10 +131,41 @@ the first divergence overall is `rndindex` at 1920, first geometry is `pz` at 19
   lift/platform rides — ~60 of 2134 tics, in bursts (first at tic 735), fully
   self-correcting (final rows byte-identical). This is the known-accepted residual.
 
+## Renderer oracle (frame dumps)
+
+`renderer-dump.patch` (applied by `build.sh` after the demo-sync patch) makes
+the oracle dump frames and renderer state, each behind an environment
+variable so the CSV oracle is unchanged without them:
+
+| Variable | Output |
+|----------|--------|
+| `CHOCO_SHOT_DIR=dir` | `dir/shot_NNNNN.raw` (320x200 palette indices) after `R_RenderPlayerView`, every `CHOCO_SHOT_EVERY` tics (default 35) |
+| `CHOCO_VIS=1` | one `vis` line per drawn vissprite (lump, scale, x range, gz) on stderr |
+| `CHOCO_PSP=1` | weapon and flash psprite state, tics, `extralight`, sx, sy per tic |
+| `CHOCO_SEC=1` | a per-tic checksum of sector heights and lights (`CHOCO_SECDUMP=tic` dumps them) |
+| `CHOCO_SEG=tic` | `R_StoreWallRange` parameters for every seg drawn that tic (`CHOCO_COL=x` adds one column's) |
+
+`doom-app --capture out.raw --capture-frames N --capture-dir dir` writes the
+same `shot_NNNNN.raw` files from doom-rs. `render_diff.sh` runs both on a
+shareware demo and compares every frame's 3D view with `cmp_frames.py`:
+
+```
+bash tools/oracle/render_diff.sh 3 E1M7 /tmp/render3   # 1 = E1M5, 2 = E1M3
+```
+
+A frame can only match when the game state matches, so compare the `vis`
+and `sec` lines first when a frame differs (see ADR 0014). Results on the
+fixed-point renderer (2026-12-14): DEMO1 3,130 of 5,025 frames identical,
+DEMO2 3,025 of 3,835, DEMO3 1,648 of 2,133. Every differing frame traced so
+far comes from a game-state difference or a read past the end of a sprite
+lump (doom-rs reads zeros, vanilla reads whatever memory follows).
+
 ## Files in this dir (committed)
 
 - `oracle-instrumentation.patch` — the standalone instrumentation diff.
+- `renderer-dump.patch` — frame and renderer-state dumps (on top of the above).
 - `build.sh`, `run.sh` — reproduction scripts.
+- `render_diff.sh`, `cmp_frames.py` — the renderer frame comparison.
 - `diff_csv.py`, `perfield.py` — analysis.
 - `README.md` — this file.
 

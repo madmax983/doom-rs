@@ -17,6 +17,9 @@ use doom_types::{TicCmd, bt};
 
 /// Normal fully-raised (resting) psprite Y offset.
 ///
+/// `FRACUNIT`.
+const FRACUNIT: i32 = 1 << 16;
+
 /// Vanilla `WEAPONTOP = 32*FRACUNIT` (`p_pspr.c`): the weapon rests 32 units
 /// down, not at 0.  This is load-bearing for demo sync — the raise/lower
 /// animations travel `WEAPON_BOTTOM - WEAPON_TOP = 96` units at 6 units/tic
@@ -88,10 +91,9 @@ pub(crate) fn set_psprite_state(
 
         // Vanilla `P_SetPsprite`: a state with a non-zero `misc1` places the
         // psprite at `(misc1, misc2)` ("coordinate set"). No vanilla state
-        // does; `DeHackEd` `Unknown 1`/`Unknown 2` can. `sx` is kept in whole
-        // pixels and `sy` in 16.16 fixed point.
+        // does; `DeHackEd` `Unknown 1`/`Unknown 2` can. Both are 16.16.
         if entry.misc1 != 0 {
-            gs.player.psprites[slot].sx = entry.misc1;
+            gs.player.psprites[slot].sx = entry.misc1 << 16;
             gs.player.psprites[slot].sy = entry.misc2 << 16;
         }
 
@@ -114,7 +116,6 @@ fn bring_up_weapon(player: &mut PlayerState) {
     let weapon = player.pending_weapon.take().unwrap_or(player.weapon);
     let up = weapon_info(weapon).upstate;
     player.weapon = weapon;
-    player.psprites[psprite_slots::WEAPON].sx = 0;
     // Vanilla `P_BringUpWeapon` sets sy = WEAPONBOTTOM and then immediately runs
     // the up-state's action (A_Raise) via `P_SetPsprite`, which decrements sy by
     // one RAISESPEED step on this very tic.  `init_psprite_state` does not run
@@ -132,6 +133,14 @@ fn bring_up_weapon(player: &mut PlayerState) {
         WEAPON_BOTTOM
     };
     init_psprite_state(player, psprite_slots::WEAPON, up);
+}
+
+/// Vanilla `P_DropWeapon` (`p_pspr.c`), called from `P_KillMobj` when the
+/// player dies: the weapon psprite jumps straight to its lowering state,
+/// cutting short any firing frame. No level is needed: the vanilla down
+/// states only run `A_Lower`.
+pub(crate) fn drop_weapon(gs: &mut GameState) {
+    begin_lower_weapon(gs, TicCmd::default(), None);
 }
 
 fn begin_lower_weapon(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
@@ -282,19 +291,19 @@ fn a_weapon_ready(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
 /// psp->sy = WEAPONTOP + FixedMul(player->bob, finesine[angle]);
 /// ```
 ///
-/// Only `sy` is load-bearing for demo sync: the resting `sy` (WEAPONTOP plus a
+/// `sy` is load-bearing for demo sync: the resting `sy` (WEAPONTOP plus a
 /// fractional bob offset) is frozen through the fire states and carried into
 /// the next lower/raise, where it sets the exact tic the weapon reaches the
-/// bottom/top — and thus the tic the next shot fires. `sx` is horizontal-only
-/// cosmetic sway; the renderer applies its own horizontal bob and reads `sx` in
-/// integer-pixel units, so it is left untouched here to avoid disturbing the
-/// view calibration (it has no playsim effect).
+/// bottom/top, and thus the tic the next shot fires. `sx` only moves the
+/// weapon sprite sideways (`R_DrawPSprite`).
 fn a_weapon_ready_bob(gs: &mut GameState) {
     let bob = gs.player.bob;
     // angle = (128 * leveltime) & FINEMASK — a raw fine-angle index (0..8191).
     let angle = 128u32.wrapping_mul(gs.stats.level_time) & FINEMASK;
     // sy uses finesine[angle & (FINEANGLES/2-1)] (always the positive half, so
     // the weapon only ever sways *down* from WEAPONTOP).
+    let sx_off = crate::geom::fixed_mul(bob, crate::geom::fine_cosine(angle << FINE_TO_BAM_SHIFT));
+    gs.player.psprites[psprite_slots::WEAPON].sx = FRACUNIT + sx_off;
     let sy_angle = angle & (FINEMASK >> 1);
     let sy_off = crate::geom::fixed_mul(bob, crate::geom::fine_sine(sy_angle << FINE_TO_BAM_SHIFT));
     gs.player.psprites[psprite_slots::WEAPON].sy = WEAPON_TOP + sy_off;
@@ -332,10 +341,13 @@ fn a_lower(gs: &mut GameState) {
     if weapon.sy < WEAPON_BOTTOM {
         return;
     }
-    // Vanilla `A_Lower`: a dead player keeps the weapon off screen.
-    if gs.player.health() == 0 {
-        gs.player.psprites[psprite_slots::WEAPON].state = StateNum::NULL;
-        gs.player.psprites[psprite_slots::WEAPON].tics = 0;
+    // Vanilla `A_Lower`: a dead player (`PST_DEAD`, which `P_KillMobj` sets
+    // whenever health reaches 0) keeps the weapon parked at the bottom,
+    // still in its lowering state, so it is never brought back up. The
+    // following `!player->health` branch (`S_NULL`) is unreachable for the
+    // same reason and is not ported.
+    if gs.player.is_dead() {
+        gs.player.psprites[psprite_slots::WEAPON].sy = WEAPON_BOTTOM;
         return;
     }
     // Vanilla `P_BringUpWeapon`: `if (player->pendingweapon == wp_chainsaw)
@@ -582,10 +594,17 @@ pub fn tick_psprites(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     if gs.player.psprites[psprite_slots::WEAPON].state == StateNum::NULL && !gs.player.is_dead() {
         setup_psprites(&mut gs.player);
     }
-    apply_pending_weapon_change(gs, cmd);
-    tick_psprite_slot(gs, psprite_slots::FLASH, cmd, level);
+    if !gs.player.is_dead() {
+        apply_pending_weapon_change(gs, cmd);
+    }
+    // Vanilla order: `ps_weapon` (0) before `ps_flash` (1), so a flash the
+    // weapon state starts this tic is already one tic shorter when drawn.
     tick_psprite_slot(gs, psprite_slots::WEAPON, cmd, level);
-    gs.player.attack_down = cmd.buttons & bt::BT_ATTACK != 0;
+    tick_psprite_slot(gs, psprite_slots::FLASH, cmd, level);
+    // A dead player's weapon only lowers, so the trigger is never read.
+    if !gs.player.is_dead() {
+        gs.player.attack_down = cmd.buttons & bt::BT_ATTACK != 0;
+    }
     // End of vanilla `P_MovePsprites`: the flash is drawn where the weapon is.
     let weapon = gs.player.psprites[psprite_slots::WEAPON];
     gs.player.psprites[psprite_slots::FLASH].sx = weapon.sx;
@@ -884,16 +903,20 @@ mod tests {
     }
 
     #[test]
-    fn lowering_a_dead_players_weapon_clears_it() {
+    fn lowering_a_dead_players_weapon_parks_it_at_the_bottom() {
         let mut gs = make_game_state();
         ready_player_psprites(&mut gs);
         gs.player.apply_damage(1000);
-        gs.player.psprites[psprite_slots::WEAPON].sy = WEAPON_BOTTOM;
-        a_lower(&mut gs);
-        assert_eq!(
-            gs.player.psprites[psprite_slots::WEAPON].state,
-            StateNum::NULL
-        );
+        drop_weapon(&mut gs);
+        let lowering = gs.player.psprites[psprite_slots::WEAPON].state;
+        assert_eq!(lowering, weapon_info(WeaponType::Pistol).downstate);
+        for _ in 0..40 {
+            a_lower(&mut gs);
+        }
+        let weapon = gs.player.psprites[psprite_slots::WEAPON];
+        // Vanilla `A_Lower` under `PST_DEAD`: no S_NULL and no raise.
+        assert_eq!(weapon.state, lowering);
+        assert_eq!(weapon.sy, WEAPON_BOTTOM);
         assert_eq!(gs.player.weapon, WeaponType::Pistol);
     }
 
@@ -1147,6 +1170,13 @@ mod tests {
             gs.player.psprites[psprite_slots::FLASH].state,
             crate::mobj::StateNum(ids::S_PISTOLFLASH),
             "A_FirePistol should start the muzzle-flash psprite"
+        );
+        // P_MovePsprites ticks ps_weapon before ps_flash, so the flash the
+        // weapon just started has already lost a tic this frame.
+        let flash_tics = crate::tables::states()[ids::S_PISTOLFLASH as usize].tics;
+        assert_eq!(
+            gs.player.psprites[psprite_slots::FLASH].tics,
+            i32::from(flash_tics) - 1
         );
     }
 

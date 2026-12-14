@@ -74,9 +74,10 @@ pub struct PspriteState {
     pub state: StateNum,
     /// Tics remaining in the current state (0 = advance next tic).
     pub tics: i32,
-    /// Horizontal screen offset in pixels.
+    /// Horizontal screen position (`sx`, 16.16; 1.0 at rest, swayed by
+    /// `A_WeaponReady`).
     pub sx: i32,
-    /// Vertical screen offset in pixels.
+    /// Vertical screen position (`sy`, 16.16; `WEAPONTOP` when raised).
     pub sy: i32,
 }
 

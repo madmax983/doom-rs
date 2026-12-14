@@ -15,10 +15,13 @@ pub mod angle;
 pub mod bbox;
 pub mod compat;
 mod finesine_table;
+mod finetangent_table;
 pub mod fixed;
 pub mod limits;
 pub mod primitives;
+mod tantoangle_table;
 pub mod ticcmd;
+pub mod trig;
 pub mod vec2;
 pub mod view_size;
 

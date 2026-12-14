@@ -214,6 +214,19 @@ impl core::fmt::Debug for ColormapCache {
     }
 }
 
+/// The identity colormap: `colormap[i] == i` for all i.
+///
+/// Used when no light diminishment is applied (full-bright sectors).
+pub const IDENTITY_COLORMAP: [u8; 256] = {
+    let mut c = [0u8; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        c[i] = i as u8;
+        i += 1;
+    }
+    c
+};
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -221,6 +234,13 @@ impl core::fmt::Debug for ColormapCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_colormap_is_identity() {
+        for (i, &v) in IDENTITY_COLORMAP.iter().enumerate() {
+            assert_eq!(v, i as u8);
+        }
+    }
     use doom_types::CompatibilityProfile;
 
     #[test]

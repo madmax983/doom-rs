@@ -1,5 +1,5 @@
 //! Vanilla `tantoangle[SLOPERANGE+1]` arctangent lookup table (tables.c),
-//! used by [`super::geom::r_point_to_angle2`] for bit-exact wall-slide angles.
+//! used by `R_PointToAngle` and `R_PointToDist` (game geometry and the renderer).
 
 /// Vanilla `tantoangle[SLOPERANGE+1]` arctangent LUT (tables.c).
 pub static TANTOANGLE: [u32; 2049] = [

@@ -39,25 +39,21 @@ use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
 use doom_game::FaceState;
-use doom_game::STATES;
 use doom_game::dehacked::DehPatch;
 use doom_game::{
     AmKey, AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen,
     init_conveyors, init_scrolling_walls, init_sector_lights, spawn_level_things,
 };
 use doom_map::Level;
-use doom_renderer::IDENTITY_COLORMAP;
+use doom_renderer::view::{PlayerSprite, Scene, ThingSprite, ViewRenderer, Viewer};
 use doom_renderer::{
-    ActorRenderInfo, AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
-    IntermissionRenderer, PaletteFlash, PaletteLut, PatchCache, RenderOut, SpriteCache, SpriteClip,
-    TextureCache, WadFont, WeaponAnimState, WeaponTransition, draw_automap, draw_automap_title,
-    draw_finale, draw_intermission, draw_intermission_wad, draw_menu_message, draw_menu_wad,
-    draw_status_bar_wad, draw_title_screen_wad, draw_weapon_in_view, render_actors_in_view,
-    render_flag_from_state, render_level_in_view,
+    AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
+    IntermissionRenderer, PaletteFlash, PaletteLut, PatchCache, SpriteCache, TextureCache, WadFont,
+    draw_automap, draw_automap_title, draw_finale, draw_intermission, draw_intermission_wad,
+    draw_menu_message, draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad,
 };
 use doom_tui::{DoomApp, DoomEventLoop, RendererMode, TicInput};
-use doom_types::weapons::WeaponType;
-use doom_types::{Bam, CompatibilityProfile, Detail, Fixed16_16, ViewWindow};
+use doom_types::{Bam, CompatibilityProfile, Detail, ViewWindow};
 use doom_wad::WadFile;
 use doom_wad::WadStack;
 
@@ -220,6 +216,12 @@ struct Args {
     /// Number of game tics to advance before capturing (default: 1).
     #[arg(long, default_value = "1")]
     capture_frames: u32,
+
+    /// With --capture, also write every rendered frame to this directory as
+    /// `shot_NNNNN.raw` (64,000 palette indices, N = game tics run), the
+    /// layout the Chocolate renderer oracle dumps (see tools/oracle).
+    #[arg(long)]
+    capture_dir: Option<std::path::PathBuf>,
 
     /// Write a plain-text debug event log to this file while playing.
     /// Each line is prefixed with the game tic number.
@@ -395,6 +397,11 @@ pub(crate) struct DoomGame {
     /// `Option` only so `render` can take it out while `self` is borrowed;
     /// it is always `Some` between frames.
     view_fb: Option<Framebuffer>,
+    /// The vanilla 3D view renderer (`R_RenderPlayerView`), kept across
+    /// frames for its view-size tables and scratch buffers.
+    view_renderer: ViewRenderer,
+    /// Scratch list of the things handed to the view each frame.
+    view_things: Vec<ThingSprite>,
     /// WAD-based HU font (STCFN patches). `None` until WAD is attached.
     wad_font: Option<WadFont>,
     /// WAD stack for patch lookups and stacked map loads.
@@ -418,8 +425,6 @@ pub(crate) struct DoomGame {
     intermission_renderer: Option<IntermissionRenderer>,
     /// Previous tic's held attack/use mask for transition skip edge detection.
     transition_buttons_down: u8,
-    /// First-person weapon bob/raise/flash controller.
-    weapon_anim: WeaponAnimState,
     /// Cogmind-mode rendering state (tile grid + visibility cache).
     cogmind_state: cogmind::CogmindState,
     /// The Ultimate Doom shows `CREDIT` after episode 1 instead of `HELP2`.
@@ -476,10 +481,23 @@ const fn finale_mission_for(mission: iwad::GameMission) -> doom_game::finale::Fi
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(crate) enum WeaponMotion {
-    Preserve,
-    Reset,
+/// The player's `fixedcolormap` (`P_PlayerThink`): the inverse map while
+/// invulnerable and row 1 with light amplification, each blinking off
+/// during its last 4 seconds (on only while the counter has bit 3 set).
+fn fixed_colormap<'c>(
+    player: &doom_game::player::PlayerState,
+    cache: Option<&'c ColormapCache>,
+    compat: CompatibilityProfile,
+) -> Option<&'c [u8; 256]> {
+    use doom_game::player::powers::{PW_INFRARED, PW_INVULNERABILITY};
+    let lit = |tics: u32| tics > 4 * 32 || tics & 8 != 0;
+    let cache = cache?;
+    let invulnerability = player.powers[PW_INVULNERABILITY];
+    if invulnerability != 0 {
+        return lit(invulnerability).then(|| cache.invulnerability_row(compat));
+    }
+    let infrared = player.powers[PW_INFRARED];
+    (infrared != 0 && lit(infrared)).then(|| cache.get(1))
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -602,7 +620,8 @@ impl DoomGame {
             phase_controller,
             intermission_renderer: None,
             transition_buttons_down: 0,
-            weapon_anim: WeaponAnimState::new(),
+            view_renderer: ViewRenderer::new(),
+            view_things: Vec::new(),
             cogmind_state: cogmind::CogmindState::new(),
             finale_ultimate: false,
             quit_countdown: None,
@@ -610,7 +629,7 @@ impl DoomGame {
             hud_message_forced: false,
         };
 
-        game.reset_weapon_anim();
+        game.ensure_player_psprites_initialized();
 
         if game.title_screen.is_none() {
             game.start_level_music();
@@ -621,11 +640,9 @@ impl DoomGame {
         game
     }
 
+    #[cfg(test)]
     fn current_fixed_colormap(&self) -> Option<&[u8; 256]> {
-        let is_invulnerable =
-            self.gs.player.powers[doom_game::player::powers::PW_INVULNERABILITY] > 0;
-        let cache = self.colormap_cache.as_ref()?;
-        is_invulnerable.then_some(cache.invulnerability_row(self.compat))
+        fixed_colormap(&self.gs.player, self.colormap_cache.as_ref(), self.compat)
     }
 
     fn start_music_lump(&self, lump_name: &str) -> bool {
@@ -1132,23 +1149,8 @@ impl DoomGame {
         self.prev_health = self.gs.player.health();
         self.phase_controller.clear_load_request();
         self.intermission_renderer = None;
-        self.reset_weapon_anim();
-        self.start_level_music();
-    }
-
-    fn reset_weapon_anim(&mut self) {
-        self.weapon_anim = WeaponAnimState::new();
         self.ensure_player_psprites_initialized();
-        self.sync_weapon_anim_from_player_psprites(WeaponMotion::Reset);
-    }
-
-    fn player_weapon_anim_speed(&self) -> i32 {
-        let Some(mo) = self.gs.mobjslab.get(self.gs.player.handle) else {
-            return 0;
-        };
-        let momx = i64::from(mo.momx.0);
-        let momy = i64::from(mo.momy.0);
-        ((momx * momx + momy * momy) as f64).sqrt() as i32
+        self.start_level_music();
     }
 
     fn ensure_player_psprites_initialized(&mut self) {
@@ -1161,59 +1163,24 @@ impl DoomGame {
         }
     }
 
-    fn sync_weapon_anim_from_player_psprites(&mut self, motion: WeaponMotion) {
-        use doom_game::player::psprite_slots;
-
-        let weapon_psprite = self.gs.player.psprites[psprite_slots::WEAPON];
-        let flash_psprite = self.gs.player.psprites[psprite_slots::FLASH];
-        let previous_offset =
-            (motion == WeaponMotion::Preserve).then_some(self.weapon_anim.raise_offset);
-
-        self.weapon_anim.current.sx = weapon_psprite.sx;
-        self.weapon_anim.current.sprite_name =
-            psprite_patch_name(weapon_psprite.state).unwrap_or(*b"PISGA0\0\0");
-        self.weapon_anim.current.flash_active = flash_psprite.state != doom_game::StateNum::NULL;
-        self.weapon_anim.current.flash_sprite =
-            psprite_patch_name(flash_psprite.state).unwrap_or([0; 8]);
-        self.weapon_anim.current.flash_tics = flash_psprite.tics.max(0) as u32;
-        self.weapon_anim.current.full_bright = self.weapon_anim.current.flash_active
-            || psprite_state_is_fullbright(weapon_psprite.state);
-        // Gameplay psprite `sy` rests at `WEAPON_TOP` (vanilla `WEAPONTOP`, now
-        // stored in 16.16 fixed point), but the renderer's `raise_offset`
-        // baseline is 0 = fully raised, in integer pixels.  Subtract the
-        // gameplay resting offset and shift down from fixed point to pixels so a
-        // rested weapon draws at the same on-screen position as before
-        // (raise_offset 0), preserving the existing view calibration.
-        let raise_offset = (weapon_psprite.sy - doom_game::weapons::WEAPON_TOP) >> 16;
-        self.weapon_anim.raise_offset = raise_offset;
-
-        let transition = psprite_transition(self.gs.player.weapon, weapon_psprite.state);
-
-        if transition != WeaponTransition::None {
-            self.weapon_anim.current.transition = transition;
-        } else if let Some(previous_offset) = previous_offset {
-            if raise_offset < previous_offset {
-                self.weapon_anim.current.transition = WeaponTransition::Raising;
-            } else if raise_offset > previous_offset {
-                self.weapon_anim.current.transition = WeaponTransition::Lowering;
-            } else {
-                self.weapon_anim.current.transition = WeaponTransition::None;
-            }
-        } else {
-            self.weapon_anim.current.transition = WeaponTransition::None;
-        }
-    }
-
-    fn tick_weapon_anim(&mut self) {
-        self.ensure_player_psprites_initialized();
-        if self.gs.player.is_dead() {
-            self.weapon_anim.bob.reset();
-            self.sync_weapon_anim_from_player_psprites(WeaponMotion::Reset);
-            return;
-        }
-
-        self.weapon_anim.bob.tick(self.player_weapon_anim_speed());
-        self.sync_weapon_anim_from_player_psprites(WeaponMotion::Preserve);
+    /// The player's active psprites (`ps_weapon`, then `ps_flash`) with the
+    /// sprite and frame of their states, for `R_DrawPlayerSprites`.
+    fn player_sprites(&self) -> Vec<PlayerSprite> {
+        self.gs
+            .player
+            .psprites
+            .iter()
+            .filter(|psp| psp.state != doom_game::StateNum::NULL)
+            .filter_map(|psp| {
+                let state = doom_game::tables::states().get(psp.state.0 as usize)?;
+                Some(PlayerSprite {
+                    sprite: state.sprite,
+                    frame: state.frame,
+                    sx: psp.sx,
+                    sy: psp.sy,
+                })
+            })
+            .collect()
     }
 
     const fn transition_input_pressed(&mut self, input: &TicInput) -> bool {
@@ -1759,7 +1726,7 @@ impl DoomApp for DoomGame {
                         self.console.print(format!("Load failed: {e}"));
                         self.hud_messages.push(format!("Load failed: {e}"), 105);
                     } else {
-                        self.reset_weapon_anim();
+                        self.ensure_player_psprites_initialized();
                         self.console.print("Game loaded.".to_string());
                         self.hud_messages.push("Game loaded.".to_string(), 105);
                         self.start_level_music();
@@ -1786,7 +1753,7 @@ impl DoomApp for DoomGame {
 
         if !paused {
             self.gs.tick(cmd, Some(&mut self.level));
-            self.tick_weapon_anim();
+            self.ensure_player_psprites_initialized();
             self.phase_controller.tick(&mut self.gs);
         }
         self.show_player_message();
@@ -1953,9 +1920,9 @@ impl DoomApp for DoomGame {
         }
         let mut view_fb = self.view_fb.take().unwrap_or_default();
 
-        let palette = PaletteLut::grayscale();
         let colormap_cache = self.colormap_cache.as_ref();
-        let fixed_colormap = self.current_fixed_colormap();
+        let fixed_colormap =
+            fixed_colormap(&self.gs.player, self.colormap_cache.as_ref(), self.compat);
 
         let mut frame_mapped = Vec::new();
         if self.automap.active {
@@ -1972,116 +1939,62 @@ impl DoomApp for DoomGame {
                 draw_automap_title(fb, font, self.level_title());
             }
         } else {
-            // Draw the first-person 3D view.
-            // We pass a grayscale palette; render_level currently ignores it
-            // (wall colors are derived from light levels only).
-            let render_out = render_level_in_view(
-                &self.level,
-                px,
-                py,
-                angle,
-                self.gs.player.viewz,
-                &mut view_fb,
-                &palette,
-                self.flat_cache.as_ref(),
-                self.tex_cache.as_ref(),
-                colormap_cache,
-                None,
-                false,
-                fixed_colormap,
-                self.gs.player.extra_light,
-                &view,
-            );
-
-            let RenderOut {
-                z_buf,
-                clip_top,
-                clip_bot,
-                clip_top_depth,
-                clip_bot_depth,
-                clip_top_history,
-                clip_bot_history,
-                masked_columns,
-                mapped_lines,
-            } = render_out;
-            frame_mapped = mapped_lines;
-
-            // Project live mobj positions as state-driven billboard sprites.
-            // Uses ActorRenderInfo so animations play correctly.
-            if let Some(ref cache) = self.sprite_cache {
-                let player_handle = self.gs.player.handle;
-                let actors_iter = self
-                    .gs
+            // Draw the first-person 3D view (`R_RenderPlayerView`).
+            let (vx, vy) = self
+                .gs
+                .mobjslab
+                .get(handle)
+                .map_or((px << 16, py << 16), |mo| (mo.x.raw(), mo.y.raw()));
+            self.view_things.clear();
+            // Vanilla never links MF_NOSECTOR things into a sector's thing
+            // list, so they are never drawn (the Icon of Sin's shooter and
+            // spawn spots). S_NULL (SPR_NONE) has nothing to draw.
+            self.view_things.extend(
+                self.gs
                     .mobjslab
                     .iter_handles()
-                    .filter(|&h| h != player_handle)
                     .filter_map(|h| self.gs.mobjslab.get(h))
-                    // Vanilla never links MF_NOSECTOR things into a sector's
-                    // thing list, so they are never drawn (the Icon of Sin's
-                    // shooter and spawn spots).
                     .filter(|mo| mo.flags & doom_game::mobj::flags::MF_NOSECTOR == 0)
                     .filter_map(|mo| {
-                        let state_entry = doom_game::tables::states().get(mo.state.0 as usize);
-                        let (sprite, frame) = state_entry
-                            .map_or((doom_game::states::sprite_names::SPR_NONE, 0), |s| {
-                                (s.sprite, s.frame)
-                            });
-                        // Every mobj, items and decorations included, now runs
-                        // its vanilla spawn states, so SPR_NONE only means
-                        // "nothing to draw" (S_NULL).
-                        if sprite == doom_game::states::sprite_names::SPR_NONE {
-                            return None;
-                        }
-                        Some(ActorRenderInfo {
-                            x: mo.x.0,
-                            y: mo.y.0,
-                            z: mo.z.0,
-                            angle: mo.angle.0,
-                            sprite,
-                            frame,
-                            height: mo.height.0,
-                            render_flag: render_flag_from_state(frame, mo.flags),
-                            fallback_prefix: None,
-                        })
-                    });
-                render_actors_in_view(
-                    actors_iter,
-                    &self.level,
-                    Fixed16_16::from_int(px),
-                    Fixed16_16::from_int(py),
-                    angle,
-                    self.gs.player.viewz,
-                    &mut view_fb,
-                    cache,
-                    Some(&z_buf),
-                    colormap_cache,
-                    Some(SpriteClip {
-                        top: &clip_top,
-                        bottom: &clip_bot,
-                        top_depth: &clip_top_depth,
-                        bottom_depth: &clip_bot_depth,
-                        top_history: Some(&clip_top_history),
-                        bottom_history: Some(&clip_bot_history),
+                        let state = doom_game::tables::states().get(mo.state.0 as usize)?;
+                        (state.sprite != doom_game::states::sprite_names::SPR_NONE).then_some(
+                            ThingSprite {
+                                x: mo.x.raw(),
+                                y: mo.y.raw(),
+                                z: mo.z.raw(),
+                                angle: mo.angle.0,
+                                sprite: state.sprite,
+                                frame: state.frame,
+                                flags: mo.flags,
+                            },
+                        )
                     }),
-                    Some(&masked_columns),
+            );
+            let psprites = self.player_sprites();
+            let invisibility = self.gs.player.powers[doom_game::player::powers::PW_INVISIBILITY];
+            let scene = Scene {
+                level: &self.level,
+                viewer: Viewer {
+                    x: vx,
+                    y: vy,
+                    z: self.gs.player.viewz.raw(),
+                    angle: angle.0,
+                    extralight: i32::from(self.gs.player.extra_light),
                     fixed_colormap,
-                    &view,
-                );
-            }
-
-            // Draw weapon sprite overlay using the player's current weapon.
-            if let Some(ref cache) = self.sprite_cache
-                && !self.gs.player.is_dead()
-            {
-                draw_weapon_in_view(
-                    &mut view_fb,
-                    &self.weapon_anim,
-                    cache,
-                    &IDENTITY_COLORMAP,
-                    fixed_colormap,
-                    &view,
-                );
-            }
+                    shadow_weapon: invisibility > 4 * 32 || invisibility & 8 != 0,
+                },
+                textures: self.tex_cache.as_ref(),
+                flats: self.flat_cache.as_ref(),
+                colormaps: colormap_cache,
+                sprites: self.sprite_cache.as_ref(),
+                anim: Some(&self.anim_state),
+                anim_time: self.gs.stats.level_time.saturating_sub(1),
+                sky_texture: doom_renderer::sky::sky_texture_name(&self.level.name),
+                things: &self.view_things,
+                psprites: &psprites,
+            };
+            let out = self.view_renderer.render(&mut view_fb, &scene, &view);
+            frame_mapped = out.mapped_lines;
 
             doom_renderer::blit_view(fb, &view_fb, &view);
         }
@@ -2422,71 +2335,6 @@ const fn mini_glyph(ch: char) -> [u8; 6] {
 }
 
 // ---------------------------------------------------------------------------
-// Weapon sprite mapping
-// ---------------------------------------------------------------------------
-
-fn psprite_state_is_fullbright(state: doom_game::StateNum) -> bool {
-    if state == doom_game::StateNum::NULL {
-        return false;
-    }
-
-    STATES
-        .get(state.0 as usize)
-        .is_some_and(|entry| entry.frame & 0x80 != 0)
-}
-
-fn psprite_patch_name(state: doom_game::StateNum) -> Option<[u8; 8]> {
-    if state == doom_game::StateNum::NULL {
-        return None;
-    }
-
-    let entry = doom_game::tables::states().get(state.0 as usize)?;
-    if entry.sprite == doom_game::sprite_names::SPR_NONE {
-        return None;
-    }
-
-    let sprite_name = doom_game::tables::sprite_name(entry.sprite)?;
-    let frame_index = entry.frame & 0x7f;
-    if frame_index >= 26 {
-        return None;
-    }
-
-    // Sprite lumps are matched on the first four characters only, and a
-    // `DeHackEd` rename may be shorter or longer than four.
-    let mut lump = [0u8; 8];
-    for (dst, src) in lump[..4].iter_mut().zip(sprite_name.bytes()) {
-        *dst = src.to_ascii_uppercase();
-    }
-    lump[4] = b'A' + frame_index;
-    lump[5] = b'0';
-    Some(lump)
-}
-
-fn psprite_transition(weapon: WeaponType, state: doom_game::StateNum) -> WeaponTransition {
-    use doom_game::states::ids;
-
-    let (up, down) = match weapon {
-        WeaponType::Fist => (ids::S_PUNCHUP, ids::S_PUNCHDOWN),
-        WeaponType::Pistol => (ids::S_PISTOLUP, ids::S_PISTOLDOWN),
-        WeaponType::Shotgun => (ids::S_SGUNUP, ids::S_SGUNDOWN),
-        WeaponType::Chaingun => (ids::S_CHAINUP, ids::S_CHAINDOWN),
-        WeaponType::RocketLauncher => (ids::S_MISSILEUP, ids::S_MISSILEDOWN),
-        WeaponType::PlasmaRifle => (ids::S_PLASMAUP, ids::S_PLASMADOWN),
-        WeaponType::Bfg => (ids::S_BFGUP, ids::S_BFGDOWN),
-        WeaponType::Chainsaw => (ids::S_SAWUP, ids::S_SAWDOWN),
-        WeaponType::SuperShotgun => (ids::S_DSGUNUP, ids::S_DSGUNDOWN),
-    };
-
-    if state == doom_game::StateNum(up) {
-        WeaponTransition::Raising
-    } else if state == doom_game::StateNum(down) {
-        WeaponTransition::Lowering
-    } else {
-        WeaponTransition::None
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Input conversion
 
 /// Load every music lump a game can start, keyed by its vanilla name
@@ -2681,17 +2529,32 @@ struct HeadlessCapture {
     active_palette: usize,
 }
 
-fn capture_headless_frame(app: &mut impl DoomApp, capture_frames: u32) -> HeadlessCapture {
+fn capture_headless_frame(
+    app: &mut impl DoomApp,
+    capture_frames: u32,
+    frame_dir: Option<&std::path::Path>,
+) -> Result<HeadlessCapture> {
     let mut framebuffer = Framebuffer::new();
-    for _ in 0..capture_frames {
+    // Draw every tic, as a real run (and `-timedemo`) does: frame-to-frame
+    // renderer state such as the fuzz position and the automap's mapped
+    // lines then match vanilla at the captured tic.
+    for tic in 1..=capture_frames {
         app.tick(TicInput::default());
+        app.render(&mut framebuffer);
+        if let Some(dir) = frame_dir {
+            let path = dir.join(format!("shot_{tic:05}.raw"));
+            std::fs::write(&path, framebuffer.as_slice())
+                .with_context(|| format!("Failed to write frame: {}", path.display()))?;
+        }
     }
-    app.render(&mut framebuffer);
+    if capture_frames == 0 {
+        app.render(&mut framebuffer);
+    }
 
-    HeadlessCapture {
+    Ok(HeadlessCapture {
         framebuffer,
         active_palette: app.active_palette(),
-    }
+    })
 }
 
 fn load_demo_player(path: &std::path::Path) -> Result<DemoPlayer> {
@@ -3970,22 +3833,36 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
 
     // Headless capture mode: tick N frames, render, save BMP, exit.
     if let Some(ref capture_path) = args.capture {
+        let frame_dir = args.capture_dir.as_deref();
+        if let Some(dir) = frame_dir {
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("Failed to create {}", dir.display()))?;
+        }
         let capture = if let Some(ref demo_path) = args.playdemo {
             let player = load_demo_player(demo_path)?;
             let mut playback_app = demo_mode::DemoPlaybackApp::new_with_compat(app, player, compat);
-            capture_headless_frame(&mut playback_app, args.capture_frames)
+            capture_headless_frame(&mut playback_app, args.capture_frames, frame_dir)?
         } else {
             let mut app = app;
-            capture_headless_frame(&mut app, args.capture_frames)
+            capture_headless_frame(&mut app, args.capture_frames, frame_dir)?
         };
 
-        // Write the framebuffer as a 24-bit BMP file.
-        write_bmp(
-            capture_path,
-            &capture.framebuffer,
-            &blit_palette,
-            capture.active_palette,
-        )
+        // A `.raw` path gets the 64,000 palette indices as they are (the
+        // format the Chocolate oracle dumps, see tools/oracle); anything
+        // else is written as a 24-bit BMP.
+        let is_raw = capture_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("raw"));
+        if is_raw {
+            std::fs::write(capture_path, capture.framebuffer.as_slice())
+        } else {
+            write_bmp(
+                capture_path,
+                &capture.framebuffer,
+                &blit_palette,
+                capture.active_palette,
+            )
+        }
         .with_context(|| format!("Failed to write capture: {}", capture_path.display()))?;
         use crossterm::style::Stylize;
         if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
@@ -4939,6 +4816,7 @@ mod tests {
         }
     }
     use doom_renderer::{Framebuffer, StatusBarData};
+    use doom_types::weapons::WeaponType;
     use doom_types::{Bam, CompatibilityProfile, Fixed16_16};
     use std::path::PathBuf;
 
@@ -5134,7 +5012,7 @@ mod tests {
             std::collections::HashMap::new(),
             CompatibilityProfile::VanillaStrict,
         );
-        game.gs.player.powers[doom_game::player::powers::PW_INVULNERABILITY] = 1;
+        game.gs.player.powers[doom_game::player::powers::PW_INVULNERABILITY] = 4 * 32 + 1;
 
         let row = game
             .current_fixed_colormap()
@@ -5159,7 +5037,7 @@ mod tests {
             std::collections::HashMap::new(),
             CompatibilityProfile::Extended,
         );
-        game.gs.player.powers[doom_game::player::powers::PW_INVULNERABILITY] = 1;
+        game.gs.player.powers[doom_game::player::powers::PW_INVULNERABILITY] = 4 * 32 + 1;
 
         let row = game
             .current_fixed_colormap()
@@ -5937,9 +5815,11 @@ mod tests {
             std::collections::HashMap::new(),
         );
 
+        let psp = game.player_sprites();
         assert_eq!(
-            game.weapon_anim.current.sprite_name, *b"SHTGA0\0\0",
-            "weapon overlay must initialize from the player's psprite state, not always pistol"
+            (doom_game::tables::sprite_name(psp[0].sprite), psp[0].frame),
+            (Some("SHTG"), 0),
+            "the weapon sprite must come from the player's psprite state, not always pistol"
         );
     }
 
@@ -5959,19 +5839,25 @@ mod tests {
             });
         }
 
-        assert!(
-            game.weapon_anim.current.flash_active,
-            "player attack should drive the overlay flash from the game psprite state"
-        );
+        let psp = game.player_sprites();
+        assert_eq!(psp.len(), 2, "player attack should start the flash psprite");
         assert_eq!(
-            game.weapon_anim.current.flash_sprite, *b"PISFA0\0\0",
-            "pistol flash should be vanilla S_PISTOLFLASH (SPR_PISF frame A) from the current psprite frame"
+            (
+                doom_game::tables::sprite_name(psp[1].sprite),
+                psp[1].frame & 0x7F
+            ),
+            (Some("PISF"), 0),
+            "pistol flash should be vanilla S_PISTOLFLASH (SPR_PISF frame A)"
         );
     }
 
     #[test]
-    fn weapon_anim_bobs_when_player_has_momentum() {
+    fn weapon_sways_when_player_has_momentum() {
         let mut game = make_doom_game();
+        // Let the weapon come up into its ready state (A_WeaponReady).
+        for _ in 0..24 {
+            game.tick(TicInput::default());
+        }
         game.gs
             .mobjslab
             .get_mut(game.gs.player.handle)
@@ -5980,9 +5866,12 @@ mod tests {
 
         game.tick(TicInput::default());
 
+        let psp = game.gs.player.psprites[doom_game::player::psprite_slots::WEAPON];
         assert!(
-            game.weapon_anim.bob.offset_x != 0 || game.weapon_anim.bob.offset_y != 0,
-            "moving player momentum must drive first-person weapon sway"
+            psp.sx != 1 << 16 || psp.sy != doom_game::weapons::WEAPON_TOP,
+            "moving player momentum must sway the weapon psprite (sx {:#x}, sy {:#x})",
+            psp.sx,
+            psp.sy
         );
     }
 
@@ -6004,8 +5893,9 @@ mod tests {
             Some(WeaponType::Shotgun),
             "weapon switch should stage the new weapon in the gameplay psprite state"
         );
-        assert!(
-            game.weapon_anim.current.transition == doom_renderer::WeaponTransition::Lowering,
+        assert_eq!(
+            game.gs.player.psprites[doom_game::player::psprite_slots::WEAPON].state,
+            doom_game::StateNum(doom_game::states::ids::S_PISTOLDOWN),
             "weapon switch should start by lowering the current weapon psprite"
         );
 
@@ -6013,9 +5903,11 @@ mod tests {
             game.tick(TicInput::default());
         }
 
+        let psp = game.player_sprites();
         assert_eq!(
-            game.weapon_anim.current.sprite_name, *b"SHTGA0\0\0",
-            "after the transition finishes the overlay must show the new weapon"
+            doom_game::tables::sprite_name(psp[0].sprite),
+            Some("SHTG"),
+            "after the transition finishes the weapon sprite must be the new weapon"
         );
         assert!(
             game.gs.player.pending_weapon.is_none(),
@@ -7726,16 +7618,16 @@ mod tests {
     }
 
     #[test]
-    fn headless_capture_ticks_then_renders_once() {
+    fn headless_capture_renders_every_tic() {
         let mut app = FakeCaptureApp {
             active_palette: 3,
             ..Default::default()
         };
 
-        let capture = capture_headless_frame(&mut app, 4);
+        let capture = capture_headless_frame(&mut app, 4, None).expect("no frame dir");
 
         assert_eq!(app.ticks, 4, "capture must tick the app requested times");
-        assert_eq!(app.renders, 1, "capture must render exactly one frame");
+        assert_eq!(app.renders, 4, "capture must render once per tic");
         assert_eq!(
             capture.active_palette, 3,
             "capture must preserve the app's active palette"
@@ -7745,6 +7637,21 @@ mod tests {
             Some(4),
             "rendered framebuffer should contain the app's last rendered content"
         );
+    }
+
+    #[test]
+    fn headless_capture_dumps_every_frame_to_the_frame_dir() {
+        let dir = std::env::temp_dir().join(format!("doom-rs-frames-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let mut app = FakeCaptureApp::default();
+        capture_headless_frame(&mut app, 3, Some(&dir)).expect("frames written");
+        for tic in 1..=3 {
+            let frame = std::fs::read(dir.join(format!("shot_{tic:05}.raw"))).expect("frame");
+            assert_eq!(frame.len(), 320 * 200);
+            assert_eq!(frame[0], u8::try_from(tic).expect("small"), "frame {tic} is that tic's");
+        }
+        assert!(!dir.join("shot_00004.raw").exists());
+        std::fs::remove_dir_all(&dir).expect("clean up");
     }
 
     // -----------------------------------------------------------------------

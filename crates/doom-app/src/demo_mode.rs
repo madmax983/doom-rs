@@ -196,7 +196,7 @@ impl DemoPlaybackApp {
     /// and process cheats/saves).
     fn tick_cmd(&mut self, cmd: TicCmd) {
         self.inner.gs.tick(cmd, Some(&mut self.inner.level));
-        self.inner.tick_weapon_anim();
+        self.inner.ensure_player_psprites_initialized();
     }
 
     /// Returns `true` if the demo has been completely replayed.
