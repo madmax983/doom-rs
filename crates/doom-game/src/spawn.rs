@@ -868,7 +868,7 @@ mod tests {
         // level start. On E1M5 (DEMO1) this deleted the green armor before the
         // player reached it, diverging from the vanilla demo (health 97 vs 98
         // at leveltime 110).
-        let level = make_test_level_with_things(vec![Thing {
+        let mut level = make_test_level_with_things(vec![Thing {
             x: 0,
             y: 0,
             angle: 0,
@@ -900,7 +900,7 @@ mod tests {
         // Tick well past the 1..=6 tic window the bug used to remove it in.
         let mut seen_flash = false;
         for _ in 0..20 {
-            crate::tic::tick_all_mobjs(&mut gs, Some(&level));
+            crate::tic::tick_all_mobjs(&mut gs, Some(&mut level));
             let h = find_armor(&gs).expect("animated item must persist");
             let st = gs.mobjslab.get(h).map(|m| m.state.0);
             assert!(
