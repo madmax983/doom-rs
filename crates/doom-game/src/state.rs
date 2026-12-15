@@ -149,6 +149,11 @@ pub struct GameState {
     /// here and dispatched right after the actor pass (before the sector movers
     /// run) — the same tic, matching vanilla's appended-thinker timing.
     pub pending_monster_crossings: Vec<(usize, MobjHandle)>,
+    /// W1 teleport lines (39, 125) a monster used during this tic's actor
+    /// pass. The teleport itself runs at once; clearing the line needs the
+    /// mutable level, so it waits for `dispatch_pending_monster_crossings`.
+    /// Always empty between tics.
+    pub pending_line_clears: Vec<usize>,
     /// Actors spawned this tic by code that had no level to hand (a monster
     /// killed through `P_DamageMobj` drops its item this way), with whether
     /// the spawn asked for vanilla `ONFLOORZ`.
@@ -222,6 +227,7 @@ impl GameState {
             #[cfg(feature = "telemetry")]
             telemetry: crate::telemetry::SessionTelemetry::new(),
             pending_monster_crossings: Vec::new(),
+            pending_line_clears: Vec::new(),
             pending_spawns: Vec::new(),
         }
     }

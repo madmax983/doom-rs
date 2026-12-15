@@ -548,6 +548,14 @@ impl Level {
             .position(|candidate| core::ptr::eq(candidate, ssector))
     }
 
+    /// Fixed-point exact subsector lookup: vanilla `R_PointInSubsector` on raw
+    /// `fixed_t` world point `(x, y)`, without truncating it to map units.
+    #[must_use]
+    pub fn subsector_index_at_fixed(&self, x: i32, y: i32) -> Option<usize> {
+        let bsp = BspTree::validate(&self.nodes, &self.ssectors, self.segs.len()).ok()?;
+        bsp.point_in_subsector_index_fixed(x, y)
+    }
+
     /// Fixed-point exact sector lookup: the sector containing raw `fixed_t`
     /// world point `(x, y)`.
     ///
@@ -1292,6 +1300,7 @@ thing { x = 0; y = 0; angle = 0; type = 1; special = 80; arg0str = "lift_down"; 
         let level = Level::from_wad(&wad, "E1M1").expect("value must exist in test");
 
         assert_eq!(level.subsector_index_at(10, 10), Some(0));
+        assert_eq!(level.subsector_index_at_fixed(10 << 16, 10 << 16), Some(0));
     }
 
     #[test]

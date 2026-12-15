@@ -39,6 +39,12 @@
 //!   its opening between its floor and ceiling, never moves or accelerates
 //!   one resting on its floor, accelerates a falling one downward, and
 //!   explodes a missile exactly when it touches the floor or ceiling.
+//! - `teleport::select_teleport_dest` (vanilla `EV_Teleport`) only picks a
+//!   destination standing in a sector with the line's tag, that sector is
+//!   the lowest-numbered tagged sector holding any destination, the pick is
+//!   the first destination in thinker order there, and it finds nothing
+//!   only when no tagged sector holds one; a teleported player is frozen
+//!   for exactly `TELEPORT_REACTIONTIME` tics.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -930,6 +936,136 @@ proof fn lemma_float_adjust_is_bounded(s: ZState, z: int, target: Option<(int, i
         float_adjust(s, z, target) - z <= floatspeed(),
         z - float_adjust(s, z, target) <= floatspeed(),
 {
+}
+
+
+// ---------------------------------------------------------------------------
+// teleport.rs: EV_Teleport destination selection (vanilla p_telept.c)
+// ---------------------------------------------------------------------------
+
+/// The first destination at or after `from` (thinker order) that stands in
+/// sector `i`: vanilla's inner thinker loop.
+pub open spec fn first_dest_in(dests: Seq<Option<nat>>, i: nat, from: nat) -> Option<nat>
+    decreases dests.len() - from,
+{
+    if from >= dests.len() {
+        None
+    } else if dests[from as int] == Some(i) {
+        Some(from)
+    } else {
+        first_dest_in(dests, i, from + 1)
+    }
+}
+
+/// Models `teleport::select_teleport_dest` from sector `i` on: vanilla's outer
+/// sector loop, which returns from inside the first tagged sector that holds
+/// a destination.
+pub open spec fn select_dest_from(tags: Seq<int>, dests: Seq<Option<nat>>, tag: int, i: nat) -> Option<nat>
+    decreases tags.len() - i,
+{
+    if i >= tags.len() {
+        None
+    } else if tags[i as int] == tag && first_dest_in(dests, i, 0).is_some() {
+        first_dest_in(dests, i, 0)
+    } else {
+        select_dest_from(tags, dests, tag, i + 1)
+    }
+}
+
+/// `first_dest_in` finds a destination in sector `i`, and the first one.
+proof fn lemma_first_dest_in(dests: Seq<Option<nat>>, i: nat, from: nat)
+    ensures
+        match first_dest_in(dests, i, from) {
+            Some(j) => from <= j < dests.len() && dests[j as int] == Some(i)
+                && forall|k: int| from <= k < j ==> dests[k] != Some(i),
+            None => forall|k: int| from <= k < dests.len() ==> dests[k] != Some(i),
+        },
+    decreases dests.len() - from,
+{
+    if from < dests.len() && dests[from as int] != Some(i) {
+        lemma_first_dest_in(dests, i, from + 1);
+    }
+}
+
+/// Soundness and minimality of the destination EV_Teleport picks: it stands
+/// in a sector carrying `tag`, no lower tagged sector (from `i`) holds a
+/// destination, and no earlier thinker stands in the same sector. `None`
+/// means no tagged sector from `i` on holds one.
+proof fn lemma_select_dest(tags: Seq<int>, dests: Seq<Option<nat>>, tag: int, i: nat)
+    ensures
+        match select_dest_from(tags, dests, tag, i) {
+            Some(j) => j < dests.len() && dests[j as int].is_some()
+                && i <= dests[j as int].unwrap() < tags.len()
+                && tags[dests[j as int].unwrap() as int] == tag
+                && (forall|k: int| 0 <= k < j ==> dests[k] != dests[j as int])
+                && (forall|s: nat| i <= s < dests[j as int].unwrap() && tags[s as int] == tag
+                    ==> #[trigger] first_dest_in(dests, s, 0).is_none()),
+            None => forall|s: nat| i <= s < tags.len() && tags[s as int] == tag
+                ==> #[trigger] first_dest_in(dests, s, 0).is_none(),
+        },
+    decreases tags.len() - i,
+{
+    if i < tags.len() {
+        lemma_first_dest_in(dests, i, 0);
+        if !(tags[i as int] == tag && first_dest_in(dests, i, 0).is_some()) {
+            lemma_select_dest(tags, dests, tag, i + 1);
+        }
+    }
+}
+
+/// Whole-map form: the pick from sector 0 is in a tagged sector, and a
+/// `None` means no tagged sector holds a destination.
+proof fn lemma_select_dest_sound(tags: Seq<int>, dests: Seq<Option<nat>>, tag: int)
+    ensures
+        match select_dest_from(tags, dests, tag, 0) {
+            Some(j) => j < dests.len() && dests[j as int].is_some()
+                && tags[dests[j as int].unwrap() as int] == tag,
+            None => forall|k: int, s: nat| #![trigger dests[k], tags[s as int]]
+                0 <= k < dests.len() && dests[k] == Some(s) && s < tags.len()
+                ==> tags[s as int] != tag,
+        },
+{
+    lemma_select_dest(tags, dests, tag, 0);
+    if select_dest_from(tags, dests, tag, 0).is_none() {
+        assert forall|k: int, s: nat| #![trigger dests[k], tags[s as int]]
+            0 <= k < dests.len() && dests[k] == Some(s) && s < tags.len()
+            implies tags[s as int] != tag by {
+            lemma_first_dest_in(dests, s, 0);
+            if tags[s as int] == tag {
+                assert(first_dest_in(dests, s, 0).is_none());
+                assert(dests[k] != Some(s));
+            }
+        }
+    }
+}
+
+/// `TELEPORT_REACTIONTIME`.
+pub open spec fn teleport_reactiontime() -> int { 18 }
+
+/// `P_PlayerThink`'s countdown: `reactiontime` after `n` tics from `rt`.
+pub open spec fn reaction_after(rt: int, n: nat) -> int
+    decreases n,
+{
+    if n == 0 {
+        rt
+    } else {
+        let prev = reaction_after(rt, (n - 1) as nat);
+        if prev == 0 { 0 } else { prev - 1 }
+    }
+}
+
+/// A teleported player stays frozen (cannot run `P_MovePlayer`) on each of
+/// the first 18 tics and moves on the 19th.
+proof fn lemma_teleport_freeze(n: nat)
+    requires
+        n <= teleport_reactiontime(),
+    ensures
+        reaction_after(teleport_reactiontime(), n) == teleport_reactiontime() - n,
+    decreases n,
+{
+    if n > 0 {
+        lemma_teleport_freeze((n - 1) as nat);
+    }
 }
 
 } // verus!

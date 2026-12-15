@@ -18,6 +18,7 @@ use doom_map::Level;
 use doom_types::{FIXED_ONE, Fixed16_16};
 
 use crate::mobj::MobjHandle;
+use crate::movement::LineCrossing;
 use crate::state::{ExitRequest, GameState, LockedDoorColor, SoundRequest};
 use crate::switch::KeyType;
 use doom_types::sfx::SfxId;
@@ -343,11 +344,16 @@ pub fn dispatch_linedef(
 
     let tag = level.linedefs.get(linedef_index).map_or(0, |ld| ld.tag);
 
-    let executed = dispatch_effect(gs, level, linedef_index, tag, effect, activator);
+    let executed = dispatch_effect(gs, level, linedef_index, tag, effect, activator, from_side);
 
     // Vanilla `P_CrossSpecialLine` clears a W1 special whether or not its
-    // effect started anything; switches and gun lines only when it did.
-    if executed || trigger == TriggerType::WalkOnce {
+    // effect started anything, except a teleport (39, 125), which clears only
+    // when the thing teleported; switches and gun lines only when it did.
+    let teleport = matches!(
+        effect,
+        LinedefEffect::Teleport | LinedefEffect::TeleportMonstersOnly
+    );
+    if executed || (trigger == TriggerType::WalkOnce && !teleport) {
         // For once-triggers, clear the special so it cannot fire again.
         match trigger {
             TriggerType::WalkOnce | TriggerType::SwitchOnce | TriggerType::GunOnce => {
@@ -374,6 +380,7 @@ fn dispatch_effect(
     tag: u16,
     effect: LinedefEffect,
     activator: MobjHandle,
+    from_side: u8,
 ) -> bool {
     use LinedefEffect::*;
 
@@ -440,7 +447,7 @@ fn dispatch_effect(
 
         // --- Specials ---
         Donut | Exit | SecretExit | Teleport | TeleportMonstersOnly => {
-            dispatch_specials(gs, level, linedef_index, tag, effect, activator)
+            dispatch_specials(gs, level, linedef_index, tag, effect, activator, from_side)
         }
     }
 }
@@ -886,10 +893,11 @@ fn dispatch_lights(
 fn dispatch_specials(
     gs: &mut GameState,
     level: &Level,
-    _linedef_index: usize,
+    linedef_index: usize,
     tag: u16,
     effect: LinedefEffect,
     activator: MobjHandle,
+    from_side: u8,
 ) -> bool {
     use LinedefEffect::*;
     match effect {
@@ -908,20 +916,12 @@ fn dispatch_specials(
             gs.exit_request = Some(ExitRequest::Secret);
             true
         }
-        Teleport => {
-            crate::specials::ev_teleport(gs, level, tag, activator);
-            true
-        }
-        TeleportMonstersOnly => {
-            // Teleport only non-player mobjs (MF_COUNTKILL set).
-            let is_monster = gs
-                .mobjslab
-                .get(activator)
-                .is_some_and(|m| m.flags & crate::mobj::flags::MF_COUNTKILL != 0);
-            if is_monster {
-                crate::specials::ev_teleport(gs, level, tag, activator);
-            }
-            true
+        // `P_CrossSpecialLine`: 39/97 teleport anything, 125/126 only
+        // non-players (`!thing->player`), and `EV_Teleport` reports whether the
+        // thing moved.
+        Teleport | TeleportMonstersOnly => {
+            let special = level.linedefs.get(linedef_index).map_or(0, |ld| ld.special);
+            crate::teleport::cross_teleport_line(gs, level, special, tag, from_side, activator)
         }
         _ => false,
     }
@@ -1390,22 +1390,47 @@ pub fn queue_monster_crossings(
     // straddles (stopping at the first hard blocker), then fires the crossing
     // for each in reverse whose centre changed infinite-line side.
     let spechit = crate::movement::move_spechit(&gs.mobjslab, actor, new_x, new_y, level);
+    let mut teleported = false;
     for &ld_idx in spechit.iter().rev() {
         let Some(ld) = level.linedefs.get(ld_idx) else {
             continue;
         };
-        if !monster_can_cross_special(ld.special) {
+        // A W1 teleport already used this tic is cleared, though the level
+        // only sees that after the actor pass.
+        if !monster_can_cross_special(ld.special) || gs.pending_line_clears.contains(&ld_idx) {
             continue;
         }
+        // Vanilla reads `side` from the thing's live position: the end of the
+        // step, unless an earlier teleport in this list has moved it.
+        let (x, y) = match gs.mobjslab.get(actor) {
+            Some(mo) if teleported => (mo.x.raw(), mo.y.raw()),
+            _ => (new_x.raw(), new_y.raw()),
+        };
         let v1 = &level.vertexes[ld.from_vertex as usize];
         let v2 = &level.vertexes[ld.to_vertex as usize];
         let v1x = i32::from(v1.x) << 16;
         let v1y = i32::from(v1.y) << 16;
         let dx = (i32::from(v2.x) << 16) - v1x;
         let dy = (i32::from(v2.y) << 16) - v1y;
-        let side = crate::geom::p_point_on_line_side(new_x.raw(), new_y.raw(), v1x, v1y, dx, dy);
+        let side = crate::geom::p_point_on_line_side(x, y, v1x, v1y, dx, dy);
         let oldside = crate::geom::p_point_on_line_side(old_x.raw(), old_y.raw(), v1x, v1y, dx, dy);
-        if side != oldside {
+        if side == oldside {
+            continue;
+        }
+        if crate::teleport::is_teleport_special(ld.special) {
+            // `EV_Teleport` runs inside the monster's move, as in vanilla: its
+            // two fog spawns draw `P_Random` at this point of the thinker pass,
+            // and the rest of the move continues from the destination. Only
+            // clearing a W1 line needs the mutable level, so that waits.
+            let (special, tag) = (ld.special, ld.tag);
+            let side = u8::from(oldside != 0);
+            if crate::teleport::cross_teleport_line(gs, level, special, tag, side, actor) {
+                teleported = true;
+                if crate::teleport::is_once_teleport_special(special) {
+                    gs.pending_line_clears.push(ld_idx);
+                }
+            }
+        } else {
             gs.pending_monster_crossings.push((ld_idx, actor));
         }
     }
@@ -1417,6 +1442,11 @@ pub fn queue_monster_crossings(
 /// first step on the same tic (vanilla appends the plat thinker to the running
 /// thinker list).
 pub fn dispatch_pending_monster_crossings(gs: &mut GameState, level: &mut Level) {
+    for ld_idx in core::mem::take(&mut gs.pending_line_clears) {
+        if let Some(ld) = level.linedefs.get_mut(ld_idx) {
+            ld.special = 0;
+        }
+    }
     if gs.pending_monster_crossings.is_empty() {
         return;
     }
@@ -1442,26 +1472,61 @@ pub fn dispatch_pending_monster_crossings(gs: &mut GameState, level: &mut Level)
 /// Only the walk-trigger specials do anything on a cross — `P_CrossSpecialLine`
 /// has no case for the others — so non-walk specials in the list are skipped,
 /// exactly as vanilla's `switch (line->special)` falls through.
+///
+/// Vanilla re-reads `P_PointOnLineSide(thing->x, thing->y, ld)` for every
+/// entry, so once a crossing teleports the actor, a later entry fires only if
+/// the teleported position is still across that line from `oldside`.
+///
+/// Returns whether a crossing moved the actor (a teleport).
 pub fn dispatch_player_crossings(
     gs: &mut GameState,
     level: &mut Level,
     actor: MobjHandle,
-    crossed: &[usize],
-) {
-    for &ld_idx in crossed {
-        let special = match level.linedefs.get(ld_idx) {
+    crossed: &[LineCrossing],
+) -> bool {
+    let start = actor_xy(gs, actor);
+    for c in crossed {
+        let special = match level.linedefs.get(c.line) {
             Some(ld) => ld.special,
             None => continue,
         };
         if special == 0 {
             continue;
         }
+        if actor_xy(gs, actor) != start && !still_crossed(level, c, actor_xy(gs, actor)) {
+            continue;
+        }
         if let Some(trigger @ (TriggerType::WalkOnce | TriggerType::WalkRepeat)) =
             classify_trigger(special)
         {
-            dispatch_linedef(gs, level, ld_idx, special, trigger, actor, 0);
+            dispatch_linedef(gs, level, c.line, special, trigger, actor, c.oldside);
         }
     }
+    actor_xy(gs, actor) != start
+}
+
+/// The actor's raw fixed-point position, if it still exists.
+fn actor_xy(gs: &GameState, actor: MobjHandle) -> Option<(i32, i32)> {
+    gs.mobjslab.get(actor).map(|mo| (mo.x.raw(), mo.y.raw()))
+}
+
+/// Vanilla's `side != oldside` for crossing `c`, with `side` taken at `pos`.
+fn still_crossed(level: &Level, c: &LineCrossing, pos: Option<(i32, i32)>) -> bool {
+    let (Some((x, y)), Some(ld)) = (pos, level.linedefs.get(c.line)) else {
+        return false;
+    };
+    let (Some(v1), Some(v2)) = (
+        level.vertexes.get(ld.from_vertex as usize),
+        level.vertexes.get(ld.to_vertex as usize),
+    ) else {
+        return false;
+    };
+    let v1x = i32::from(v1.x) << 16;
+    let v1y = i32::from(v1.y) << 16;
+    let dx = (i32::from(v2.x) << 16) - v1x;
+    let dy = (i32::from(v2.y) << 16) - v1y;
+    let side = crate::geom::p_point_on_line_side(x, y, v1x, v1y, dx, dy);
+    side != i32::from(c.oldside)
 }
 
 /// Detect and dispatch the walk-trigger lines an actor centre crosses stepping
@@ -1503,7 +1568,7 @@ pub fn check_cross_lines(
     let ox = Fixed16_16::from_int(old_x);
     let oy = Fixed16_16::from_int(old_y);
 
-    let mut crossed: smallvec::SmallVec<[usize; 8]> = smallvec::SmallVec::new();
+    let mut crossed: smallvec::SmallVec<[LineCrossing; 8]> = smallvec::SmallVec::new();
     for (i, ld) in level.linedefs.iter().enumerate() {
         if ld.special == 0 {
             continue;
@@ -1536,7 +1601,10 @@ pub fn check_cross_lines(
         let oldside =
             crate::geom::p_point_on_line_side(ox.raw(), oy.raw(), g_v1x, g_v1y, g_dx, g_dy);
         if side != oldside {
-            crossed.push(i);
+            crossed.push(LineCrossing {
+                line: i,
+                oldside: u8::from(oldside != 0),
+            });
         }
     }
 

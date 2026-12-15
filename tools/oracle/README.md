@@ -104,6 +104,21 @@ and `doom-app --iwad /tmp/crush/crush.wad --verify-demo /tmp/crush/crush.lmp
 --verify-log ours.csv --verify-actors ours-actors.csv`. See ADR 0013 for the
 known blood-spray differences.
 
+### Teleporter map (`teleport_map.py`)
+
+`python3 -I teleport_map.py ../../test-wads/doom1.wad /tmp/telept` (needs
+`zdbsp`) writes `telept.wad` and `telept.lmp` the same way. The demo crosses a
+teleport line from the back, takes a WR teleport whose tag's sector is not the
+one holding the first destination in `THINGS`, telefrags a zombieman on the
+destination, rides a W1 and a WR teleporter, then wakes a demon that walks
+over a monsters-only line. Run it with
+`CHOCO_ACTORS_CSV=choco-actors.csv ./run.sh /tmp/telept/telept.lmp choco.csv /tmp/telept/telept.wad`
+and `doom-app --iwad /tmp/telept/telept.wad --verify-demo /tmp/telept/telept.lmp
+--verify-log ours.csv --verify-actors ours-actors.csv`. See ADR 0016 for the
+one known difference (the telefragged zombieman's death animation timing).
+The shareware IWAD is the Debian/Ubuntu `doom-wad-shareware` package:
+`apt-get download doom-wad-shareware` and `dpkg-deb -x` it.
+
 ## Diffing
 
 `diff_csv.py <choco.csv> <doomrs.csv>` — first significant divergence (ignores
@@ -189,6 +204,7 @@ lump (doom-rs reads zeros, vanilla reads whatever memory follows).
 - `renderer-dump.patch` — frame and renderer-state dumps (on top of the above).
 - `build.sh`, `run.sh` — reproduction scripts.
 - `crusher_map.py` — crusher test map + demo builder (ADR 0013).
+- `teleport_map.py` — teleporter test map + demo builder (ADR 0016).
 - `render_diff.sh`, `cmp_frames.py` — the renderer frame comparison.
 - `diff_csv.py`, `perfield.py` — analysis.
 - `README.md` — this file.

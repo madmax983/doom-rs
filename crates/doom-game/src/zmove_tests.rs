@@ -554,7 +554,7 @@ fn a_player_coming_to_rest_leaves_the_run_cycle() {
     );
     // Coasting just under STOPSPEED with no input.
     gs.mobjslab.get_mut(handle).unwrap().momx = Fixed16_16(0x0800);
-    p_move_player(&mut gs, TicCmd::default(), Some(&mut level));
+    p_move_player(&mut gs, TicCmd::default(), true, Some(&mut level));
     let mo = gs.mobjslab.get(handle).unwrap();
     assert_eq!(mo.momx, Fixed16_16::ZERO);
     assert_eq!(mo.state, StateNum(crate::states::ids::S_PLAY));
@@ -575,7 +575,7 @@ fn a_still_player_in_a_run_frame_is_left_alone() {
         StateNum(crate::states::ids::S_PLAY_RUN2),
         None,
     );
-    p_move_player(&mut gs, TicCmd::default(), Some(&mut level));
+    p_move_player(&mut gs, TicCmd::default(), true, Some(&mut level));
     let state = gs.mobjslab.get(handle).unwrap().state;
     assert_eq!(state, StateNum(crate::states::ids::S_PLAY_RUN2));
 }
