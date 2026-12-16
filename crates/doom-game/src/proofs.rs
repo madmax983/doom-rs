@@ -50,6 +50,14 @@
 //!   exactly the overlapping specials up to and including the first
 //!   overlapping solid thing: never a thing past that blocker, never a
 //!   non-special or non-overlapping one, each at most once.
+//! - `mobj::MobjSlab::things_near` (vanilla `P_BlockThingsIterator`) visits
+//!   every thing linked into the walked cells exactly once, so no
+//!   `PIT_CheckThing` side effect (a pickup, a missile's or a lost soul's
+//!   hit) can run twice for one thing; whether the walk finds a blocking
+//!   solid thing depends only on which things it visits, not their order.
+//! - `movement::p_slide_move_vanilla` after a teleport fired by one of its
+//!   tries: the zeroed momentum makes the rest of the slide (`P_HitSlideLine`
+//!   included) a zero move, so the actor stays on the destination.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -1204,6 +1212,241 @@ proof fn lemma_touches_exact(things: Seq<ProbeThing>, i: nat, j: nat)
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// P_BlockThingsIterator (mobj::MobjSlab::things_near)
+// ---------------------------------------------------------------------------
+
+/// The walk over a run of blockmap cells, each a thing list from its head:
+/// the cells' lists one after another, in the order the cells are walked.
+pub open spec fn block_walk(cells: Seq<Seq<nat>>) -> Seq<nat>
+    decreases cells.len(),
+{
+    if cells.len() == 0 {
+        Seq::empty()
+    } else {
+        block_walk(cells.drop_last()) + cells.last()
+    }
+}
+
+/// The blockmap links each thing into at most one cell, once
+/// (`P_SetThingPosition` uses the cell of its centre).
+pub open spec fn linked_once(cells: Seq<Seq<nat>>) -> bool {
+    &&& forall|c: int| 0 <= c < cells.len() ==> #[trigger] cells[c].no_duplicates()
+    &&& forall|c: int, d: int, i: int, j: int|
+        0 <= c < d < cells.len() && 0 <= i < cells[c].len() && 0 <= j < cells[d].len()
+            ==> #[trigger] cells[c][i] != #[trigger] cells[d][j]
+}
+
+/// A thing is in the walk exactly when one of the walked cells holds it.
+proof fn lemma_block_walk_contains(cells: Seq<Seq<nat>>, x: nat)
+    ensures
+        block_walk(cells).contains(x) <==> exists|c: int| 0 <= c < cells.len() && #[trigger] cells[c].contains(x),
+    decreases cells.len(),
+{
+    if cells.len() > 0 {
+        let init = cells.drop_last();
+        lemma_block_walk_contains(init, x);
+        let w = block_walk(init);
+        let l = cells.last();
+        assert(block_walk(cells) == w + l);
+        if (w + l).contains(x) {
+            let k = choose|k: int| 0 <= k < (w + l).len() && (w + l)[k] == x;
+            if k < w.len() {
+                assert(w[k] == x);
+                assert(w.contains(x));
+                let c = choose|c: int| 0 <= c < init.len() && #[trigger] init[c].contains(x);
+                assert(cells[c] == init[c]);
+            } else {
+                assert(l[k - w.len()] == x);
+                assert(cells[cells.len() - 1].contains(x));
+            }
+        }
+        if exists|c: int| 0 <= c < cells.len() && #[trigger] cells[c].contains(x) {
+            let c = choose|c: int| 0 <= c < cells.len() && #[trigger] cells[c].contains(x);
+            if c < cells.len() - 1 {
+                assert(init[c] == cells[c]);
+                assert(w.contains(x));
+                let k = choose|k: int| 0 <= k < w.len() && w[k] == x;
+                assert((w + l)[k] == x);
+            } else {
+                let k = choose|k: int| 0 <= k < l.len() && l[k] == x;
+                assert((w + l)[w.len() + k] == x);
+            }
+        }
+    }
+}
+
+/// Every linked thing in the walked cells is visited exactly once.
+proof fn lemma_block_walk_visits_once(cells: Seq<Seq<nat>>)
+    requires
+        linked_once(cells),
+    ensures
+        block_walk(cells).no_duplicates(),
+    decreases cells.len(),
+{
+    if cells.len() > 0 {
+        let init = cells.drop_last();
+        assert(linked_once(init)) by {
+            assert forall|c: int| 0 <= c < init.len() implies #[trigger] init[c].no_duplicates() by {
+                assert(init[c] == cells[c]);
+            }
+            assert forall|c: int, d: int, i: int, j: int|
+                0 <= c < d < init.len() && 0 <= i < init[c].len() && 0 <= j < init[d].len()
+                    implies #[trigger] init[c][i] != #[trigger] init[d][j] by {
+                assert(init[c] == cells[c]);
+                assert(init[d] == cells[d]);
+            }
+        }
+        lemma_block_walk_visits_once(init);
+        let w = block_walk(init);
+        let l = cells.last();
+        assert(l.no_duplicates()) by {
+            assert(l == cells[cells.len() - 1]);
+        }
+        assert forall|a: int, b: int| 0 <= a < (w + l).len() && 0 <= b < (w + l).len() && a != b
+            implies (w + l)[a] != (w + l)[b] by {
+            if a < w.len() && b >= w.len() {
+                lemma_disjoint_from_last(cells, w[a]);
+                assert((w + l)[b] == l[b - w.len()]);
+            } else if b < w.len() && a >= w.len() {
+                lemma_disjoint_from_last(cells, w[b]);
+                assert((w + l)[a] == l[a - w.len()]);
+            } else if a >= w.len() {
+                assert((w + l)[a] == l[a - w.len()]);
+                assert((w + l)[b] == l[b - w.len()]);
+            }
+        }
+        assert(block_walk(cells) == w + l);
+    }
+}
+
+/// A thing the walk of the earlier cells visits is not in the last cell.
+proof fn lemma_disjoint_from_last(cells: Seq<Seq<nat>>, x: nat)
+    requires
+        linked_once(cells),
+        cells.len() > 0,
+        block_walk(cells.drop_last()).contains(x),
+    ensures
+        !cells.last().contains(x),
+{
+    let init = cells.drop_last();
+    lemma_block_walk_contains(init, x);
+    let c = choose|c: int| 0 <= c < init.len() && #[trigger] init[c].contains(x);
+    assert(init[c] == cells[c]);
+    let i = choose|i: int| 0 <= i < cells[c].len() && cells[c][i] == x;
+    let d = cells.len() - 1;
+    if cells.last().contains(x) {
+        let j = choose|j: int| 0 <= j < cells[d].len() && cells[d][j] == x;
+        assert(cells[c][i] != cells[d][j]);
+    }
+}
+
+/// `PIT_CheckThing`'s solid-thing stop over a walk, from position `i`:
+/// does some thing from `i` on block?
+pub open spec fn finds_blocker(things: Seq<ProbeThing>, i: nat) -> bool
+    decreases things.len() - i,
+{
+    if i >= things.len() {
+        false
+    } else if blocks(things[i as int]) {
+        true
+    } else {
+        finds_blocker(things, i + 1)
+    }
+}
+
+/// The walk finds a blocker exactly when one of the things it visits
+/// blocks, wherever it lies.
+proof fn lemma_finds_blocker_any(things: Seq<ProbeThing>, i: nat)
+    ensures
+        finds_blocker(things, i) <==> exists|k: int| i <= k < things.len() && blocks(#[trigger] things[k]),
+    decreases things.len() - i,
+{
+    if i < things.len() {
+        lemma_finds_blocker_any(things, i + 1);
+        if exists|k: int| i <= k < things.len() && blocks(#[trigger] things[k]) {
+            let k = choose|k: int| i <= k < things.len() && blocks(#[trigger] things[k]);
+            if k > i && !blocks(things[i as int]) {
+                assert(i + 1 <= k);
+            }
+        }
+    }
+}
+
+/// So the order of the walk cannot change whether a move is blocked: two
+/// walks over the same things agree.
+proof fn lemma_blocked_ignores_order(a: Seq<ProbeThing>, b: Seq<ProbeThing>)
+    requires
+        a.to_set() == b.to_set(),
+    ensures
+        finds_blocker(a, 0) == finds_blocker(b, 0),
+{
+    lemma_finds_blocker_any(a, 0);
+    lemma_finds_blocker_any(b, 0);
+    if finds_blocker(a, 0) {
+        let k = choose|k: int| 0 <= k < a.len() && blocks(#[trigger] a[k]);
+        assert(a.to_set().contains(a[k]));
+        assert(b.to_set().contains(a[k]));
+        let j = choose|j: int| 0 <= j < b.len() && b[j] == a[k];
+        assert(blocks(b[j]));
+    }
+    if finds_blocker(b, 0) {
+        let k = choose|k: int| 0 <= k < b.len() && blocks(#[trigger] b[k]);
+        assert(b.to_set().contains(b[k]));
+        assert(a.to_set().contains(b[k]));
+        let j = choose|j: int| 0 <= j < a.len() && a[j] == b[k];
+        assert(blocks(a[j]));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// P_SlideMove after a mid-slide teleport (movement::p_slide_move_vanilla)
+// ---------------------------------------------------------------------------
+
+/// Vanilla `FixedMul`, as a floor division.
+pub open spec fn fixed_mul(a: int, b: int) -> int {
+    (a * b) / 65536
+}
+
+/// `P_HitSlideLine`'s projection of `(mx, my)` onto a wall: horizontal
+/// (kind 0) zeroes `my`, vertical (kind 1) zeroes `mx`, any other wall
+/// scales the move length `len` (`P_AproxDistance`) by the cosines.
+pub open spec fn hit_slide(kind: int, mx: int, my: int, len: int, cosd: int, cosl: int, sinl: int) -> (int, int) {
+    if kind == 0 {
+        (mx, 0)
+    } else if kind == 1 {
+        (0, my)
+    } else {
+        let newlen = fixed_mul(len, cosd);
+        (fixed_mul(newlen, cosl), fixed_mul(newlen, sinl))
+    }
+}
+
+/// `P_AproxDistance(dx, dy)`: `dx + dy - min(dx, dy) / 2` on magnitudes.
+pub open spec fn aprox_distance(dx: int, dy: int) -> int {
+    let ax = if dx < 0 { -dx } else { dx };
+    let ay = if dy < 0 { -dy } else { dy };
+    if ax < ay { ax + ay - ax / 2 } else { ax + ay - ay / 2 }
+}
+
+/// After a teleport zeroed the momentum, the slide's remainder
+/// (`FixedMul(mo->momx, frac)`, then `P_HitSlideLine`) is a zero move,
+/// so its last `P_TryMove` targets the destination itself.
+proof fn lemma_teleported_slide_stays(x: int, y: int, frac: int, kind: int, cosd: int, cosl: int, sinl: int)
+    ensures ({
+        let mx = fixed_mul(0, frac);
+        let my = fixed_mul(0, frac);
+        let (tx, ty) = hit_slide(kind, mx, my, aprox_distance(mx, my), cosd, cosl, sinl);
+        x + tx == x && y + ty == y
+    }),
+{
+    assert(fixed_mul(0, frac) == 0);
+    assert(aprox_distance(0, 0) == 0);
+    assert(fixed_mul(0, cosd) == 0);
+    assert(fixed_mul(0, cosl) == 0);
+    assert(fixed_mul(0, sinl) == 0);
 }
 
 } // verus!

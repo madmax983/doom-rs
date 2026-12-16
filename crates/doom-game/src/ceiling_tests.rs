@@ -369,6 +369,35 @@ fn crusher_kills_gibs_and_resets_its_speed_at_the_bottom() {
 }
 
 #[test]
+fn crusher_blood_thinks_on_the_tic_it_is_sprayed() {
+    // P_ChangeSector's blood is appended to the thinker list after the
+    // ceiling, so P_RunThinkers reaches it on the same tic: it counts its
+    // first frame down, and its P_TryMove is blocked by the live imp it was
+    // sprayed from (PIT_CheckThing finds the solid imp), zeroing the random
+    // momentum.
+    let (mut gs, mut level, _imp) = crusher_over_imp(CeilingType::CrushAndRaise);
+    let blood_of = |gs: &GameState| {
+        gs.mobjslab.iter_handles().find(|&h| {
+            gs.mobjslab
+                .get(h)
+                .is_some_and(|m| m.kind == doom_types::mobj_kind::MobjKind::Blood)
+        })
+    };
+    for _ in 0..200 {
+        crate::tic::tick_world(&mut gs, Some(&mut level));
+        if let Some(b) = blood_of(&gs) {
+            let mo = gs.mobjslab.get(b).unwrap();
+            let full = crate::tables::states()[crate::states::ids::S_BLOOD1 as usize].tics;
+            assert_eq!(mo.tics, full - 1, "thought on its first tic");
+            assert_eq!(mo.momx, Fixed16_16::ZERO, "blocked by the imp");
+            assert_eq!(mo.momy, Fixed16_16::ZERO, "blocked by the imp");
+            return;
+        }
+    }
+    panic!("the crusher must spray blood");
+}
+
+#[test]
 fn a_crusher_gibs_a_corpse_without_slowing() {
     let (mut gs, mut level) = tagged();
     level.sectors[LIFT].ceil_height = fx(15);

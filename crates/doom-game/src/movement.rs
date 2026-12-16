@@ -489,36 +489,94 @@ fn p_hit_slide_line(
     *tmymove = fixed_mul(newlen, fine_sine(lineangle));
 }
 
+/// The world a tracked `P_TryMove` runs against: the slab and level it
+/// moves in, and what fires the events each try records.
+///
+/// Vanilla `P_TryMove` touches items (`PIT_CheckThing`) and fires the lines
+/// the move crossed (`P_CrossSpecialLine`) before it returns, so a teleport
+/// line crossed by the first try of a `P_SlideMove` moves the player before
+/// the slide's next try is computed. [`p_slide_move_vanilla`] calls
+/// [`MoveWorld::after_try`] after every try to get the same order.
+pub trait MoveWorld {
+    /// The slab and level for the next try.
+    fn parts(&mut self) -> (&mut MobjSlab, &Level);
+    /// Fire the events one try recorded, in order, draining `events`.
+    fn after_try(&mut self, handle: MobjHandle, events: &mut Vec<MoveEvent>);
+}
+
+/// A [`MoveWorld`] that fires nothing and keeps every event, for callers
+/// (and tests) that only need the geometry.
+pub struct RecordingWorld<'a> {
+    /// The slab moved in.
+    pub slab: &'a mut MobjSlab,
+    /// The level moved in.
+    pub level: &'a Level,
+    /// Every event recorded so far, in order.
+    pub log: Vec<MoveEvent>,
+}
+
+impl MoveWorld for RecordingWorld<'_> {
+    fn parts(&mut self) -> (&mut MobjSlab, &Level) {
+        (self.slab, self.level)
+    }
+
+    fn after_try(&mut self, _handle: MobjHandle, events: &mut Vec<MoveEvent>) {
+        self.log.append(events);
+    }
+}
+
+/// One tracked `P_TryMove` against `world`, with its events fired before it
+/// returns (vanilla order).
+pub fn try_move_fired<W: MoveWorld + ?Sized>(
+    world: &mut W,
+    handle: MobjHandle,
+    x: Fixed16_16,
+    y: Fixed16_16,
+    events: &mut Vec<MoveEvent>,
+) -> bool {
+    let (slab, level) = world.parts();
+    let moved = p_try_move_commit_tracked(slab, handle, x, y, level, events);
+    world.after_try(handle, events);
+    moved
+}
+
+/// The actor's position and momentum, raw.
+fn pos_mom(slab: &MobjSlab, handle: MobjHandle) -> Option<(i32, i32, i32, i32, i32)> {
+    slab.get(handle).map(|mo| {
+        (
+            mo.x.raw(),
+            mo.y.raw(),
+            mo.momx.raw(),
+            mo.momy.raw(),
+            mo.radius.raw(),
+        )
+    })
+}
+
 /// Vanilla `P_SlideMove` (`p_map.c`): the blocked `momx/momy` move is retried
 /// as a slide along the first wall hit. Mutates the actor's position and
-/// momentum in place (via [`p_try_move_commit`]).
-pub fn p_slide_move_vanilla(
-    slab: &mut MobjSlab,
-    handle: MobjHandle,
-    level: &Level,
-    sink: &mut Vec<MoveEvent>,
-) {
+/// momentum in place.
+///
+/// Every `P_TryMove` fires its events through `world` before the slide goes
+/// on, so the rest of the slide sees what they did. After a teleport, the
+/// remainder is computed from the destination and the zeroed momentum, as
+/// vanilla re-reads `mo->x` and `mo->momx` after each try.
+pub fn p_slide_move_vanilla<W: MoveWorld + ?Sized>(world: &mut W, handle: MobjHandle) {
     use crate::geom::fixed_mul;
 
     let mut scratch: Vec<(i32, usize)> = Vec::new();
+    let mut events: Vec<MoveEvent> = Vec::new();
     let mut hitcount = 0;
 
     loop {
         hitcount += 1;
         if hitcount == 3 {
-            slide_stairstep(slab, handle, level, sink);
+            slide_stairstep(world, handle, &mut events);
             return;
         }
 
-        let Some((mo_x, mo_y, momx, momy, radius)) = slab.get(handle).map(|mo| {
-            (
-                mo.x.raw(),
-                mo.y.raw(),
-                mo.momx.raw(),
-                mo.momy.raw(),
-                mo.radius.raw(),
-            )
-        }) else {
+        let (slab, level) = world.parts();
+        let Some((mo_x, mo_y, momx, momy, radius)) = pos_mom(slab, handle) else {
             return;
         };
 
@@ -538,99 +596,74 @@ pub fn p_slide_move_vanilla(
             best_frac: FRACUNIT + 1,
             best_line: None,
         };
-
-        slide_traverse(
-            slab,
-            handle,
-            level,
-            leadx,
-            leady,
-            momx,
-            momy,
-            &mut scratch,
-            &mut state,
-        );
-        slide_traverse(
-            slab,
-            handle,
-            level,
-            trailx,
-            leady,
-            momx,
-            momy,
-            &mut scratch,
-            &mut state,
-        );
-        slide_traverse(
-            slab,
-            handle,
-            level,
-            leadx,
-            traily,
-            momx,
-            momy,
-            &mut scratch,
-            &mut state,
-        );
+        for (x, y) in [(leadx, leady), (trailx, leady), (leadx, traily)] {
+            slide_traverse(
+                slab,
+                handle,
+                level,
+                x,
+                y,
+                momx,
+                momy,
+                &mut scratch,
+                &mut state,
+            );
+        }
 
         // Move up to the wall.
         if state.best_frac == FRACUNIT + 1 {
-            slide_stairstep(slab, handle, level, sink);
+            slide_stairstep(world, handle, &mut events);
             return;
         }
 
         // Fudge a bit to make sure it doesn't hit.
-        let mut best_frac = state.best_frac - 0x800;
+        let best_frac = state.best_frac - 0x800;
         if best_frac > 0 {
             let newx = fixed_mul(momx, best_frac);
             let newy = fixed_mul(momy, best_frac);
-            if !p_try_move_commit_tracked(
-                slab,
+            if !try_move_fired(
+                world,
                 handle,
                 Fixed16_16::from_raw(mo_x + newx),
                 Fixed16_16::from_raw(mo_y + newy),
-                level,
-                sink,
+                &mut events,
             ) {
-                slide_stairstep(slab, handle, level, sink);
+                slide_stairstep(world, handle, &mut events);
                 return;
             }
         }
 
         // Continue along the wall: compute the remainder.
-        best_frac = FRACUNIT - (state.best_frac - 0x800 + 0x800);
-        if best_frac > FRACUNIT {
-            best_frac = FRACUNIT;
+        let mut rest = FRACUNIT - (best_frac + 0x800);
+        if rest > FRACUNIT {
+            rest = FRACUNIT;
         }
-        if best_frac <= 0 {
+        if rest <= 0 {
             return;
         }
 
-        let mut tmxmove = fixed_mul(momx, best_frac);
-        let mut tmymove = fixed_mul(momy, best_frac);
-
+        // Vanilla reads `mo->momx`/`mo->x` again here: a teleport fired by
+        // the try above moved the actor and zeroed its momentum.
+        let (slab, level) = world.parts();
+        let Some((cx, cy, momx, momy, _)) = pos_mom(slab, handle) else {
+            return;
+        };
+        let mut tmxmove = fixed_mul(momx, rest);
+        let mut tmymove = fixed_mul(momy, rest);
         if let Some(bl) = state.best_line {
-            let (sx, sy) = slab
-                .get(handle)
-                .map_or((mo_x, mo_y), |mo| (mo.x.raw(), mo.y.raw()));
-            p_hit_slide_line(level, bl, sx, sy, &mut tmxmove, &mut tmymove);
+            p_hit_slide_line(level, bl, cx, cy, &mut tmxmove, &mut tmymove);
         }
-
         if let Some(mo) = slab.get_mut(handle) {
             mo.momx = Fixed16_16::from_raw(tmxmove);
             mo.momy = Fixed16_16::from_raw(tmymove);
         }
 
-        let (cx, cy) = slab
-            .get(handle)
-            .map_or((mo_x, mo_y), |mo| (mo.x.raw(), mo.y.raw()));
-        if p_try_move_commit_tracked(
-            slab,
+        if try_move_fired(
+            world,
             handle,
             Fixed16_16::from_raw(cx + tmxmove),
             Fixed16_16::from_raw(cy + tmymove),
-            level,
-            sink,
+            &mut events,
         ) {
             return;
         }
@@ -639,18 +672,22 @@ pub fn p_slide_move_vanilla(
 }
 
 /// Vanilla `stairstep` fallback inside `P_SlideMove`.
-fn slide_stairstep(
-    slab: &mut MobjSlab,
+fn slide_stairstep<W: MoveWorld + ?Sized>(
+    world: &mut W,
     handle: MobjHandle,
-    level: &Level,
-    sink: &mut Vec<MoveEvent>,
+    events: &mut Vec<MoveEvent>,
 ) {
-    let Some((mo_x, mo_y, momx, momy)) = slab.get(handle).map(|mo| (mo.x, mo.y, mo.momx, mo.momy))
-    else {
+    let (slab, _) = world.parts();
+    let Some((mo_x, mo_y, momy)) = slab.get(handle).map(|mo| (mo.x, mo.y, mo.momy)) else {
         return;
     };
-    if !p_try_move_commit_tracked(slab, handle, mo_x, mo_y + momy, level, sink) {
-        p_try_move_commit_tracked(slab, handle, mo_x + momx, mo_y, level, sink);
+    if !try_move_fired(world, handle, mo_x, mo_y + momy, events) {
+        // Vanilla reads `mo->x`, `mo->y` and `mo->momx` afresh.
+        let (slab, _) = world.parts();
+        let Some((mo_x, mo_y, momx)) = slab.get(handle).map(|mo| (mo.x, mo.y, mo.momx)) else {
+            return;
+        };
+        try_move_fired(world, handle, mo_x + momx, mo_y, events);
     }
 }
 
@@ -881,8 +918,15 @@ fn clamp_i128_to_i32(v: i128) -> i32 {
 /// `olddir`/`turnaround` seed of the ensuing `P_NewChaseDir`.
 ///
 /// Missiles and charging lost souls (`MF_SKULLFLY`) take damage-dealing
-/// `PIT_CheckThing` branches handled elsewhere (the missile path in `tic.rs`,
-/// `missile_check_things`), so the walk thing-block does not apply to them.
+/// `PIT_CheckThing` branches handled elsewhere (`missile_check_things` and
+/// `skull_check_things` in `tic.rs`), so the walk thing-block does not apply
+/// to them.
+///
+/// The things come in vanilla blockmap order
+/// ([`MobjSlab::things_near`]), so a solid thing whose centre lies outside
+/// the box widened by `MAXRADIUS`, or one not linked into the blockmap,
+/// never blocks: a mover may overlap a thing wider than 32 units, as in
+/// vanilla.
 fn move_blocked_by_solid_thing(
     slab: &MobjSlab,
     handle: MobjHandle,
@@ -894,7 +938,7 @@ fn move_blocked_by_solid_thing(
     if mo_flags & (flags::MF_MISSILE | flags::MF_SKULLFLY) != 0 {
         return false;
     }
-    for other in slab.iter_handles() {
+    for other in slab.things_near(new_x, new_y, radius) {
         if other == handle {
             continue;
         }
@@ -919,6 +963,22 @@ fn move_blocked_by_solid_thing(
         }
     }
     false
+}
+
+/// Vanilla `P_CheckPosition`'s thing pass alone for `handle` probing
+/// `(x, y)`: does a solid thing, in blockmap order, overlap its box there?
+/// Used without a level (unit tests), where there are no lines to check.
+#[must_use]
+pub(crate) fn thing_blocks_position(
+    slab: &MobjSlab,
+    handle: MobjHandle,
+    x: Fixed16_16,
+    y: Fixed16_16,
+) -> bool {
+    slab.get(handle).is_some_and(|mo| {
+        mo.flags & flags::MF_NOCLIP == 0
+            && move_blocked_by_solid_thing(slab, handle, mo.radius, mo.flags, x, y)
+    })
 }
 
 /// Vanilla `P_CheckPosition` used as a pure fit test (`PIT_VileCheck`).
@@ -1116,9 +1176,11 @@ fn try_move_with_blocker(
                             }),
                         );
                     }
+                    // `!tmthing->player`: a barrel or a dead monster's
+                    // corpse sliding on thrust is blocked too.
                     let is_monster = slab
                         .get(handle)
-                        .is_some_and(|mo| mo.flags & flags::MF_COUNTKILL != 0);
+                        .is_some_and(|mo| mo.kind != doom_types::mobj_kind::MobjKind::Player);
                     if ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0 && is_monster {
                         return (
                             false,
@@ -1409,9 +1471,11 @@ pub fn move_spechit(
     }
 
     let is_missile = mo_flags & flags::MF_MISSILE != 0;
-    // `P_Move` is only ever called for non-player monsters, so the vanilla
-    // `!tmthing->player` guard on `ML_BLOCKMONSTERS` is always satisfied here.
-    let blocks_monsters = mo_flags & flags::MF_COUNTKILL != 0;
+    // Vanilla `PIT_CheckLine`: `ML_BLOCKMONSTERS` blocks every mover that is
+    // not a player (`!tmthing->player`), counted monster or not.
+    let blocks_monsters = slab
+        .get(handle)
+        .is_some_and(|mo| mo.kind != doom_types::mobj_kind::MobjKind::Player);
 
     let left = new_x - radius;
     let right = new_x + radius;

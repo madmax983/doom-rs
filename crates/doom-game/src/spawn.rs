@@ -472,27 +472,15 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
     };
     let kind = k;
 
-    let spawn_radius = crate::tables::mobjinfo()[kind as usize].radius;
-    let spawn_blocked = gs.mobjslab.iter_handles().any(|other| {
-        if other == handle {
-            return false;
+    // Vanilla `P_CheckPosition (mobj, x, y)` with the corpse as `tmthing`:
+    // things in blockmap order, then lines. No step or dropoff checks.
+    let fits = match level {
+        Some(level) => {
+            crate::movement::p_check_position(&gs.mobjslab, handle, spawn_x, spawn_y, level, false)
         }
-        let Some(mo) = gs.mobjslab.get(other) else {
-            return false;
-        };
-        if mo.flags & flags::MF_SOLID == 0 || mo.health <= 0 {
-            return false;
-        }
-
-        let combined_radius = spawn_radius + mo.radius;
-        (spawn_x - mo.x).abs() < combined_radius && (spawn_y - mo.y).abs() < combined_radius
-    });
-    if spawn_blocked {
-        return false;
-    }
-    if let Some(level) = level
-        && !crate::movement::p_try_move(&gs.mobjslab, handle, spawn_x, spawn_y, level)
-    {
+        None => !crate::movement::thing_blocks_position(&gs.mobjslab, handle, spawn_x, spawn_y),
+    };
+    if !fits {
         return false;
     }
 

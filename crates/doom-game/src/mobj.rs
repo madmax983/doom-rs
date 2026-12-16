@@ -355,6 +355,77 @@ impl Clone for Slot {
     }
 }
 
+/// Vanilla `MAXRADIUS` in raw fixed point: the largest thing radius the
+/// blockmap searches allow for (32 map units).
+pub const MAXRADIUS: i32 = 32 << 16;
+
+/// Iterator returned by [`MobjSlab::things_near`]: vanilla
+/// `P_BlockThingsIterator` order over a box of cells.
+#[derive(Clone)]
+pub struct BlockThings<'a> {
+    slab: &'a MobjSlab,
+    walk: Walk,
+}
+
+/// Position of a [`BlockThings`] walk.
+#[derive(Clone, Copy)]
+enum Walk {
+    /// Blockmap cells up to column `xh`, rows `yl..=yh`, at cell
+    /// `(bx, by)`, `next` being the next thing of that cell's list.
+    Cells {
+        xh: i32,
+        yl: i32,
+        yh: i32,
+        bx: i32,
+        by: i32,
+        next: MobjHandle,
+    },
+    /// No blockmap: every slot from `next` on.
+    Slots { next: u32 },
+}
+
+impl Iterator for BlockThings<'_> {
+    type Item = MobjHandle;
+
+    fn next(&mut self) -> Option<MobjHandle> {
+        match &mut self.walk {
+            Walk::Slots { next } => {
+                while *next < self.slab.slot_count() {
+                    let i = *next;
+                    *next += 1;
+                    if let Some(h) = self.slab.handle_at(i) {
+                        return Some(h);
+                    }
+                }
+                None
+            }
+            Walk::Cells {
+                xh,
+                yl,
+                yh,
+                bx,
+                by,
+                next,
+            } => loop {
+                if *bx > *xh || *yl > *yh {
+                    return None;
+                }
+                if let Some(t) = self.slab.get(*next) {
+                    let h = *next;
+                    *next = t.bnext;
+                    return Some(h);
+                }
+                *by += 1;
+                if *by > *yh {
+                    *by = *yl;
+                    *bx += 1;
+                }
+                *next = self.slab.block_things_head(*bx, *by);
+            },
+        }
+    }
+}
+
 /// Generational slab arena — the backing store for all live actors.
 ///
 /// Slot indices are stable; the generation counter prevents use-after-free.
@@ -492,6 +563,46 @@ impl MobjSlab {
             return MobjHandle::NULL;
         }
         self.blocklinks[(row * self.bmap_width + col) as usize]
+    }
+
+    /// The things vanilla `P_CheckPosition`'s thing pass visits for a mover
+    /// of half-width `radius` probing `(x, y)`, in vanilla order
+    /// (`P_BlockThingsIterator` under `PIT_CheckThing`).
+    ///
+    /// The box is widened by `MAXRADIUS` (32 units) on every side, because a
+    /// thing is linked only into the cell holding its centre. Cells are
+    /// walked column by column (`x` outer, `y` inner); cells outside the
+    /// blockmap are skipped; each cell's list runs from its head (newest link
+    /// first). Things with `MF_NOBLOCKMAP` and things whose centre lies in a
+    /// cell the widened box misses are never visited, exactly as in vanilla.
+    /// Without a blockmap (unit tests) every occupied slot is visited in slot
+    /// order instead.
+    #[must_use]
+    pub fn things_near(&self, x: Fixed16_16, y: Fixed16_16, radius: Fixed16_16) -> BlockThings<'_> {
+        if self.bmap_width <= 0 || self.bmap_height <= 0 {
+            return BlockThings {
+                slab: self,
+                walk: Walk::Slots { next: 0 },
+            };
+        }
+        let cell = |v: i32, org: i32, widen: i32| {
+            v.wrapping_sub(org).wrapping_add(widen) >> Self::MAPBLOCKSHIFT
+        };
+        let xl = cell((x - radius).raw(), self.bmap_orgx, -MAXRADIUS);
+        let xh = cell((x + radius).raw(), self.bmap_orgx, MAXRADIUS);
+        let yl = cell((y - radius).raw(), self.bmap_orgy, -MAXRADIUS);
+        let yh = cell((y + radius).raw(), self.bmap_orgy, MAXRADIUS);
+        BlockThings {
+            slab: self,
+            walk: Walk::Cells {
+                xh: xh.min(self.bmap_width - 1),
+                yl: yl.max(0),
+                yh: yh.min(self.bmap_height - 1),
+                bx: xl.max(0),
+                by: yl.max(0),
+                next: self.block_things_head(xl.max(0), yl.max(0)),
+            },
+        }
     }
 
     /// Port of `P_SetThingPosition`'s blockmap-link step (`p_maputl.c:391`).

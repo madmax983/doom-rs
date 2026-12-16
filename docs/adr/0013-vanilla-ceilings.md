@@ -80,7 +80,8 @@ stateDiagram-v2
   tics match on all 765 tics. Blood sprays still differ: they first think
   one tic late (movers run after mobjs, not in thinker order) and an idle
   thing with no momentum never falls. Both are mobj-thinker gaps outside
-  this change.
+  this change. (ADR 0015 and ADR 0018 closed them: the crusher map now
+  matches Chocolate on every actor row.)
 - The oracle patch gained `CHOCO_ACTORS_CSV`, the actor dump that
   `doom-app --verify-actors` already wrote.
 - Verus lemmas `lemma_stasis_round_trip` and
