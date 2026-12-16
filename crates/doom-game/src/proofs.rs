@@ -1449,4 +1449,161 @@ proof fn lemma_teleported_slide_stays(x: int, y: int, frac: int, kind: int, cosd
     assert(fixed_mul(0, sinl) == 0);
 }
 
+// ---------------------------------------------------------------------------
+// Sector thing lists (mobj::MobjSlab::set_thing_position, Mobj::sector_link)
+// ---------------------------------------------------------------------------
+
+/// A sector's `thinglist`, as the link stamps of its things, head first,
+/// runs strictly from the newest link to the oldest.
+pub open spec fn newest_first(s: Seq<int>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] > s[j]
+}
+
+/// Every stamp in the list was handed out at or before `clock`.
+pub open spec fn stamped_by(s: Seq<int>, clock: int) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> s[i] <= clock
+}
+
+/// `P_SetThingPosition`: the clock ticks and the thing goes to the head
+/// with the new stamp. The list stays newest first.
+proof fn lemma_link_keeps_newest_first(s: Seq<int>, clock: int)
+    requires
+        newest_first(s),
+        stamped_by(s, clock),
+    ensures
+        newest_first(seq![clock + 1] + s),
+        stamped_by(seq![clock + 1] + s, clock + 1),
+{
+    let t = seq![clock + 1] + s;
+    assert forall|i: int, j: int| 0 <= i < j < t.len() implies t[i] > t[j] by {
+        if i == 0 {
+            assert(t[j] == s[j - 1]);
+        } else {
+            assert(t[i] == s[i - 1] && t[j] == s[j - 1]);
+        }
+    }
+    assert forall|i: int| 0 <= i < t.len() implies t[i] <= clock + 1 by {
+        if i > 0 {
+            assert(t[i] == s[i - 1]);
+        }
+    }
+}
+
+/// `P_UnsetThingPosition`: unlinking any thing keeps the rest newest first.
+proof fn lemma_unlink_keeps_newest_first(s: Seq<int>, k: int, clock: int)
+    requires
+        newest_first(s),
+        stamped_by(s, clock),
+        0 <= k < s.len(),
+    ensures
+        newest_first(s.remove(k)),
+        stamped_by(s.remove(k), clock),
+{
+    let t = s.remove(k);
+    assert forall|i: int, j: int| 0 <= i < j < t.len() implies t[i] > t[j] by {
+        let si = if i < k { i } else { i + 1 };
+        let sj = if j < k { j } else { j + 1 };
+        assert(t[i] == s[si] && t[j] == s[sj]);
+    }
+    assert forall|i: int| 0 <= i < t.len() implies t[i] <= clock by {
+        let si = if i < k { i } else { i + 1 };
+        assert(t[i] == s[si]);
+    }
+}
+
+/// The head of a newest-first list is its largest stamp.
+proof fn lemma_newest_first_head_is_max(s: Seq<int>, x: int)
+    requires
+        newest_first(s),
+        s.len() > 0,
+        s.contains(x),
+    ensures
+        s[0] >= x,
+{
+    let k = choose|k: int| 0 <= k < s.len() && s[k] == x;
+    if k > 0 {
+        assert(s[0] > s[k]);
+    }
+}
+
+/// Two newest-first lists holding the same stamps are the same list: the
+/// order by stamp is the only order a sector list can have, so sorting by
+/// `Mobj::sector_link` reproduces vanilla's `thinglist` exactly.
+proof fn lemma_newest_first_unique(a: Seq<int>, b: Seq<int>)
+    requires
+        newest_first(a),
+        newest_first(b),
+        a.len() == b.len(),
+        forall|x: int| a.contains(x) <==> b.contains(x),
+    ensures
+        a == b,
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        assert(a.contains(a[0]));
+        assert(b.contains(b[0]));
+        lemma_newest_first_head_is_max(a, b[0]);
+        lemma_newest_first_head_is_max(b, a[0]);
+        assert(a[0] == b[0]);
+        let ta = a.subrange(1, a.len() as int);
+        let tb = b.subrange(1, b.len() as int);
+        assert(newest_first(ta)) by {
+            assert forall|i: int, j: int| 0 <= i < j < ta.len() implies ta[i] > ta[j] by {
+                assert(ta[i] == a[i + 1] && ta[j] == a[j + 1]);
+            }
+        }
+        assert(newest_first(tb)) by {
+            assert forall|i: int, j: int| 0 <= i < j < tb.len() implies tb[i] > tb[j] by {
+                assert(tb[i] == b[i + 1] && tb[j] == b[j + 1]);
+            }
+        }
+        assert forall|x: int| ta.contains(x) <==> tb.contains(x) by {
+            if ta.contains(x) {
+                let k = choose|k: int| 0 <= k < ta.len() && ta[k] == x;
+                assert(a[k + 1] == x);
+                assert(a[0] > a[k + 1]);
+                assert(b.contains(x));
+                let m = choose|m: int| 0 <= m < b.len() && b[m] == x;
+                assert(m != 0);
+                assert(tb[m - 1] == x);
+            }
+            if tb.contains(x) {
+                let k = choose|k: int| 0 <= k < tb.len() && tb[k] == x;
+                assert(b[k + 1] == x);
+                assert(b[0] > b[k + 1]);
+                assert(a.contains(x));
+                let m = choose|m: int| 0 <= m < a.len() && a[m] == x;
+                assert(m != 0);
+                assert(ta[m - 1] == x);
+            }
+        }
+        lemma_newest_first_unique(ta, tb);
+        assert(a =~= seq![a[0]] + ta);
+        assert(b =~= seq![b[0]] + tb);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Door wait at the top (specials::DOOR_WAIT, vanilla VDOORWAIT)
+// ---------------------------------------------------------------------------
+
+/// Vanilla `VDOORWAIT`.
+pub open spec fn vdoorwait() -> int { 150 }
+
+/// `T_VerticalDoor`'s `topcountdown` after `n` waiting tics.
+pub open spec fn door_countdown_after(n: nat) -> int {
+    vdoorwait() - n
+}
+
+/// The door stays at the top on each of the first 149 waiting tics and
+/// starts closing on the 150th (`if (!--door->topcountdown)`).
+proof fn lemma_door_waits_vdoorwait(n: nat)
+    requires
+        1 <= n <= vdoorwait(),
+    ensures
+        (door_countdown_after(n) == 0) <==> (n == vdoorwait()),
+        door_countdown_after(n) >= 0,
+{
+}
+
 } // verus!

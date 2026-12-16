@@ -145,7 +145,9 @@ pub struct Scene<'a> {
     pub anim_time: u32,
     /// The sky texture (`skytexture`).
     pub sky_texture: [u8; 8],
-    /// Things to draw.
+    /// Things to draw, oldest sector link first: the renderer head-inserts
+    /// them into per-sector lists like `P_SetThingPosition`, and that order
+    /// decides how equal-scale sprites overlap.
     pub things: &'a [ThingSprite],
     /// The weapon and its flash, in `ps_weapon`, `ps_flash` order.
     pub psprites: &'a [PlayerSprite],
@@ -595,7 +597,9 @@ impl<'f, 's> Frame<'f, 's> {
 
     /// Build the per-sector thing lists (`sector->thinglist`): a thing is
     /// linked at the head, so later things come first, as after vanilla's
-    /// `P_SetThingPosition`.
+    /// `P_SetThingPosition`. [`Scene::things`] must therefore list things
+    /// oldest link first (see `MobjSlab::sector_link_order`) for
+    /// equal-scale sprites to overlap as in vanilla.
     fn link_things(&mut self) {
         let level = self.scene.level;
         let st = &mut *self.st;

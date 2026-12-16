@@ -402,6 +402,8 @@ pub(crate) struct DoomGame {
     view_renderer: ViewRenderer,
     /// Scratch list of the things handed to the view each frame.
     view_things: Vec<ThingSprite>,
+    /// Scratch for [`doom_game::mobj::MobjSlab::sector_link_order`].
+    view_handles: Vec<doom_game::mobj::MobjHandle>,
     /// WAD-based HU font (STCFN patches). `None` until WAD is attached.
     wad_font: Option<WadFont>,
     /// WAD stack for patch lookups and stacked map loads.
@@ -622,6 +624,7 @@ impl DoomGame {
             transition_buttons_down: 0,
             view_renderer: ViewRenderer::new(),
             view_things: Vec::new(),
+            view_handles: Vec::new(),
             cogmind_state: cogmind::CogmindState::new(),
             finale_ultimate: false,
             quit_countdown: None,
@@ -1948,28 +1951,26 @@ impl DoomApp for DoomGame {
             self.view_things.clear();
             // Vanilla never links MF_NOSECTOR things into a sector's thing
             // list, so they are never drawn (the Icon of Sin's shooter and
-            // spawn spots). S_NULL (SPR_NONE) has nothing to draw.
-            self.view_things.extend(
-                self.gs
-                    .mobjslab
-                    .iter_handles()
-                    .filter_map(|h| self.gs.mobjslab.get(h))
-                    .filter(|mo| mo.flags & doom_game::mobj::flags::MF_NOSECTOR == 0)
-                    .filter_map(|mo| {
-                        let state = doom_game::tables::states().get(mo.state.0 as usize)?;
-                        (state.sprite != doom_game::states::sprite_names::SPR_NONE).then_some(
-                            ThingSprite {
-                                x: mo.x.raw(),
-                                y: mo.y.raw(),
-                                z: mo.z.raw(),
-                                angle: mo.angle.0,
-                                sprite: state.sprite,
-                                frame: state.frame,
-                                flags: mo.flags,
-                            },
-                        )
-                    }),
-            );
+            // spawn spots). S_NULL (SPR_NONE) has nothing to draw. Things go
+            // to the renderer oldest link first, so its head-inserted sector
+            // lists match `sector->thinglist` (equal-scale sprite overlap).
+            self.gs.mobjslab.sector_link_order(&mut self.view_handles);
+            self.view_things
+                .extend(self.view_handles.iter().filter_map(|&h| {
+                    let mo = self.gs.mobjslab.get(h)?;
+                    let state = doom_game::tables::states().get(mo.state.0 as usize)?;
+                    (state.sprite != doom_game::states::sprite_names::SPR_NONE).then_some(
+                        ThingSprite {
+                            x: mo.x.raw(),
+                            y: mo.y.raw(),
+                            z: mo.z.raw(),
+                            angle: mo.angle.0,
+                            sprite: state.sprite,
+                            frame: state.frame,
+                            flags: mo.flags,
+                        },
+                    )
+                }));
             let psprites = self.player_sprites();
             let invisibility = self.gs.player.powers[doom_game::player::powers::PW_INVISIBILITY];
             let scene = Scene {
