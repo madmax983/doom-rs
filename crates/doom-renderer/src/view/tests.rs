@@ -20,6 +20,8 @@ const FLOOR: u8 = 20;
 const CEILING: u8 = 30;
 const SKY: u8 = 50;
 const SPRITE: u8 = 40;
+/// A second sprite colour (barrel frame B), to see which of two sprites wins.
+const SPRITE_B: u8 = 41;
 
 // ---------------------------------------------------------------------------
 // WAD building
@@ -136,6 +138,7 @@ fn assets() -> Assets {
         ("F_END", Vec::new()),
         ("S_START", Vec::new()),
         ("BAR1A0", picture(16, 32, 8, 32, SPRITE)),
+        ("BAR1B0", picture(16, 32, 8, 32, SPRITE_B)),
         ("PISGA0", picture(57, 62, -126, -106, SPRITE)),
         ("S_END", Vec::new()),
     ]);
@@ -445,6 +448,45 @@ fn sprites_in_front_are_drawn_and_behind_are_not() {
     s.things = &behind;
     let (fb, _) = render(&s, &ViewWindow::FULL);
     assert!((0..200).all(|y| (0..320).all(|x| px(&fb, x, y) != SPRITE)));
+}
+
+/// Two sprites at one spot have equal scales, so `R_SortVisSprites` keeps
+/// their projection order, which is the sector's `thinglist` order. Things
+/// are head-inserted (`P_SetThingPosition`), so the list runs newest link
+/// first and the oldest link is drawn last, on top. The scene lists things
+/// oldest link first.
+#[test]
+fn equal_scale_sprites_overlap_in_sector_list_order() {
+    let a = assets();
+    let level = room("CEIL");
+    let barrel = sprite_index("BAR1");
+    let thing = |frame: u8| ThingSprite {
+        x: 0,
+        y: 0,
+        z: 0,
+        angle: 0,
+        sprite: barrel,
+        frame,
+        flags: 0,
+    };
+    let mut s = scene(&level, &a, viewer(-96, 0, 0));
+    let a_older = [thing(0), thing(1)];
+    s.things = &a_older;
+    let (fb, _) = render(&s, &ViewWindow::FULL);
+    assert_eq!(
+        px(&fb, 160, 140),
+        SPRITE,
+        "the older link (frame A) is on top"
+    );
+
+    let b_older = [thing(1), thing(0)];
+    s.things = &b_older;
+    let (fb, _) = render(&s, &ViewWindow::FULL);
+    assert_eq!(
+        px(&fb, 160, 140),
+        SPRITE_B,
+        "the older link (frame B) is on top"
+    );
 }
 
 /// A 57x62 pistol with vanilla offsets at `WEAPONTOP`: bottom row on the

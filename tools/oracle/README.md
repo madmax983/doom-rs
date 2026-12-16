@@ -197,7 +197,11 @@ DEMO2 3,025 of 3,835, DEMO3 1,648 of 2,133. After vanilla
 `P_ZMovement` for every thinker (ADR 0015): DEMO1 4,990 of 5,025, DEMO2
 3,768 of 3,835, DEMO3 2,127 of 2,133. Every differing frame traced so
 far comes from a game-state difference or a read past the end of a sprite
-lump (doom-rs reads zeros, vanilla reads whatever memory follows).
+lump (doom-rs reads zeros, vanilla reads whatever memory follows). After
+ADR 0019 (sector thing-list order, `VDOORWAIT`): DEMO1 5,020 of 5,025,
+DEMO2 3,830 of 3,835, DEMO3 2,131 of 2,133, and every remaining frame is
+such a read. Chocolate's bytes there come from its heap, so two Chocolate
+runs can disagree on them (DEMO1 tic 2747, DEMO2 tics 2153 and 2284).
 
 ## Files in this dir (committed)
 

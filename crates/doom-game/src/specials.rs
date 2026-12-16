@@ -42,7 +42,7 @@ const DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(2);
 /// early, which can prematurely break a monster's line-of-sight through the
 /// doorway and desync demos (e.g. DEMO1/E1M5: an ambush trooper failed to wake
 /// at lt285 because the doorway had already shut).
-const DOOR_WAIT: i32 = 150;
+pub(crate) const DOOR_WAIT: i32 = 150;
 
 /// Door speed for blazing (fast) doors in map units per tic.
 const BLAZING_DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(8);
