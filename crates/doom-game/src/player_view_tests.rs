@@ -111,7 +111,11 @@ fn oofs(gs: &GameState) -> usize {
 
 /// Tick the player once (as `GameState::tick` does) and advance `level_time`.
 fn tic(gs: &mut GameState, level: &mut doom_map::Level) {
+    // The player never moves sideways here, so its cached floor and ceiling
+    // are those of the room.
+    crate::movement::store_tm_heights(&mut gs.mobjslab, gs.player.handle, level);
     crate::tic::tick_player(gs, TicCmd::default(), Some(level));
+    crate::tic::think_player_mobj(gs, Some(level));
     gs.stats.level_time += 1;
 }
 

@@ -72,6 +72,8 @@ pub mod teleport;
 
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
+#[cfg(test)]
+mod test_levels;
 pub mod tic;
 pub mod trace;
 pub mod weapon_fire;
@@ -107,6 +109,7 @@ pub use movers::{
 pub use phase::{GamePhase, GamePhaseController, MapId};
 pub use pickups::{
     doomed_type_to_kind, kind_to_doomed_type, p_check_pickups, p_touch_special_thing,
+    p_touch_specials_at,
 };
 pub use player::PlayerState;
 pub use projectile::{ProjectileInfo, p_spawn_missile, p_spawn_player_missile, projectile_info};

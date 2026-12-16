@@ -165,6 +165,12 @@ pub struct PlayerState {
     pub extra_light: u8,
     /// Was use held last tic (prevents continuous use on key hold).
     pub use_down: bool,
+    /// Vanilla `player_t::cmd`: this tic's command, stored by
+    /// `P_PlayerThink` (after the chainsaw lunge rewrites it) and read again
+    /// by the player's `P_XYMovement`, whose STOPSPEED snap waits for a
+    /// command with no movement. Transient: not saved, as every tic stores a
+    /// fresh one before it is read.
+    pub cmd: doom_types::TicCmd,
 
     // --- Power-ups: remaining tics (0 = not active) ---
     /// Active duration remaining for each power-up type (e.g. Invulnerability, Invisibility).
@@ -243,6 +249,7 @@ impl PlayerState {
             viewz: crate::player_view::VIEWHEIGHT,
             extra_light: 0,
             use_down: false,
+            cmd: doom_types::TicCmd::default(),
             powers: [0; NUM_POWERS],
             god_mode: false,
             noclip: false,

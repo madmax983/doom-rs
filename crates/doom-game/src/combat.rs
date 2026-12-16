@@ -557,8 +557,9 @@ fn line_open(level: &Level, ld: &doom_map::Linedef) -> Option<LineOpen> {
     })
 }
 
+/// Whether a flat name is vanilla's `skyflatnum` (`F_SKY1`).
 #[inline]
-const fn is_sky_flat(name: [u8; 8]) -> bool {
+pub(crate) const fn is_sky_flat(name: [u8; 8]) -> bool {
     name[0].eq_ignore_ascii_case(&b'F')
         && name[1] == b'_'
         && name[2].eq_ignore_ascii_case(&b'S')

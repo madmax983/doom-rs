@@ -5896,13 +5896,13 @@ mod tests {
     }
 
     /// Regression for the DEMO1 tic-32 spurious-damage bug: vanilla's
-    /// `P_PlayerInSpecialSector` runs at the start of `P_PlayerThink`, BEFORE the
+    /// `P_PlayerInSpecialSector` runs in `P_PlayerThink`, BEFORE the
     /// player mobj's z is integrated for the tic, so a player still descending a
     /// stair onto a nukage floor has `z != floorheight` and is NOT damaged that
     /// tic — even on a damaging period. `p_player_in_special_sector` reproduces
     /// this with its "falling, not all the way down yet" early return; combined
-    /// with the `tick_player` ordering (check before `p_move_player`), it prevents
-    /// applying floor damage one tic early.
+    /// with the tic ordering (`tick_player` checks before the player's own
+    /// thinker integrates z), it prevents applying floor damage one tic early.
     #[test]
     fn special_sector_no_damage_while_still_descending() {
         let mut gs = GameState::new("TEST");

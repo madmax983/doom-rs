@@ -45,6 +45,11 @@
 //!   the first destination in thinker order there, and it finds nothing
 //!   only when no tagged sector holds one; a teleported player is frozen
 //!   for exactly `TELEPORT_REACTIONTIME` tics.
+//! - `pickups::check_thing_touches` (the `MF_SPECIAL` branch of vanilla
+//!   `PIT_CheckThing` under `P_CheckPosition`) touches, in blockmap order,
+//!   exactly the overlapping specials up to and including the first
+//!   overlapping solid thing: never a thing past that blocker, never a
+//!   non-special or non-overlapping one, each at most once.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -1065,6 +1070,139 @@ proof fn lemma_teleport_freeze(n: nat)
 {
     if n > 0 {
         lemma_teleport_freeze((n - 1) as nat);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PIT_CheckThing item touches (pickups::check_thing_touches)
+// ---------------------------------------------------------------------------
+
+/// One thing in `P_CheckPosition`'s blockmap walk, as `PIT_CheckThing` sees
+/// it: `overlaps` already folds in the `MF_SOLID|MF_SPECIAL|MF_SHOOTABLE`
+/// gate, the box test and `thing != tmthing`.
+pub struct ProbeThing {
+    pub overlaps: bool,
+    pub special: bool,
+    pub solid: bool,
+}
+
+/// `PIT_CheckThing` stops the walk on this thing (`return !solid` /
+/// `return !(thing->flags & MF_SOLID)` with an overlap).
+pub open spec fn blocks(t: ProbeThing) -> bool {
+    t.overlaps && t.solid
+}
+
+/// Models `check_thing_touches` from position `i` of the walk: the indices
+/// of the things it hands to `P_TouchSpecialThing`, in order.
+pub open spec fn touches_from(things: Seq<ProbeThing>, i: nat) -> Seq<nat>
+    decreases things.len() - i,
+{
+    if i >= things.len() {
+        Seq::empty()
+    } else {
+        let t = things[i as int];
+        let here: Seq<nat> = if t.overlaps && t.special { seq![i] } else { Seq::empty() };
+        if blocks(t) {
+            here
+        } else {
+            here + touches_from(things, i + 1)
+        }
+    }
+}
+
+/// The intended meaning: `j` is touched by a walk from `i` exactly when it
+/// is an overlapping special and nothing from `i` up to (not including) it
+/// blocks.
+pub open spec fn touched(things: Seq<ProbeThing>, i: nat, j: nat) -> bool {
+    i <= j < things.len() && things[j as int].overlaps && things[j as int].special
+        && forall|k: int| i <= k < j ==> !blocks(#[trigger] things[k])
+}
+
+/// Every index the walk returns lies in `[i, len)`, in strictly increasing
+/// order (so no thing is touched twice).
+proof fn lemma_touches_sorted(things: Seq<ProbeThing>, i: nat)
+    ensures
+        forall|a: int| 0 <= a < touches_from(things, i).len()
+            ==> i <= #[trigger] touches_from(things, i)[a] < things.len(),
+        forall|a: int, b: int| 0 <= a < b < touches_from(things, i).len()
+            ==> touches_from(things, i)[a] < touches_from(things, i)[b],
+    decreases things.len() - i,
+{
+    if i < things.len() {
+        lemma_touches_sorted(things, i + 1);
+        let t = things[i as int];
+        let here: Seq<nat> = if t.overlaps && t.special { seq![i] } else { Seq::empty() };
+        let rest = touches_from(things, i + 1);
+        if blocks(t) {
+            assert(touches_from(things, i) == here);
+        } else {
+            let all = here + rest;
+            assert(touches_from(things, i) == all);
+            assert forall|a: int| 0 <= a < all.len() implies i <= #[trigger] all[a] < things.len() by {
+                if a >= here.len() {
+                    assert(all[a] == rest[a - here.len()]);
+                }
+            }
+            assert forall|a: int, b: int| 0 <= a < b < all.len() implies all[a] < all[b] by {
+                assert(all[b] == rest[b - here.len()]) by {
+                    if here.len() == 1 { assert(b >= 1); }
+                };
+                if a >= here.len() {
+                    assert(all[a] == rest[a - here.len()]);
+                } else {
+                    assert(all[a] == i);
+                }
+            }
+        }
+    }
+}
+
+/// The walk returns exactly the touched things: sound (nothing past a
+/// blocker, nothing that is not an overlapping special) and complete.
+proof fn lemma_touches_exact(things: Seq<ProbeThing>, i: nat, j: nat)
+    ensures
+        touches_from(things, i).contains(j) <==> touched(things, i, j),
+    decreases things.len() - i,
+{
+    lemma_touches_sorted(things, i);
+    if i < things.len() {
+        let t = things[i as int];
+        let here: Seq<nat> = if t.overlaps && t.special { seq![i] } else { Seq::empty() };
+        lemma_touches_exact(things, i + 1, j);
+        lemma_touches_sorted(things, i + 1);
+        if blocks(t) {
+            assert(touches_from(things, i) == here);
+            if touched(things, i, j) && j > i {
+                assert(!blocks(things[i as int]));
+            }
+            if here.contains(j) {
+                assert(here[0] == j);
+            }
+        } else {
+            let rest = touches_from(things, i + 1);
+            assert(touches_from(things, i) == here + rest);
+            if touches_from(things, i).contains(j) {
+                let a = choose|a: int| 0 <= a < (here + rest).len() && (here + rest)[a] == j;
+                if a >= here.len() {
+                    assert(rest[a - here.len()] == j);
+                    assert(rest.contains(j));
+                    assert forall|k: int| i <= k < j implies !blocks(#[trigger] things[k]) by {
+                        if k > i {
+                            assert(touched(things, i + 1, j));
+                        }
+                    }
+                }
+            }
+            if touched(things, i, j) {
+                if j == i {
+                    assert((here + rest)[0] == j);
+                } else {
+                    assert(touched(things, i + 1, j));
+                    let b = choose|b: int| 0 <= b < rest.len() && rest[b] == j;
+                    assert((here + rest)[here.len() + b] == j);
+                }
+            }
+        }
     }
 }
 

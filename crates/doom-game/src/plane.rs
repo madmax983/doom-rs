@@ -172,6 +172,15 @@ fn pit_change_sector(gs: &mut GameState, level: &Level, handle: MobjHandle) -> b
 
     // P_ThingHeightClip.
     let onfloor = z == old_floorz;
+    // Its `P_CheckPosition` runs the thing pass too: a player re-clipped by
+    // a moving plane touches the items it stands on (`PIT_CheckThing` →
+    // `P_TouchSpecialThing`, at the pre-clip z).
+    if mo_flags & flags::MF_PICKUP != 0
+        && mo_flags & flags::MF_NOCLIP == 0
+        && handle == gs.player.handle
+    {
+        crate::pickups::p_touch_specials_at(gs, x, y);
+    }
     let Some((floorz, ceilingz)) = crate::movement::tm_heights(&gs.mobjslab, handle, x, y, level)
     else {
         return false;

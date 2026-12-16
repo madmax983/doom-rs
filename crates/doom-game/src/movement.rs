@@ -173,20 +173,46 @@ pub struct LineCrossing {
     pub oldside: u8,
 }
 
-/// Like [`p_try_move_commit`], but on a successful move also appends the
-/// walkover line-crossings (vanilla `P_TryMove`'s `spechit` walk) to `sink`.
+/// What one tracked `P_TryMove` did that the player thinker must replay
+/// against the whole game state, in the order vanilla does it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveEvent {
+    /// `P_CheckPosition` probed `(x, y)`: its thing pass (`PIT_CheckThing`)
+    /// touches the specials overlapping the box there, before the move is
+    /// known to succeed. Not recorded for an `MF_NOCLIP` mover, whose
+    /// `P_CheckPosition` returns before the thing pass.
+    Probe {
+        /// Probed x.
+        x: Fixed16_16,
+        /// Probed y.
+        y: Fixed16_16,
+    },
+    /// A committed move crossed a special line (`P_CrossSpecialLine`).
+    Cross(LineCrossing),
+}
+
+/// Like [`p_try_move_commit`], but records into `sink` the probe of every
+/// attempt and, on a successful move, the walkover line-crossings (vanilla
+/// `P_TryMove`'s `spechit` walk).
 ///
-/// Used by the player move path so every committed `P_TryMove` step — the
-/// split-move halves and each `P_SlideMove` sub-step — records its crossings
-/// exactly where vanilla would fire `P_CrossSpecialLine`, in vanilla order.
+/// Used by the player move path so every `P_TryMove` step — the split-move
+/// halves and each `P_SlideMove` sub-step — records its item probe and its
+/// crossings exactly where vanilla would run `PIT_CheckThing` and
+/// `P_CrossSpecialLine`, in vanilla order.
 pub fn p_try_move_commit_tracked(
     slab: &mut MobjSlab,
     handle: MobjHandle,
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-    sink: &mut Vec<LineCrossing>,
+    sink: &mut Vec<MoveEvent>,
 ) -> bool {
+    if slab
+        .get(handle)
+        .is_some_and(|mo| mo.flags & flags::MF_NOCLIP == 0)
+    {
+        sink.push(MoveEvent::Probe { x, y });
+    }
     p_try_move_commit_inner(slab, handle, x, y, level, Some(sink))
 }
 
@@ -196,7 +222,7 @@ fn p_try_move_commit_inner(
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-    sink: Option<&mut Vec<LineCrossing>>,
+    sink: Option<&mut Vec<MoveEvent>>,
 ) -> bool {
     if !p_try_move(slab, handle, x, y, level) {
         return false;
@@ -470,7 +496,7 @@ pub fn p_slide_move_vanilla(
     slab: &mut MobjSlab,
     handle: MobjHandle,
     level: &Level,
-    sink: &mut Vec<LineCrossing>,
+    sink: &mut Vec<MoveEvent>,
 ) {
     use crate::geom::fixed_mul;
 
@@ -617,7 +643,7 @@ fn slide_stairstep(
     slab: &mut MobjSlab,
     handle: MobjHandle,
     level: &Level,
-    sink: &mut Vec<LineCrossing>,
+    sink: &mut Vec<MoveEvent>,
 ) {
     let Some((mo_x, mo_y, momx, momy)) = slab.get(handle).map(|mo| (mo.x, mo.y, mo.momx, mo.momy))
     else {
@@ -1208,6 +1234,113 @@ fn try_move_with_blocker(
     (true, None)
 }
 
+/// Vanilla `ceilingline` after `P_CheckPosition`'s line pass for a missile
+/// probing `(new_x, new_y)`: the two-sided line whose opening top last
+/// lowered `tmceilingz` below the ceiling of the sector under the centre.
+///
+/// The pass walks the blockmap cells under the box column by column, each
+/// line once (`validcount`), and stops at a one-sided line it straddles
+/// (`PIT_CheckLine` returns false there, keeping what it found so far).
+/// Missiles ignore `ML_BLOCKING`/`ML_BLOCKMONSTERS`. `P_XYMovement` reads
+/// it when a missile's step is blocked: if the line's BACK sector has a sky
+/// ceiling the missile vanishes instead of exploding. Returns `None` when
+/// no line lowered the ceiling.
+#[must_use]
+pub fn missile_ceilingline(
+    slab: &MobjSlab,
+    handle: MobjHandle,
+    new_x: Fixed16_16,
+    new_y: Fixed16_16,
+    level: &Level,
+) -> Option<usize> {
+    let radius = slab.get(handle)?.radius;
+    let mut tmceilingz = level
+        .sector_index_at_fixed(new_x.raw(), new_y.raw())
+        .and_then(|s| level.sectors.get(s))
+        .map_or(Fixed16_16(i32::MAX), |s| s.ceil_height);
+    let mut ceilingline = None;
+
+    let (left, right, bottom, top) = (
+        new_x - radius,
+        new_x + radius,
+        new_y - radius,
+        new_y + radius,
+    );
+    let bm = &level.blockmap;
+    let to_block = |world: Fixed16_16, origin: i16, count: u16| -> usize {
+        let cell = (world.to_int() - i32::from(origin)) / BLOCK_SIZE;
+        cell.max(0).min(i32::from(count) - 1) as usize
+    };
+    let mut seen: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
+    for col in to_block(left, bm.x_origin, bm.x_count)..=to_block(right, bm.x_origin, bm.x_count) {
+        for row in
+            to_block(bottom, bm.y_origin, bm.y_count)..=to_block(top, bm.y_origin, bm.y_count)
+        {
+            for ld_idx in bm.block_linedefs(col, row) {
+                let ld_idx = ld_idx as usize;
+                if seen.contains(&ld_idx) {
+                    continue;
+                }
+                seen.push(ld_idx);
+                let Some(ld) = level.linedefs.get(ld_idx) else {
+                    continue;
+                };
+                let v1 = &level.vertexes[ld.from_vertex as usize];
+                let v2 = &level.vertexes[ld.to_vertex as usize];
+                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
+                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
+                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
+                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
+                if right <= lx1.min(lx2)
+                    || left >= lx1.max(lx2)
+                    || top <= ly1.min(ly2)
+                    || bottom >= ly1.max(ly2)
+                {
+                    continue;
+                }
+                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
+                    continue;
+                }
+                if !ld.is_two_sided() {
+                    return ceilingline;
+                }
+                let (Some(front), Some(back)) = (
+                    level
+                        .sidedefs
+                        .get(ld.right_sidedef as usize)
+                        .and_then(|sd| level.sectors.get(sd.sector as usize)),
+                    level
+                        .sidedefs
+                        .get(ld.left_sidedef as usize)
+                        .and_then(|sd| level.sectors.get(sd.sector as usize)),
+                ) else {
+                    continue;
+                };
+                // P_LineOpening: opentop = lower of the two ceilings.
+                let opentop = front.ceil_height.min(back.ceil_height);
+                if opentop < tmceilingz {
+                    tmceilingz = opentop;
+                    ceilingline = Some(ld_idx);
+                }
+            }
+        }
+    }
+    ceilingline
+}
+
+/// Whether `line`'s back sector has a sky ceiling (`F_SKY1`), the test of
+/// vanilla's "hack to prevent missiles exploding against the sky".
+#[must_use]
+pub fn back_ceiling_is_sky(level: &Level, line: usize) -> bool {
+    level
+        .linedefs
+        .get(line)
+        .filter(|ld| ld.is_two_sided())
+        .and_then(|ld| level.sidedefs.get(ld.left_sidedef as usize))
+        .and_then(|sd| level.sectors.get(sd.sector as usize))
+        .is_some_and(|sec| crate::combat::is_sky_flat(sec.ceil_flat))
+}
+
 /// Special lines collected by [`move_spechit`], in contact order.
 ///
 /// Vanilla's `spechit[]` holds 8 entries (`MAXSPECIALCROSS`); the inline
@@ -1397,7 +1530,7 @@ fn record_player_crossings(
     new_x: Fixed16_16,
     new_y: Fixed16_16,
     level: &Level,
-    sink: &mut Vec<LineCrossing>,
+    sink: &mut Vec<MoveEvent>,
 ) {
     use crate::geom::p_point_on_line_side;
 
@@ -1410,10 +1543,10 @@ fn record_player_crossings(
         let side = p_point_on_line_side(new_x.raw(), new_y.raw(), g.v1x, g.v1y, g.dx, g.dy);
         let oldside = p_point_on_line_side(old_x.raw(), old_y.raw(), g.v1x, g.v1y, g.dx, g.dy);
         if side != oldside {
-            sink.push(LineCrossing {
+            sink.push(MoveEvent::Cross(LineCrossing {
                 line: ld_idx,
                 oldside: u8::from(oldside != 0),
-            });
+            }));
         }
     }
 }

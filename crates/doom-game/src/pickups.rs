@@ -9,9 +9,11 @@
 
 use crate::mobj::{MobjHandle, flags};
 use crate::player::{self, powers};
+use crate::prelude::*;
 use crate::sound_prop::PickupClass;
 use crate::spawn::Skill;
 use crate::state::GameState;
+use doom_types::Fixed16_16;
 use doom_types::limits::NUM_AMMO;
 use doom_types::mobj_kind::MobjKind;
 use doom_types::weapons::AmmoType;
@@ -86,66 +88,126 @@ pub fn kind_to_doomed_type(kind: MobjKind) -> Option<u16> {
 ///
 /// Avoids intermediate `.collect::<Vec<_>>()` by processing generations directly.
 pub fn p_check_pickups(gs: &mut GameState) {
-    // Dead players skip pickups (caller should guard, but double-check).
+    let Some((x, y)) = gs.mobjslab.get(gs.player.handle).map(|mo| (mo.x, mo.y)) else {
+        return;
+    };
+    p_touch_specials_at(gs, x, y);
+}
+
+/// The `MF_SPECIAL` branch of vanilla `PIT_CheckThing` for the player's
+/// `P_CheckPosition` at `(x, y)`: every item whose box overlaps the player's
+/// box there is passed to `P_TouchSpecialThing`, which samples the player's
+/// CURRENT `z` (the attempted position is not committed yet).
+///
+/// Vanilla runs this from every `P_CheckPosition` of a mover with
+/// `MF_PICKUP` — each `P_TryMove` step of `P_XYMovement` and `P_SlideMove`,
+/// blocked or not, and the height clip of `P_ChangeSector` — so the player
+/// thinker calls it at each probed position, in probe order. A dead player
+/// touches nothing (`P_TouchSpecialThing`: "can happen with a sliding player
+/// corpse"). Items picked up are freed.
+pub fn p_touch_specials_at(gs: &mut GameState, x: Fixed16_16, y: Fixed16_16) {
     if gs.player.is_dead() {
         return;
     }
-
-    // Get player position and radius.
-    let Some(mo) = gs.mobjslab.get(gs.player.handle) else {
+    let player = gs.player.handle;
+    let Some(mo) = gs.mobjslab.get(player) else {
         return;
     };
-    // Vanilla `PIT_CheckThing` compares in full fixed-point (`fixed_t`); it does
-    // NOT truncate to whole map units. Truncating loses the sub-unit fraction and
-    // shifts a boundary pickup by one tic (e.g. DEMO1 health bonus: true dy=35.11
-    // < 36 collects, but truncated dy=36 misses). Keep the raw fixed values.
-    let (px, py, pradius) = (mo.x, mo.y, mo.radius);
-
-    // Collect all MF_SPECIAL actor handles (to avoid borrow conflicts).
-    // Avoid intermediate `Vec` allocation by iterating directly over generations.
-    // This prevents heap allocations on every tick.
-    let initial_slot_count = gs.mobjslab.slot_count();
-    let initial_generation = gs.mobjslab.next_generation();
-
-    for index in 0..initial_slot_count {
-        let Some(handle) = gs.mobjslab.handle_at(index) else {
-            continue;
-        };
-
-        if handle.generation >= initial_generation {
-            continue;
-        }
-
-        if gs
-            .mobjslab
-            .get(handle)
-            .is_none_or(|mo| mo.flags & flags::MF_SPECIAL == 0)
-        {
-            continue;
-        }
-        // Skip the player's own mobj if it somehow has MF_SPECIAL.
-        if handle == gs.player.handle {
-            continue;
-        }
-
-        // Extract item position and radius.
-        let Some(mo) = gs.mobjslab.get(handle) else {
-            continue;
-        };
-        let (ix, iy, item_radius) = (mo.x, mo.y, mo.radius);
-
-        // AABB overlap: combined-radius square check, in fixed-point to match
-        // vanilla `PIT_CheckThing` (`abs(thing->x - tmx) < thing->radius +
-        // tmthing->radius`).
-        let combined_radius = pradius + item_radius;
-        let dx = (px - ix).abs();
-        let dy = (py - iy).abs();
-
-        if dx < combined_radius && dy < combined_radius && p_touch_special_thing(gs, handle) {
+    if mo.flags & flags::MF_PICKUP == 0 {
+        return;
+    }
+    for handle in check_thing_touches(&gs.mobjslab, player, mo.radius, x, y) {
+        if p_touch_special_thing(gs, handle) {
             // Item was picked up: free (consume) the actor.
             gs.mobjslab.free(handle);
         }
     }
+}
+
+/// The specials vanilla `PIT_CheckThing` touches for `mover` (box half-width
+/// `radius`) probing `(x, y)`, in order.
+///
+/// `P_CheckPosition` walks the blockmap cells under the box widened by
+/// `MAXRADIUS`, column by column (`x` outer, `y` inner), each cell's thing
+/// list from its head, and stops at the first overlapping `MF_SOLID` thing:
+/// specials past it are not touched (a dying imp still solid beside a bonus
+/// shields it, DEMO1/E1M5 leveltime 268). Overlap is the fixed-point
+/// `abs(thing->x - tmx) < thing->radius + tmthing->radius` on both axes —
+/// truncating to whole units shifts boundary pickups by a tic. Without a
+/// blockmap (unit tests) every slot is visited in slab order.
+fn check_thing_touches(
+    slab: &crate::mobj::MobjSlab,
+    mover: MobjHandle,
+    radius: Fixed16_16,
+    x: Fixed16_16,
+    y: Fixed16_16,
+) -> Vec<MobjHandle> {
+    /// Vanilla `MAXRADIUS`.
+    const MAXRADIUS: i32 = 32 << 16;
+    /// Vanilla `MAPBLOCKSHIFT`.
+    const MAPBLOCKSHIFT: u32 = 16 + 7;
+
+    let mut order: Vec<MobjHandle> = Vec::new();
+    if slab.bmap_width() > 0 && slab.bmap_height() > 0 {
+        let (orgx, orgy) = (slab.bmap_orgx(), slab.bmap_orgy());
+        let cell = |v: i32| v >> MAPBLOCKSHIFT;
+        let xl = cell(
+            (x - radius)
+                .raw()
+                .wrapping_sub(orgx)
+                .wrapping_sub(MAXRADIUS),
+        );
+        let xh = cell(
+            (x + radius)
+                .raw()
+                .wrapping_sub(orgx)
+                .wrapping_add(MAXRADIUS),
+        );
+        let yl = cell(
+            (y - radius)
+                .raw()
+                .wrapping_sub(orgy)
+                .wrapping_sub(MAXRADIUS),
+        );
+        let yh = cell(
+            (y + radius)
+                .raw()
+                .wrapping_sub(orgy)
+                .wrapping_add(MAXRADIUS),
+        );
+        for bx in xl..=xh {
+            for by in yl..=yh {
+                let mut h = slab.block_things_head(bx, by);
+                while let Some(t) = slab.get(h) {
+                    order.push(h);
+                    h = t.bnext;
+                }
+            }
+        }
+    } else {
+        order.extend((0..slab.slot_count()).filter_map(|i| slab.handle_at(i)));
+    }
+
+    let mut touched = Vec::new();
+    for handle in order {
+        let Some(t) = slab.get(handle) else {
+            continue;
+        };
+        if t.flags & (flags::MF_SOLID | flags::MF_SPECIAL | flags::MF_SHOOTABLE) == 0 {
+            continue;
+        }
+        let blockdist = t.radius + radius;
+        if (t.x - x).abs() >= blockdist || (t.y - y).abs() >= blockdist || handle == mover {
+            continue;
+        }
+        if t.flags & flags::MF_SPECIAL != 0 {
+            touched.push(handle);
+        }
+        if t.flags & flags::MF_SOLID != 0 {
+            break;
+        }
+    }
+    touched
 }
 
 /// Vanilla `P_TouchSpecialThing` (`p_inter.c`): called when the player
@@ -545,7 +607,7 @@ mod tests {
             Bam::ZERO,
         );
         mo.health = 100;
-        mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE;
+        mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_PICKUP;
         mo.radius = Fixed16_16::from_int(16);
         let handle = gs.mobjslab.alloc(mo);
         gs.player = PlayerState::pistol_start(handle);
@@ -1467,5 +1529,42 @@ mod tests {
             Some(MobjKind::InvulnerabilitySphere)
         );
         assert_eq!(doomed_type_to_kind(8), Some(MobjKind::Backpack));
+    }
+
+    // =======================================================================
+    // PIT_CheckThing touch walk vs the Verus model (`proofs::touches_from`)
+    // =======================================================================
+
+    proptest::proptest! {
+        #[test]
+        fn check_thing_touches_matches_the_model(
+            things in proptest::collection::vec((-60i32..60, -60i32..60, proptest::bool::ANY, proptest::bool::ANY, proptest::bool::ANY), 0..12)
+        ) {
+            let mut gs = make_game_state();
+            let player = gs.player.handle;
+            let mut handles = Vec::new();
+            for &(x, y, solid, special, shootable) in &things {
+                let mut mo = Mobj::new(MobjKind::Clip, Fixed16_16::from_int(x), Fixed16_16::from_int(y), Bam::ZERO);
+                mo.radius = Fixed16_16::from_int(20);
+                mo.flags = (if solid { flags::MF_SOLID } else { 0 })
+                    | (if special { flags::MF_SPECIAL } else { 0 })
+                    | (if shootable { flags::MF_SHOOTABLE } else { 0 });
+                handles.push(gs.mobjslab.alloc(mo));
+            }
+            // Model: walk in slab order (no blockmap), skip the mover.
+            let mut expect = Vec::new();
+            for (&(x, y, solid, special, shootable), &h) in things.iter().zip(&handles) {
+                let relevant = solid || special || shootable;
+                let overlaps = relevant && x.abs() < 36 && y.abs() < 36;
+                if overlaps && special {
+                    expect.push(h);
+                }
+                if overlaps && solid {
+                    break;
+                }
+            }
+            let got = check_thing_touches(&gs.mobjslab, player, Fixed16_16::from_int(16), Fixed16_16::ZERO, Fixed16_16::ZERO);
+            proptest::prop_assert_eq!(got, expect);
+        }
     }
 }

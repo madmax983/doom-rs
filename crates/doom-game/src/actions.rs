@@ -1869,15 +1869,16 @@ mod tests {
         let state = gs.mobjslab.get(player).map(|m| m.state);
         assert_eq!(state, Some(StateNum(ids::S_PLAY_DIE1)));
         gs.sound.sound_queue.clear();
+        let mut screamed = false;
         for _ in 0..20 {
-            crate::tic::tick_player(&mut gs, TicCmd::default(), None);
-        }
-        assert!(
-            gs.sound
+            gs.tick(TicCmd::default(), None);
+            screamed |= gs
+                .sound
                 .sound_queue
                 .iter()
-                .any(|r| matches!(r, crate::state::SoundRequest::Sfx(SfxId::PLDETH, ..)))
-        );
+                .any(|r| matches!(r, crate::state::SoundRequest::Sfx(SfxId::PLDETH, ..)));
+        }
+        assert!(screamed);
 
         // An over-kill past -spawnhealth gibs: S_PLAY_XDIE1.
         let mut gs = make_game_state();

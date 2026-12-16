@@ -240,7 +240,7 @@ proptest! {
 
 #[test]
 fn blood_spawned_mid_air_rises_then_falls_back_to_the_floor() {
-    let (mut gs, level) = setup(0, 0);
+    let (mut gs, mut level) = setup(0, 0);
     let blood = crate::spawn::p_spawn_mobj(
         &mut gs,
         Some(&level),
@@ -261,7 +261,7 @@ fn blood_spawned_mid_air_rises_then_falls_back_to_the_floor() {
     );
     let mut heights = Vec::new();
     for _ in 0..12 {
-        tick_mobj(&mut gs, blood, Some(&level));
+        tick_mobj(&mut gs, blood, Some(&mut level));
         heights.push(z_of(&gs, blood).to_int());
     }
     // +2 (momz 2 -> 1), +1 (1 -> 0), +0 (0 -> -2), -2, -3, ...
@@ -274,7 +274,7 @@ fn blood_spawned_mid_air_rises_then_falls_back_to_the_floor() {
 fn a_puff_with_no_horizontal_momentum_still_rises() {
     // Before the thinker gate, `P_ZMovement` only ran alongside xy movement,
     // so a puff (MF_NOGRAVITY, momz 1) never rose.
-    let (mut gs, level) = setup(0, 0);
+    let (mut gs, mut level) = setup(0, 0);
     let puff = crate::spawn::p_spawn_mobj(
         &mut gs,
         Some(&level),
@@ -284,8 +284,8 @@ fn a_puff_with_no_horizontal_momentum_still_rises() {
         MobjKind::BulletPuff,
     );
     gs.mobjslab.get_mut(puff).unwrap().momz = fx(1);
-    tick_mobj(&mut gs, puff, Some(&level));
-    tick_mobj(&mut gs, puff, Some(&level));
+    tick_mobj(&mut gs, puff, Some(&mut level));
+    tick_mobj(&mut gs, puff, Some(&mut level));
     assert_eq!(z_of(&gs, puff), fx(42));
 }
 
@@ -293,20 +293,20 @@ fn a_puff_with_no_horizontal_momentum_still_rises() {
 fn a_thing_on_its_cached_floor_is_not_moved_even_if_the_sector_differs() {
     // Vanilla falls to the *cached* floorz; a thing whose cache says it is on
     // the floor skips P_ZMovement entirely.
-    let (mut gs, level) = setup(0, 32);
+    let (mut gs, mut level) = setup(0, 32);
     let item = spawn_at(&mut gs, &level, MobjKind::Clip, 32, 0, 32);
     gs.mobjslab.get_mut(item).unwrap().floorz = fx(32);
     gs.mobjslab.get_mut(item).unwrap().tics = -1;
-    tick_mobj(&mut gs, item, Some(&level));
+    tick_mobj(&mut gs, item, Some(&mut level));
     assert_eq!(z_of(&gs, item), fx(32));
 }
 
 #[test]
 fn a_cacodemon_killed_in_the_air_falls_to_the_floor() {
-    let (mut gs, level) = setup(0, 0);
+    let (mut gs, mut level) = setup(0, 0);
     let caco = spawn_at(&mut gs, &level, MobjKind::Cacodemon, 32, 0, 60);
     // Alive, it floats: no gravity.
-    tick_mobj(&mut gs, caco, Some(&level));
+    tick_mobj(&mut gs, caco, Some(&mut level));
     assert_eq!(z_of(&gs, caco), fx(60));
     crate::combat::damage_mobj_source(&mut gs, caco, MobjHandle::NULL, MobjHandle::NULL, 10_000);
     let mo = gs.mobjslab.get(caco).unwrap();
@@ -316,17 +316,17 @@ fn a_cacodemon_killed_in_the_air_falls_to_the_floor() {
         "P_KillMobj drops both"
     );
     for _ in 0..20 {
-        tick_mobj(&mut gs, caco, Some(&level));
+        tick_mobj(&mut gs, caco, Some(&mut level));
     }
     assert_eq!(z_of(&gs, caco), fx(0));
 }
 
 #[test]
 fn a_rocket_flying_into_the_floor_explodes() {
-    let (mut gs, level) = setup(0, 0);
+    let (mut gs, mut level) = setup(0, 0);
     let rocket = spawn_at(&mut gs, &level, MobjKind::Rocket, 32, 0, 6);
     gs.mobjslab.get_mut(rocket).unwrap().momz = fx(-8);
-    tick_mobj(&mut gs, rocket, Some(&level));
+    tick_mobj(&mut gs, rocket, Some(&mut level));
     let mo = gs.mobjslab.get(rocket).unwrap();
     assert_eq!(mo.z, fx(0));
     assert_eq!(
@@ -340,7 +340,7 @@ fn a_rocket_flying_into_the_floor_explodes() {
 
 #[test]
 fn things_spawned_during_the_thinker_pass_think_on_the_same_tic() {
-    let (mut gs, level) = setup(0, 0);
+    let (mut gs, mut level) = setup(0, 0);
     let initial = gs.mobjslab.next_generation();
     // As if a monster's hitscan spawned it during this tic's pass.
     let puff = crate::spawn::p_spawn_mobj(
@@ -356,7 +356,7 @@ fn things_spawned_during_the_thinker_pass_think_on_the_same_tic() {
         mo.momz = fx(1);
         mo.tics = 4;
     }
-    tick_same_tic_missiles(&mut gs, Some(&level), initial);
+    tick_same_tic_missiles(&mut gs, Some(&mut level), initial);
     let mo = gs.mobjslab.get(puff).unwrap();
     assert_eq!((mo.z, mo.tics), (fx(41), 3));
 }
@@ -554,7 +554,8 @@ fn a_player_coming_to_rest_leaves_the_run_cycle() {
     );
     // Coasting just under STOPSPEED with no input.
     gs.mobjslab.get_mut(handle).unwrap().momx = Fixed16_16(0x0800);
-    p_move_player(&mut gs, TicCmd::default(), true, Some(&mut level));
+    gs.player.cmd = TicCmd::default();
+    tick_mobj(&mut gs, handle, Some(&mut level));
     let mo = gs.mobjslab.get(handle).unwrap();
     assert_eq!(mo.momx, Fixed16_16::ZERO);
     assert_eq!(mo.state, StateNum(crate::states::ids::S_PLAY));
@@ -575,7 +576,8 @@ fn a_still_player_in_a_run_frame_is_left_alone() {
         StateNum(crate::states::ids::S_PLAY_RUN2),
         None,
     );
-    p_move_player(&mut gs, TicCmd::default(), true, Some(&mut level));
+    gs.player.cmd = TicCmd::default();
+    tick_mobj(&mut gs, handle, Some(&mut level));
     let state = gs.mobjslab.get(handle).unwrap().state;
     assert_eq!(state, StateNum(crate::states::ids::S_PLAY_RUN2));
 }
