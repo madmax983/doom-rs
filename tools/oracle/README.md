@@ -101,8 +101,9 @@ with E1M1 replaced by a crusher test map, and `crush.lmp`, a demo that walks
 over every crusher, stop and restart line and then stands under a crusher
 until it dies. Run it with `./run.sh /tmp/crush/crush out.csv /tmp/crush/crush.wad`
 and `doom-app --iwad /tmp/crush/crush.wad --verify-demo /tmp/crush/crush.lmp
---verify-log ours.csv --verify-actors ours-actors.csv`. See ADR 0013 for the
-known blood-spray differences.
+--verify-log ours.csv --verify-actors ours-actors.csv`. Every actor row
+matches Chocolate since ADR 0018 (see ADR 0013 for the earlier blood-spray
+differences).
 
 ### Teleporter map (`teleport_map.py`)
 

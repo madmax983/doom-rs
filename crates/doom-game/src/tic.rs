@@ -435,6 +435,7 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
         }
 
         // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
+        let before_movers = gs.mobjslab.next_generation();
         if let Some(lv) = level.as_deref_mut() {
             crate::specials::tick_doors(gs, lv);
             crate::ceiling::tick_ceilings(gs, lv);
@@ -446,6 +447,8 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
             crate::specials::tick_lights(gs, lv);
             crate::specials::tick_sector_lights(gs, lv);
         }
+        // What the movers spawned thinks on the same tic (see below).
+        tick_same_tic_missiles(gs, level.as_deref_mut(), before_movers);
     } else {
         // 1a. Setup-era actors (created by P_SetupLevel).
         tick_existing_mobjs_in_gen_range(gs, level.as_deref_mut(), 0, boundary, initial_generation);
@@ -478,6 +481,7 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
 
         // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
         //      RNG-neutral; kept after the actor passes as before.
+        let before_movers = gs.mobjslab.next_generation();
         if let Some(lv) = level.as_deref_mut() {
             crate::specials::tick_doors(gs, lv);
             crate::ceiling::tick_ceilings(gs, lv);
@@ -485,6 +489,10 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
             crate::specials::tick_lifts(gs, lv);
             crate::specials::tick_platforms(gs, lv);
         }
+        // What the movers spawned (blood sprayed by a crusher, a crushed
+        // monster's drop) is appended to the thinker list after them, so
+        // vanilla's `P_RunThinkers` reaches it on the same tic.
+        tick_same_tic_missiles(gs, level.as_deref_mut(), before_movers);
     }
 
     // 8. Scrolling walls (no level mutation needed).
@@ -807,8 +815,9 @@ fn p_xy_movement_player(gs: &mut GameState, handle: MobjHandle, mut level: Optio
             return;
         };
         let half = MAXMOVE.raw() / 2;
+        let mut world = PlayerMoveWorld { gs, level: lv };
         loop {
-            let Some((x, y)) = gs.mobjslab.get(handle).map(|mo| (mo.x, mo.y)) else {
+            let Some((x, y)) = world.gs.mobjslab.get(handle).map(|mo| (mo.x, mo.y)) else {
                 return;
             };
             // Vanilla checks only the positive overflow bound here.
@@ -830,23 +839,17 @@ fn p_xy_movement_player(gs: &mut GameState, handle: MobjHandle, mut level: Optio
                 p
             };
 
-            if !crate::movement::p_try_move_commit_tracked(
-                &mut gs.mobjslab,
-                handle,
-                ptryx,
-                ptryy,
-                lv,
-                &mut events,
-            ) {
-                // Blocked: the player slides along the wall.
-                crate::movement::p_slide_move_vanilla(&mut gs.mobjslab, handle, lv, &mut events);
+            if !crate::movement::try_move_fired(&mut world, handle, ptryx, ptryy, &mut events) {
+                // Blocked: the player slides along the wall, each try firing
+                // its own touches and crossings.
+                crate::movement::p_slide_move_vanilla(&mut world, handle);
             }
-            replay_player_move_events(gs, lv, handle, &mut events);
 
             if xmove == 0 && ymove == 0 {
                 break;
             }
         }
+        let PlayerMoveWorld { gs, level: lv } = world;
         // The cached subsector follows the player (`P_SetThingPosition`).
         if let Some((x, y)) = gs.mobjslab.get(handle).map(|mo| (mo.x, mo.y))
             && let Some((_, Some(subsector))) =
@@ -913,11 +916,28 @@ fn p_xy_movement_player(gs: &mut GameState, handle: MobjHandle, mut level: Optio
 /// Vanilla `STOPSPEED` (`p_mobj.c`): `0x1000`.
 const STOPSPEED: Fixed16_16 = Fixed16_16(0x1000);
 
-/// Replay one `P_XYMovement` step's recorded `P_TryMove` events against the
-/// game: each probe touches the items at its position, each run of
-/// crossings fires its lines. Once a crossing teleports the player, the
-/// probes the same step recorded afterwards were taken at the old position
-/// and are dropped.
+/// The player's [`crate::movement::MoveWorld`]: each `P_TryMove` of its
+/// `P_XYMovement` and `P_SlideMove` fires its item touches and line
+/// crossings against the whole game before the next try is computed.
+struct PlayerMoveWorld<'a> {
+    gs: &'a mut GameState,
+    level: &'a mut Level,
+}
+
+impl crate::movement::MoveWorld for PlayerMoveWorld<'_> {
+    fn parts(&mut self) -> (&mut crate::mobj::MobjSlab, &Level) {
+        (&mut self.gs.mobjslab, &*self.level)
+    }
+
+    fn after_try(&mut self, handle: MobjHandle, events: &mut Vec<crate::movement::MoveEvent>) {
+        replay_player_move_events(self.gs, self.level, handle, events);
+    }
+}
+
+/// Replay one `P_TryMove`'s recorded events against the game, in vanilla
+/// order: the probe (`PIT_CheckThing`) touches the items at its position,
+/// then the crossings of a committed move fire their lines
+/// (`P_CrossSpecialLine`).
 fn replay_player_move_events(
     gs: &mut GameState,
     level: &mut Level,
@@ -926,19 +946,11 @@ fn replay_player_move_events(
 ) {
     use crate::movement::MoveEvent;
     let mut crossings: Vec<crate::movement::LineCrossing> = Vec::new();
-    let mut teleported = false;
     for event in events.drain(..) {
         match event {
             MoveEvent::Probe { x, y } => {
-                if !crossings.is_empty() {
-                    teleported |= crate::linedef_dispatch::dispatch_player_crossings(
-                        gs, level, handle, &crossings,
-                    );
-                    crossings.clear();
-                }
-                if !teleported {
-                    crate::pickups::p_touch_specials_at(gs, x, y);
-                }
+                debug_assert!(crossings.is_empty(), "a try probes before it crosses");
+                crate::pickups::p_touch_specials_at(gs, x, y);
             }
             MoveEvent::Cross(c) => crossings.push(c),
         }
@@ -1347,7 +1359,23 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
                     }
                 }
 
-                if crate::movement::p_try_move_commit(&mut gs.mobjslab, handle, ptryx, ptryy, lv) {
+                // A charging lost soul's `P_CheckPosition` thing pass slams it
+                // into the first thing it overlaps (`PIT_CheckThing`'s
+                // `MF_SKULLFLY` branch), and `P_TryMove` fails.
+                let slammed = gs
+                    .mobjslab
+                    .get(handle)
+                    .is_some_and(|mo| mo.flags & flags::MF_SKULLFLY != 0)
+                    && skull_check_things(gs, handle, ptryx, ptryy, level);
+                if !slammed
+                    && crate::movement::p_try_move_commit(
+                        &mut gs.mobjslab,
+                        handle,
+                        ptryx,
+                        ptryy,
+                        lv,
+                    )
+                {
                     // Vanilla `P_TryMove` walks the `spechit` list after a
                     // successful move and fires `P_CrossSpecialLine` for every
                     // special line whose side the (non-player) thing's centre
@@ -1589,8 +1617,11 @@ fn p_try_move_missile(
 /// the proposed step position `(x, y)`. Returns `false` if the missile is
 /// blocked by a thing — after dealing `(P_Random()%8+1)*damage` to a shootable
 /// victim, or harmlessly against a same-species monster / a solid non-shootable
-/// obstacle. Iterates in slot order as an O(n²) stand-in for the blockmap
-/// `P_BlockThingsIterator`.
+/// obstacle. Things come in vanilla blockmap order
+/// ([`crate::mobj::MobjSlab::things_near`]), so when the missile overlaps
+/// two shootable things the one vanilla finds first takes the hit. A thing
+/// that is neither solid nor shootable (an item under the missile) does not
+/// stop the walk.
 fn missile_check_things(
     gs: &mut GameState,
     handle: MobjHandle,
@@ -1606,14 +1637,9 @@ fn missile_check_things(
     let base_damage = crate::projectile::projectile_info(m_kind).map_or(0, |pi| pi.damage);
     let target_kind = gs.mobjslab.get(m_target).map(|mt| mt.kind);
 
-    let initial_slot_count = gs.mobjslab.slot_count();
-    let initial_generation = gs.mobjslab.next_generation();
-
-    for i in 0..initial_slot_count {
-        let Some(other) = gs.mobjslab.handle_at(i) else {
-            continue;
-        };
-        if other == handle || other.generation >= initial_generation {
+    let near: Vec<MobjHandle> = gs.mobjslab.things_near(x, y, m_radius).collect();
+    for other in near {
+        if other == handle {
             continue;
         }
         let Some(t) = gs.mobjslab.get(other) else {
@@ -1658,8 +1684,13 @@ fn missile_check_things(
         }
 
         if t_flags & flags::MF_SHOOTABLE == 0 {
-            // Didn't do any damage: block only if the obstacle is solid.
-            return t_flags & flags::MF_SOLID == 0;
+            // Didn't do any damage: block only if the obstacle is solid
+            // (`return !(thing->flags & MF_SOLID)` ends only this thing's
+            // visit; the walk goes on past a non-solid one).
+            if t_flags & flags::MF_SOLID != 0 {
+                return false;
+            }
+            continue;
         }
 
         // Damage / explode. `(P_Random()%8+1)*damage` on the playsim stream.
@@ -1669,6 +1700,54 @@ fn missile_check_things(
     }
 
     true
+}
+
+/// Vanilla `PIT_CheckThing`'s `MF_SKULLFLY` branch for a charging lost soul
+/// probing `(x, y)`: the first thing in blockmap order that is solid,
+/// special or shootable and overlaps the box takes
+/// `((P_Random()%8)+1) * damage` from the skull, and the skull stops dead
+/// (`MF_SKULLFLY` cleared, momentum zeroed, back to its spawn state).
+/// Returns `true` when the skull slammed into something, so its
+/// `P_TryMove` fails.
+fn skull_check_things(
+    gs: &mut GameState,
+    handle: MobjHandle,
+    x: Fixed16_16,
+    y: Fixed16_16,
+    level: Option<&Level>,
+) -> bool {
+    let Some((radius, kind)) = gs.mobjslab.get(handle).map(|mo| (mo.radius, mo.kind)) else {
+        return false;
+    };
+    let near: Vec<MobjHandle> = gs.mobjslab.things_near(x, y, radius).collect();
+    for other in near {
+        if other == handle {
+            continue;
+        }
+        let Some(t) = gs.mobjslab.get(other) else {
+            continue;
+        };
+        if t.flags & (flags::MF_SOLID | flags::MF_SPECIAL | flags::MF_SHOOTABLE) == 0 {
+            continue;
+        }
+        let blockdist = t.radius + radius;
+        if (t.x - x).abs() >= blockdist || (t.y - y).abs() >= blockdist {
+            continue;
+        }
+        let info = &crate::tables::mobjinfo()[kind as usize];
+        let (base_damage, spawn_state) = (info.damage, info.spawn_state);
+        let damage = (i32::from(gs.p_random() % 8) + 1) * base_damage;
+        crate::combat::damage_mobj_source(gs, other, handle, handle, damage);
+        if let Some(mo) = gs.mobjslab.get_mut(handle) {
+            mo.flags &= !flags::MF_SKULLFLY;
+            mo.momx = Fixed16_16::ZERO;
+            mo.momy = Fixed16_16::ZERO;
+            mo.momz = Fixed16_16::ZERO;
+        }
+        p_set_mobj_state(gs, handle, spawn_state, level);
+        return true;
+    }
+    false
 }
 
 /// Vanilla `P_ExplodeMissile` (`p_mobj.c`): stop the missile, switch it to its
@@ -4382,3 +4461,7 @@ mod zmove_tests;
 #[cfg(test)]
 #[path = "player_think_tests.rs"]
 mod player_think_tests;
+
+#[cfg(test)]
+#[path = "collision_order_tests.rs"]
+mod collision_order_tests;

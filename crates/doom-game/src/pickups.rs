@@ -133,8 +133,8 @@ pub fn p_touch_specials_at(gs: &mut GameState, x: Fixed16_16, y: Fixed16_16) {
 /// specials past it are not touched (a dying imp still solid beside a bonus
 /// shields it, DEMO1/E1M5 leveltime 268). Overlap is the fixed-point
 /// `abs(thing->x - tmx) < thing->radius + tmthing->radius` on both axes —
-/// truncating to whole units shifts boundary pickups by a tic. Without a
-/// blockmap (unit tests) every slot is visited in slab order.
+/// truncating to whole units shifts boundary pickups by a tic. The walk is
+/// [`crate::mobj::MobjSlab::things_near`].
 fn check_thing_touches(
     slab: &crate::mobj::MobjSlab,
     mover: MobjHandle,
@@ -142,54 +142,8 @@ fn check_thing_touches(
     x: Fixed16_16,
     y: Fixed16_16,
 ) -> Vec<MobjHandle> {
-    /// Vanilla `MAXRADIUS`.
-    const MAXRADIUS: i32 = 32 << 16;
-    /// Vanilla `MAPBLOCKSHIFT`.
-    const MAPBLOCKSHIFT: u32 = 16 + 7;
-
-    let mut order: Vec<MobjHandle> = Vec::new();
-    if slab.bmap_width() > 0 && slab.bmap_height() > 0 {
-        let (orgx, orgy) = (slab.bmap_orgx(), slab.bmap_orgy());
-        let cell = |v: i32| v >> MAPBLOCKSHIFT;
-        let xl = cell(
-            (x - radius)
-                .raw()
-                .wrapping_sub(orgx)
-                .wrapping_sub(MAXRADIUS),
-        );
-        let xh = cell(
-            (x + radius)
-                .raw()
-                .wrapping_sub(orgx)
-                .wrapping_add(MAXRADIUS),
-        );
-        let yl = cell(
-            (y - radius)
-                .raw()
-                .wrapping_sub(orgy)
-                .wrapping_sub(MAXRADIUS),
-        );
-        let yh = cell(
-            (y + radius)
-                .raw()
-                .wrapping_sub(orgy)
-                .wrapping_add(MAXRADIUS),
-        );
-        for bx in xl..=xh {
-            for by in yl..=yh {
-                let mut h = slab.block_things_head(bx, by);
-                while let Some(t) = slab.get(h) {
-                    order.push(h);
-                    h = t.bnext;
-                }
-            }
-        }
-    } else {
-        order.extend((0..slab.slot_count()).filter_map(|i| slab.handle_at(i)));
-    }
-
     let mut touched = Vec::new();
-    for handle in order {
+    for handle in slab.things_near(x, y, radius) {
         let Some(t) = slab.get(handle) else {
             continue;
         };
