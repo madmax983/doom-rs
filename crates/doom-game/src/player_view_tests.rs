@@ -341,3 +341,56 @@ fn reset_view_of_a_dead_player_starts_sunk() {
     assert_eq!(gs.player.viewheight, DEAD_VIEWHEIGHT);
     assert_eq!(gs.player.viewz, unit(8) + DEAD_VIEWHEIGHT);
 }
+
+// ---------------------------------------------------------------------------
+// `onground` while a teleport's reactiontime skips P_MovePlayer
+// ---------------------------------------------------------------------------
+
+/// Put the player's feet at `z` and freeze it for `tics`, as `EV_Teleport`
+/// does.
+fn freeze_at(gs: &mut GameState, z: i32, tics: i32) {
+    let handle = gs.player.handle;
+    let mo = gs.mobjslab.get_mut(handle).expect("player");
+    mo.z = unit(z);
+    mo.momz = Fixed16_16::ZERO;
+    mo.reactiontime = tics;
+}
+
+#[test]
+fn a_player_teleported_in_mid_air_keeps_its_airborne_view_while_frozen() {
+    let mut level = room(CEIL);
+    let mut gs = player_at(FLOOR + 64);
+    tic(&mut gs, &mut level); // P_MovePlayer: not on the ground
+    gs.player.viewheight = unit(30);
+    gs.player.deltaviewheight = unit(1);
+    freeze_at(&mut gs, FLOOR, 3);
+
+    for frozen in 0..3 {
+        tic(&mut gs, &mut level);
+        assert_eq!(gs.player.viewheight, unit(30), "frozen tic {frozen}");
+        assert_eq!(gs.player.viewz, unit(FLOOR + 30));
+    }
+    tic(&mut gs, &mut level);
+    assert_eq!(
+        gs.player.viewheight,
+        unit(31),
+        "P_MovePlayer sees the floor again"
+    );
+}
+
+#[test]
+fn a_grounded_player_lifted_while_frozen_still_counts_as_on_the_ground() {
+    let mut level = room(CEIL);
+    let mut gs = player_at(FLOOR);
+    tic(&mut gs, &mut level);
+    gs.player.viewheight = unit(30);
+    gs.player.deltaviewheight = unit(1);
+    freeze_at(&mut gs, FLOOR + 64, 1);
+
+    tic(&mut gs, &mut level);
+    assert_eq!(gs.player.viewheight, unit(31), "still recovering");
+    let (vh, z) = (gs.player.viewheight, player_z(&gs));
+    assert!(z > unit(FLOOR), "in the air by now");
+    tic(&mut gs, &mut level);
+    assert_eq!(gs.player.viewheight, vh, "airborne once P_MovePlayer runs");
+}

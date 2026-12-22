@@ -476,7 +476,7 @@ pub fn p_nightmare_respawn(gs: &mut GameState, level: Option<&Level>, handle: Mo
     // things in blockmap order, then lines. No step or dropoff checks.
     let fits = match level {
         Some(level) => {
-            crate::movement::p_check_position(&gs.mobjslab, handle, spawn_x, spawn_y, level, false)
+            crate::movement::p_check_position(&gs.mobjslab, handle, spawn_x, spawn_y, level)
         }
         None => !crate::movement::thing_blocks_position(&gs.mobjslab, handle, spawn_x, spawn_y),
     };

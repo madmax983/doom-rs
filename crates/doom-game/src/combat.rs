@@ -33,9 +33,6 @@ const AUTOAIM_BOTTOM_SLOPE: i32 = -AUTOAIM_TOP_SLOPE;
 const FRAC_ONE_I32: i32 = 0x0001_0000;
 /// Blockmap-block shift in fixed-point space (`FRACBITS + 7`).
 const MAPBLOCKSHIFT: u32 = 16 + 7;
-/// `MAPBLOCKSHIFT - FRACBITS` (used to bring a fixed coord into block-frac).
-const MAPBTOFRAC: u32 = 7;
-const MAPBLOCKSIZE_MASK: i32 = (128 << 16) - 1;
 
 /// A `divline_t` (`p_maputl.c`): a directed segment in raw fixed-point.
 #[derive(Clone, Copy)]
@@ -656,8 +653,8 @@ fn p_path_traverse(
     gs: &GameState,
     level: Option<&Level>,
     source: MobjHandle,
-    mut x1: i32,
-    mut y1: i32,
+    x1: i32,
+    y1: i32,
     x2: i32,
     y2: i32,
     out: &mut smallvec::SmallVec<[HitscanIntercept; 24]>,
@@ -685,100 +682,24 @@ fn p_path_traverse(
         return trace;
     };
 
-    let bmaporgx = i32::from(level.blockmap.x_origin) << 16;
-    let bmaporgy = i32::from(level.blockmap.y_origin) << 16;
-    let bmapwidth = i32::from(level.blockmap.x_count);
-    let bmapheight = i32::from(level.blockmap.y_count);
-
-    // "don't side exactly on a line"
-    if ((x1.wrapping_sub(bmaporgx)) & MAPBLOCKSIZE_MASK) == 0 {
-        x1 = x1.wrapping_add(FRAC_ONE_I32);
-    }
-    if ((y1.wrapping_sub(bmaporgy)) & MAPBLOCKSIZE_MASK) == 0 {
-        y1 = y1.wrapping_add(FRAC_ONE_I32);
-    }
-
+    let bm = &level.blockmap;
+    let walk = crate::path::path_walk(bm, x1, y1, x2, y2);
     let trace = Divline {
-        x: x1,
-        y: y1,
-        dx: x2.wrapping_sub(x1),
-        dy: y2.wrapping_sub(y1),
+        x: walk.x,
+        y: walk.y,
+        dx: walk.dx,
+        dy: walk.dy,
     };
 
-    let rx1 = x1.wrapping_sub(bmaporgx);
-    let ry1 = y1.wrapping_sub(bmaporgy);
-    let xt1 = rx1 >> MAPBLOCKSHIFT;
-    let yt1 = ry1 >> MAPBLOCKSHIFT;
-    let rx2 = x2.wrapping_sub(bmaporgx);
-    let ry2 = y2.wrapping_sub(bmaporgy);
-    let xt2 = rx2 >> MAPBLOCKSHIFT;
-    let yt2 = ry2 >> MAPBLOCKSHIFT;
-
-    let dx = x2.wrapping_sub(x1);
-    let dy = y2.wrapping_sub(y1);
-
-    let (mapxstep, mut ystep);
-    let partial_x;
-    if xt2 > xt1 {
-        mapxstep = 1;
-        partial_x = FRAC_ONE_I32 - (rx1 >> MAPBTOFRAC & (FRAC_ONE_I32 - 1));
-        ystep = fixed_div_raw(dy, dx.abs());
-    } else if xt2 < xt1 {
-        mapxstep = -1;
-        partial_x = rx1 >> MAPBTOFRAC & (FRAC_ONE_I32 - 1);
-        ystep = fixed_div_raw(dy, dx.abs());
-    } else {
-        mapxstep = 0;
-        partial_x = FRAC_ONE_I32;
-        ystep = 256 * FRAC_ONE_I32;
-    }
-    let mut yintercept = (ry1 >> MAPBTOFRAC).wrapping_add(fixed_mul_raw(partial_x, ystep));
-
-    let (mapystep, mut xstep);
-    let partial_y;
-    if yt2 > yt1 {
-        mapystep = 1;
-        partial_y = FRAC_ONE_I32 - (ry1 >> MAPBTOFRAC & (FRAC_ONE_I32 - 1));
-        xstep = fixed_div_raw(dx, dy.abs());
-    } else if yt2 < yt1 {
-        mapystep = -1;
-        partial_y = ry1 >> MAPBTOFRAC & (FRAC_ONE_I32 - 1);
-        xstep = fixed_div_raw(dx, dy.abs());
-    } else {
-        mapystep = 0;
-        partial_y = FRAC_ONE_I32;
-        xstep = 256 * FRAC_ONE_I32;
-    }
-    let mut xintercept = (rx1 >> MAPBTOFRAC).wrapping_add(fixed_mul_raw(partial_y, xstep));
-    let _ = (&mut ystep, &mut xstep);
-
-    let mut mapx = xt1;
-    let mut mapy = yt1;
     let mut tested_lines: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
-    let mut visited: smallvec::SmallVec<[(i32, i32); 64]> = smallvec::SmallVec::new();
-
-    for _ in 0..64 {
-        if mapx >= 0 && mapx < bmapwidth && mapy >= 0 && mapy < bmapheight {
-            for ld_idx in level.blockmap.block_linedefs(mapx as usize, mapy as usize) {
-                let ld_idx = ld_idx as usize;
-                if ld_idx >= level.linedefs.len() || tested_lines.contains(&ld_idx) {
-                    continue;
-                }
-                tested_lines.push(ld_idx);
-                add_line_intercept(level, &trace, ld_idx, out);
+    for (col, row) in walk.cells_in(bm) {
+        for ld_idx in bm.block_linedefs(col, row) {
+            let ld_idx = ld_idx as usize;
+            if ld_idx >= level.linedefs.len() || tested_lines.contains(&ld_idx) {
+                continue;
             }
-        }
-        visited.push((mapx, mapy));
-
-        if mapx == xt2 && mapy == yt2 {
-            break;
-        }
-        if (yintercept >> 16) == mapy {
-            yintercept = yintercept.wrapping_add(ystep);
-            mapx += mapxstep;
-        } else if (xintercept >> 16) == mapx {
-            xintercept = xintercept.wrapping_add(xstep);
-            mapy += mapystep;
+            tested_lines.push(ld_idx);
+            add_line_intercept(level, &trace, ld_idx, out);
         }
     }
 
@@ -794,9 +715,10 @@ fn p_path_traverse(
         if mo.flags & flags::MF_NOBLOCKMAP != 0 {
             continue; // not linked into the blockmap
         }
-        let bx = (mo.x.raw().wrapping_sub(bmaporgx)) >> MAPBLOCKSHIFT;
-        let by = (mo.y.raw().wrapping_sub(bmaporgy)) >> MAPBLOCKSHIFT;
-        if visited.iter().any(|&(cx, cy)| cx == bx && cy == by) {
+        if walk
+            .cells
+            .contains(&crate::path::block_cell(bm, mo.x.raw(), mo.y.raw()))
+        {
             add_thing_intercept(&trace, handle, mo, out);
         }
     }

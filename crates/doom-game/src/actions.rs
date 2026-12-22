@@ -824,12 +824,8 @@ fn float_tm_floorz(
     if mo.flags & flags::MF_FLOAT == 0 {
         return None;
     }
-    let height = mo.height;
-    if !crate::movement::p_check_position(&gs.mobjslab, handle, x, y, level, false) {
-        return None;
-    }
-    let (tmfloorz, tmceilingz) = crate::movement::tm_heights(&gs.mobjslab, handle, x, y, level)?;
-    (tmceilingz - tmfloorz >= height).then_some(tmfloorz)
+    let tm = crate::movement::check_position(&gs.mobjslab, handle, x, y, level)?;
+    tm.fits(mo.height).then_some(tm.floorz)
 }
 
 /// Port of vanilla `P_UseSpecialLine` restricted to the monster (`!thing->player`)
