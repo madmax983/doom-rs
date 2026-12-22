@@ -77,3 +77,41 @@ index 5533fd9b..67a56590 100644
  	    
  	    R_DrawSprite (spr);
  	}
+diff --git a/src/doom/s_sound.c b/src/doom/s_sound.c
+index 76748892..7012414e 100644
+--- a/src/doom/s_sound.c
++++ b/src/doom/s_sound.c
+@@ -491,6 +491,9 @@ void S_StartSound(void *origin_p, int sfx_id)
+         sep = NORM_SEP;
+     }
+ 
++    if (getenv("CHOCO_FACE"))
++        fprintf(stderr, "snd %d %s\n", gametic, sfx->name);
++
+     // hacks to vary the sfx pitches
+     if (sfx_id >= sfx_sawup && sfx_id <= sfx_sawhit)
+     {
+diff --git a/src/doom/st_stuff.c b/src/doom/st_stuff.c
+index da9b8bcf..53528cb3 100644
+--- a/src/doom/st_stuff.c
++++ b/src/doom/st_stuff.c
+@@ -59,6 +59,10 @@
+ #include "dstrings.h"
+ #include "sounds.h"
+ 
++// doom-rs oracle: per-tic face state (CHOCO_FACE).
++#include <stdlib.h>
++extern int rndindex;   // M_Random index (m_random.c)
++
+ //
+ // STATUS BAR DATA
+ //
+@@ -874,6 +878,8 @@ void ST_Ticker (void)
+     st_randomnumber = M_Random();
+     ST_updateWidgets();
+     st_oldhealth = plyr->health;
++    if (getenv("CHOCO_FACE"))
++        fprintf(stderr, "face %d idx=%d count=%d m_random=%d\n", gametic, st_faceindex, st_facecount, rndindex);
+ 
+ }
+ 

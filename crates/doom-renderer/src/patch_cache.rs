@@ -123,19 +123,9 @@ impl PatchCache {
         self.get("STFB1", wad);
         self.get("STBAR", wad);
 
-        // Face mugshots — all health tiers and directions.
-        let dirs = ["ST", "TR", "TL", "OUC", "EVL", "KLL", "GOD", "DEA", "XDE"];
-        let suffixes = ["STFST", "STFTL", "STFTR", "STFOUCH", "STFEVL", "STFKLL"];
-        for tier in 0..=4 {
-            for prefix in &suffixes {
-                let name = format!("{prefix}{tier}0");
-                self.get(&name, wad);
-            }
+        for name in doom_game::FACE_PATCHES {
+            self.get(name, wad);
         }
-        self.get("STFGOD0", wad);
-        self.get("STFDEAD0", wad);
-        self.get("STFXDTH1", wad);
-        let _ = dirs; // suppress unused warning
     }
 }
 
