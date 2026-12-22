@@ -262,6 +262,14 @@ pub struct Mobj {
     /// the head / not linked (vanilla `mobj_t::bprev`).
     pub bprev: MobjHandle,
 
+    // --- Sector thing-list order (vanilla `snext`/`sprev`) ---
+    /// When [`MobjSlab::set_thing_position`] last linked this actor (a
+    /// slab-wide clock). Vanilla `P_SetThingPosition` head-inserts into
+    /// `sector->thinglist`, so a sector's list runs from the largest stamp to
+    /// the smallest; the renderer walks it in that order (`R_AddSprites`),
+    /// which decides how equal-scale sprites overlap. Zero = never linked.
+    pub sector_link: u64,
+
     // --- Nightmare respawn ---
     /// Original spawn X (map units, fixed-point).
     pub spawn_x: Fixed16_16,
@@ -303,6 +311,7 @@ impl Mobj {
             ceilingz: UNSET_CEILINGZ,
             bnext: MobjHandle::NULL,
             bprev: MobjHandle::NULL,
+            sector_link: 0,
             spawn_x: Fixed16_16::ZERO,
             spawn_y: Fixed16_16::ZERO,
             spawn_angle: Bam::ZERO,
@@ -467,6 +476,10 @@ pub struct MobjSlab {
     bmap_width: i32,
     /// Blockmap height in cells.
     bmap_height: i32,
+    /// Last stamp handed out by [`Self::set_thing_position`] (see
+    /// [`Mobj::sector_link`]). Monotonic; never reset, so stamps from before a
+    /// level change still sort below every later link.
+    link_clock: u64,
 }
 
 impl MobjSlab {
@@ -487,6 +500,7 @@ impl MobjSlab {
             bmap_orgy: 0,
             bmap_width: 0,
             bmap_height: 0,
+            link_clock: 0,
         }
     }
 
@@ -605,8 +619,11 @@ impl MobjSlab {
         }
     }
 
-    /// Port of `P_SetThingPosition`'s blockmap-link step (`p_maputl.c:391`).
+    /// Port of `P_SetThingPosition` (`p_maputl.c:368`).
     ///
+    /// Sector step: stamps [`Mobj::sector_link`] from the slab clock unless the
+    /// actor has `MF_NOSECTOR` (the stamp order *is* the sector list order).
+    /// Blockmap step (`p_maputl.c:391`):
     /// Head-inserts `handle` into its home cell's list (new node becomes the
     /// head; the old head's `bprev` points back), so per-cell iteration order is
     /// the reverse of link order (newest first).  No-op for `MF_NOBLOCKMAP`
@@ -618,6 +635,15 @@ impl MobjSlab {
             Some(mo) => (mo.flags, mo.x, mo.y),
             None => return,
         };
+        // Sector link (`p_maputl.c:368`): every thing without MF_NOSECTOR goes
+        // to the head of its sector's list, blockmap or not.
+        if flags & flags::MF_NOSECTOR == 0 {
+            self.link_clock += 1;
+            let stamp = self.link_clock;
+            if let Some(mo) = self.get_mut(handle) {
+                mo.sector_link = stamp;
+            }
+        }
         if flags & flags::MF_NOBLOCKMAP != 0 {
             return;
         }
@@ -773,6 +799,21 @@ impl MobjSlab {
                 }),
                 Slot::Free { .. } => None,
             })
+    }
+
+    /// Fill `out` with every live actor that sits in a sector thing list
+    /// (no `MF_NOSECTOR`), oldest link first (ascending [`Mobj::sector_link`]).
+    ///
+    /// Head-inserting them in this order rebuilds every vanilla
+    /// `sector->thinglist` exactly, which is what the renderer's
+    /// `R_AddSprites` walk needs.
+    pub fn sector_link_order(&self, out: &mut Vec<MobjHandle>) {
+        out.clear();
+        out.extend(self.iter_handles().filter(|&h| {
+            self.get(h)
+                .is_some_and(|mo| mo.flags & flags::MF_NOSECTOR == 0)
+        }));
+        out.sort_unstable_by_key(|&h| self.get(h).map_or(0, |mo| mo.sector_link));
     }
 
     /// Number of live actors.
@@ -1025,6 +1066,107 @@ mod tests {
             h = slab.get(h).expect("linked handle must be live").bnext;
         }
         out
+    }
+
+    /// The sector list vanilla would hold for these handles: head-insert each
+    /// link in order, unlink on every relink (`P_Unset`/`P_SetThingPosition`).
+    fn sector_list_model(links: &[MobjHandle]) -> Vec<MobjHandle> {
+        let mut list: Vec<MobjHandle> = Vec::new();
+        for &h in links {
+            list.retain(|&x| x != h);
+            list.insert(0, h);
+        }
+        list
+    }
+
+    #[test]
+    fn sector_link_stamps_follow_set_thing_position() {
+        let mut slab = MobjSlab::new();
+        slab.setup_blockmap(0, 0, 4, 4);
+        let a = slab.alloc(positioned_mobj(10, 10));
+        let b = slab.alloc(positioned_mobj(20, 20));
+        // A missile: no blockmap link, but still in its sector's list.
+        let mut miss = positioned_mobj(30, 30);
+        miss.flags |= flags::MF_NOBLOCKMAP;
+        let m = slab.alloc(miss);
+        let mut order = Vec::new();
+        slab.sector_link_order(&mut order);
+        assert_eq!(order, vec![a, b, m]);
+
+        // Moving `a` relinks it: it becomes the newest link.
+        slab.unset_thing_position(a);
+        slab.get_mut(a).expect("a").x = Fixed16_16::from_int(200);
+        slab.set_thing_position(a);
+        slab.sector_link_order(&mut order);
+        assert_eq!(order, vec![b, m, a]);
+    }
+
+    #[test]
+    fn nosector_things_are_left_out_of_the_sector_order() {
+        let mut slab = MobjSlab::new();
+        let a = slab.alloc(positioned_mobj(10, 10));
+        let mut spot = positioned_mobj(20, 20);
+        spot.flags |= flags::MF_NOSECTOR | flags::MF_NOBLOCKMAP;
+        let s = slab.alloc(spot);
+        assert_eq!(slab.get(s).expect("spot").sector_link, 0);
+        let mut order = Vec::new();
+        slab.sector_link_order(&mut order);
+        assert_eq!(order, vec![a]);
+    }
+
+    /// Regression (DEMO2/E1M3 tic 2305, DEMO1 tic 4556): blood and puffs
+    /// spawned onto a corpse or a zombie sat under it, because the renderer
+    /// took things in slot order instead of `sector->thinglist` order.
+    #[test]
+    fn a_freed_slot_reused_by_a_new_thing_still_links_newest() {
+        let mut slab = MobjSlab::new();
+        let a = slab.alloc(positioned_mobj(10, 10));
+        let b = slab.alloc(positioned_mobj(20, 20));
+        slab.free(a);
+        // The blood reuses slot 0, but it is the newest link.
+        let blood = slab.alloc(positioned_mobj(20, 20));
+        assert_eq!(blood.index, a.index);
+        let mut order = Vec::new();
+        slab.sector_link_order(&mut order);
+        assert_eq!(order, vec![b, blood]);
+    }
+
+    proptest::proptest! {
+        /// Any sequence of spawns, relinks and removals: sorting by stamp
+        /// rebuilds exactly the list vanilla's head insertion builds.
+        #[test]
+        fn sector_link_order_matches_head_insertion(ops in proptest::collection::vec((0u8..3, 0usize..6), 1..60)) {
+            let mut slab = MobjSlab::new();
+            let mut live: Vec<MobjHandle> = Vec::new();
+            let mut links: Vec<MobjHandle> = Vec::new();
+            for (op, pick) in ops {
+                match op {
+                    0 => {
+                        let h = slab.alloc(positioned_mobj(10, 10));
+                        live.push(h);
+                        links.push(h);
+                    }
+                    1 if !live.is_empty() => {
+                        let h = live[pick % live.len()];
+                        slab.unset_thing_position(h);
+                        slab.set_thing_position(h);
+                        links.push(h);
+                    }
+                    2 if !live.is_empty() => {
+                        let h = live.remove(pick % live.len());
+                        slab.free(h);
+                        links.retain(|&x| x != h);
+                    }
+                    _ => {}
+                }
+            }
+            let mut order = Vec::new();
+            slab.sector_link_order(&mut order);
+            let mut expected = sector_list_model(&links);
+            // `sector_link_order` is oldest first; the list is newest first.
+            expected.reverse();
+            proptest::prop_assert_eq!(order, expected);
+        }
     }
 
     #[test]

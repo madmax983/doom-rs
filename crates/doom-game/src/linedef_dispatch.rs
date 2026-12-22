@@ -1053,8 +1053,8 @@ fn close_door_by_tag_or_back(
 const DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(2);
 /// Blazing door speed.
 const BLAZING_DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(8);
-/// Door wait time (tics).
-const DOOR_WAIT: i32 = 120;
+/// Door wait time (tics): vanilla `VDOORWAIT`, shared with the manual doors.
+const DOOR_WAIT: i32 = crate::specials::DOOR_WAIT;
 
 /// Queue the door sound for a mover that was just started.
 fn push_door_sound(gs: &mut GameState, level: &Level, sector_idx: usize, open: bool, fast: bool) {
@@ -2057,6 +2057,33 @@ mod tests {
             1,
             "door mover should be created"
         );
+    }
+
+    /// Regression (DEMO2/E1M3 tics 3227-3266): every open-wait-close door a
+    /// line starts (manual DR 1, W1 4, S1 29, SR 63, WR 90, blazing WR 105)
+    /// waited 120 tics at the top. Vanilla `EV_DoDoor`/`EV_VerticalDoor` set
+    /// `topwait = VDOORWAIT` (150) for every door.
+    #[test]
+    fn open_wait_close_doors_wait_vdoorwait() {
+        for (special, tag, trigger) in [
+            (1, 0, TriggerType::SwitchRepeat),
+            (4, 1, TriggerType::WalkOnce),
+            (29, 1, TriggerType::SwitchOnce),
+            (63, 1, TriggerType::SwitchRepeat),
+            (90, 1, TriggerType::WalkRepeat),
+            (105, 1, TriggerType::WalkRepeat),
+        ] {
+            let (mut gs, handle) = make_gs_with_player();
+            let mut level = make_test_level_with_tag(tag);
+            level.linedefs[0].special = special;
+            level.linedefs[0].tag = tag;
+            assert!(
+                dispatch_linedef(&mut gs, &mut level, 0, special, trigger, handle, 0),
+                "type {special} should start a door"
+            );
+            assert_eq!(gs.movers.active_doors.len(), 1, "type {special}");
+            assert_eq!(gs.movers.active_doors[0].wait_tics, 150, "type {special}");
+        }
     }
 
     #[test]

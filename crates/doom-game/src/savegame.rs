@@ -486,6 +486,9 @@ fn read_mobj(r: &mut ReadCursor<'_>) -> Result<Mobj, SaveError> {
         // slab `alloc`), never serialized.
         bnext: MobjHandle::NULL,
         bprev: MobjHandle::NULL,
+        // Restamped by `set_thing_position` on relink, in load order (as
+        // vanilla `P_UnArchiveThinkers` relinks).
+        sector_link: 0,
         spawn_x: Fixed16_16::ZERO,
         spawn_y: Fixed16_16::ZERO,
         spawn_angle: Bam::ZERO,
