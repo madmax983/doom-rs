@@ -233,7 +233,7 @@ fn a_moving_floor_makes_a_resting_player_touch_what_it_stands_on() {
         0,
         fx(1),
         fx(-8),
-        false,
+        crate::state::CrushBehavior::NoCrush,
         crate::plane::Surface::Floor,
         false,
     );

@@ -1,8 +1,8 @@
 diff --git a/src/doom/p_tick.c b/src/doom/p_tick.c
-index 5a93b80f..7aa00f75 100644
+index 5a93b80f..47e7109e 100644
 --- a/src/doom/p_tick.c
 +++ b/src/doom/p_tick.c
-@@ -23,6 +23,12 @@
+@@ -23,6 +23,15 @@
  
  #include "doomstat.h"
  
@@ -10,12 +10,15 @@ index 5a93b80f..7aa00f75 100644
 +#include <stdio.h>
 +#include <stdlib.h>
 +extern int prndindex;   // P_Random index (m_random.c)
++#include "r_state.h"
++#include "w_wad.h"
++extern int firstflat;   // r_data.c
 +// -----------------------------------------------------------
 +
  
  int	leveltime;
  
-@@ -149,5 +155,90 @@ void P_Ticker (void)
+@@ -149,5 +158,135 @@ void P_Ticker (void)
      P_RespawnSpecials ();
  
      // for par times
@@ -103,6 +106,51 @@ index 5a93b80f..7aa00f75 100644
 +                    (unsigned)m->angle, m->health, m->tics);
 +            }
 +            fflush(actors_csv);
++        }
++    }
++    // Optional sector dump, byte-diffable against doom-rs `--verify-sectors`:
++    // one row per sector whose state changed since the previous tic (every
++    // sector on the first tic). Shows moving floors, ceilings and doors, and
++    // the tic a floor takes a new flat or special.
++    //   tic,sector,floor,ceiling,floorflat,special
++    {
++        static FILE *sectors_csv = NULL;
++        static int   sectors_open_tried = 0;
++        static sector_t *last = NULL;
++        if (!sectors_open_tried)
++        {
++            const char *path = getenv("CHOCO_SECTORS_CSV");
++            sectors_open_tried = 1;
++            if (path != NULL)
++            {
++                sectors_csv = fopen(path, "w");
++                if (sectors_csv != NULL)
++                    fprintf(sectors_csv,
++                        "tic,sector,floor,ceiling,floorflat,special\n");
++            }
++        }
++        if (sectors_csv != NULL)
++        {
++            int s;
++            int first = (last == NULL);
++            if (first)
++                last = calloc(numsectors, sizeof(sector_t));
++            for (s = 0; s < numsectors; s++)
++            {
++                sector_t *now = &sectors[s];
++                sector_t *old = &last[s];
++                if (!first && now->floorheight == old->floorheight
++                 && now->ceilingheight == old->ceilingheight
++                 && now->floorpic == old->floorpic
++                 && now->special == old->special)
++                    continue;
++                *old = *now;
++                fprintf(sectors_csv, "%d,%d,%d,%d,%.8s,%d\n",
++                    leveltime - 1, s, (int)now->floorheight,
++                    (int)now->ceilingheight,
++                    lumpinfo[firstflat + now->floorpic]->name, now->special);
++            }
++            fflush(sectors_csv);
 +        }
 +    }
 +    // --- end instrumentation ---

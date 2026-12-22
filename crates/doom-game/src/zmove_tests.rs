@@ -356,7 +356,7 @@ fn things_spawned_during_the_thinker_pass_think_on_the_same_tic() {
         mo.momz = fx(1);
         mo.tics = 4;
     }
-    tick_same_tic_missiles(&mut gs, Some(&mut level), initial);
+    run_new_thinkers(&mut gs, Some(&mut level), initial);
     let mo = gs.mobjslab.get(puff).unwrap();
     assert_eq!((mo.z, mo.tics), (fx(41), 3));
 }
@@ -461,7 +461,7 @@ fn a_height_clip_blocked_by_a_solid_thing_drops_to_the_centre_floor() {
         LIFT,
         fx(8),
         fx(0),
-        false,
+        crate::state::CrushBehavior::NoCrush,
         crate::plane::Surface::Floor,
         false,
     );

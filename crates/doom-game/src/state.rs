@@ -37,7 +37,7 @@ pub enum LockedDoorColor {
 
 /// The type of level exit the player triggered.
 ///
-/// Set by `activate_linedef` when a switch or walk-trigger exit line is
+/// Set by `linedef_dispatch::dispatch_linedef` when a switch or walk-trigger exit line is
 /// activated.  Cleared to `None` at the start of each tick so the caller
 /// can observe it exactly once.
 #[derive(strum_macros::FromRepr, Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,13 +141,13 @@ pub struct GameState {
     #[cfg(feature = "telemetry")]
     /// Tracks spatial player path data over the session.
     pub telemetry: crate::telemetry::SessionTelemetry,
-    /// Walkover special lines crossed by monsters during this tic's actor pass,
+    /// Walkover special lines crossed by monsters during their thinker,
     /// as `(linedef_index, activator)` in crossing order.
     ///
     /// Vanilla `P_TryMove` fires `P_CrossSpecialLine` inline during a monster's
     /// move, but our AI tick borrows the level immutably, so these are recorded
-    /// here and dispatched right after the actor pass (before the sector movers
-    /// run) — the same tic, matching vanilla's appended-thinker timing.
+    /// here and dispatched right after that thinker (before the next one
+    /// runs) — the same tic, matching vanilla's appended-thinker timing.
     pub pending_monster_crossings: Vec<(usize, MobjHandle)>,
     /// W1 teleport lines (39, 125) a monster used during this tic's actor
     /// pass. The teleport itself runs at once; clearing the line needs the

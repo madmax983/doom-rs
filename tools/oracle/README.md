@@ -93,6 +93,13 @@ Set `CHOCO_ACTORS_CSV=<path>` as well to get one row per mobj per tic, in
 thinker order, in the same layout as `doom-app --verify-actors`:
 `tic,ord,sprite,frame,x,y,z,momx,momy,momz,angle,health,tics`.
 
+### Sector dump (`CHOCO_SECTORS_CSV`)
+
+Set `CHOCO_SECTORS_CSV=<path>` to get one row per sector whose heights, floor
+flat or special changed on a tic (every sector on the first tic), in the same
+layout as `doom-app --verify-sectors`:
+`tic,sector,floor,ceiling,floorflat,special`.
+
 ### Crusher map (`crusher_map.py`)
 
 `python3 -I crusher_map.py ../../test-wads/doom1.wad /tmp/crush` (needs
@@ -117,6 +124,17 @@ over a monsters-only line. Run it with
 and `doom-app --iwad /tmp/telept/telept.wad --verify-demo /tmp/telept/telept.lmp
 --verify-log ours.csv --verify-actors ours-actors.csv`. See ADR 0016 for the
 one known difference (the telefragged zombieman's death animation timing).
+
+### Mover map (`mover_map.py`)
+
+`python3 -I mover_map.py ../../test-wads/doom1.wad /tmp/movers` (needs
+`zdbsp`) writes `movers.wad` and `movers.lmp` the same way. The demo starts
+every kind of door, floor, platform, staircase and donut, tries lines on
+sectors that already move, stops and restarts platforms, opens and shuts a
+manual door by hand, and then waits for the five-minute door (11,004 tics).
+Compare the log, the actor dump and the sector dump (ADR 0020): no row
+differs.
+
 The shareware IWAD is the Debian/Ubuntu `doom-wad-shareware` package:
 `apt-get download doom-wad-shareware` and `dpkg-deb -x` it.
 
@@ -210,6 +228,7 @@ runs can disagree on them (DEMO1 tic 2747, DEMO2 tics 2153 and 2284).
 - `build.sh`, `run.sh` — reproduction scripts.
 - `crusher_map.py` — crusher test map + demo builder (ADR 0013).
 - `teleport_map.py` — teleporter test map + demo builder (ADR 0016).
+- `mover_map.py` — door, floor and platform test map + demo builder (ADR 0020).
 - `render_diff.sh`, `cmp_frames.py` — the renderer frame comparison.
 - `diff_csv.py`, `perfield.py` — analysis.
 - `README.md` — this file.

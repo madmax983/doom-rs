@@ -9,6 +9,7 @@
 //! equivalent to the original.
 
 use crate::prelude::*;
+use alloc::collections::BTreeMap;
 use doom_types::limits::{NUM_AMMO, NUM_WEAPONS};
 use doom_types::{Bam, Fixed16_16};
 
@@ -16,9 +17,9 @@ use crate::mobj::{Mobj, MobjHandle, MobjSlab, StateNum};
 use crate::player::{PlayerState, PspriteState};
 use crate::savegame_vanilla;
 use crate::state::{
-    CeilingMover, CeilingType, ConveyorBelt, DoorMover, ExitRequest, FloorMover, FloorType,
-    GameState, LiftMover, LiftStatus, LightSpecial, MoveDirection, PerpetualPlatform,
-    PlatformStatus, ScrollingWall,
+    CeilingMover, CeilingType, ConveyorBelt, CrushBehavior, DoorDirection, DoorKind, DoorMover,
+    ExitRequest, FloorMover, FloorType, GameState, LightSpecial, MoveDirection, PlatMover,
+    PlatStatus, PlatType, ScrollingWall,
 };
 use doom_types::limits::{NUM_POWERS, NUM_PSPRITES};
 use doom_types::mobj_kind::MobjKind;
@@ -51,7 +52,10 @@ pub const MAX_SAVE_SLOTS: usize = 6;
 /// one-shot flags).
 /// Bumped to 10 when every mobj gained the vanilla cached `floorz` and
 /// `ceilingz` that `P_ZMovement` falls and clips to.
-const SAVE_VERSION: u32 = 10;
+/// Bumped to 11 when doors, floors and platforms became vanilla `vldoor_t`,
+/// `floormove_t` and `plat_t`, and the thinker order of actors and movers
+/// was kept across a load.
+const SAVE_VERSION: u32 = 11;
 
 /// Supported binary savegame formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -650,29 +654,48 @@ fn read_player_state(r: &mut ReadCursor<'_>) -> Result<PlayerState, SaveError> {
 // Sector mover serialization
 // ---------------------------------------------------------------------------
 
-fn write_door_mover(w: &mut WriteCursor, d: &DoorMover) {
-    w.write_u32(d.sector as u32);
-    w.write_i32(d.target_height.raw());
-    w.write_i32(d.current_height.raw());
-    w.write_i32(d.speed.raw());
-    w.write_bool(d.is_ceiling);
-    w.write_i32(d.wait_tics);
-    w.write_i32(d.countdown);
-    w.write_i32(d.reopen_height.raw());
-    w.write_i32(d.reopen_countdown);
+/// Reads a `repr(u8)` enum value written with `as u8`.
+fn read_enum<T>(
+    r: &mut ReadCursor<'_>,
+    from_repr: impl FnOnce(u8) -> Option<T>,
+) -> Result<T, SaveError> {
+    from_repr(r.read_u8()?).ok_or(SaveError::Truncated)
 }
+
+/// Reads the length of a list whose entries take `entry_bytes` each, and
+/// rejects one that the rest of the file cannot hold.
+fn read_count(r: &mut ReadCursor<'_>, entry_bytes: usize) -> Result<usize, SaveError> {
+    let count = r.read_u32()? as usize;
+    if count > r.data.len().saturating_sub(r.pos) / entry_bytes {
+        return Err(SaveError::Truncated);
+    }
+    Ok(count)
+}
+
+fn write_door_mover(w: &mut WriteCursor, d: &DoorMover) {
+    w.write_u32(d.thinker);
+    w.write_u32(d.sector_index as u32);
+    w.write_u8(d.kind as u8);
+    w.write_i32(d.top_height.raw());
+    w.write_i32(d.speed.raw());
+    w.write_u8(d.direction as u8);
+    w.write_i32(d.top_wait);
+    w.write_i32(d.top_countdown);
+}
+
+/// Bytes [`write_door_mover`] writes per door.
+const DOOR_MOVER_BYTES: usize = 4 + 4 + 1 + 4 + 4 + 1 + 4 + 4;
 
 fn read_door_mover(r: &mut ReadCursor<'_>) -> Result<DoorMover, SaveError> {
     Ok(DoorMover {
-        sector: r.read_u32()? as usize,
-        target_height: Fixed16_16::from_raw(r.read_i32()?),
-        current_height: Fixed16_16::from_raw(r.read_i32()?),
+        thinker: r.read_u32()?,
+        sector_index: r.read_u32()? as usize,
+        kind: read_enum(r, DoorKind::from_repr)?,
+        top_height: Fixed16_16::from_raw(r.read_i32()?),
         speed: Fixed16_16::from_raw(r.read_i32()?),
-        is_ceiling: r.read_bool()?,
-        wait_tics: r.read_i32()?,
-        countdown: r.read_i32()?,
-        reopen_height: Fixed16_16::from_raw(r.read_i32()?),
-        reopen_countdown: r.read_i32()?,
+        direction: read_enum(r, DoorDirection::from_repr)?,
+        top_wait: r.read_i32()?,
+        top_countdown: r.read_i32()?,
     })
 }
 
@@ -705,6 +728,7 @@ fn read_ceiling_type(r: &mut ReadCursor<'_>) -> Result<CeilingType, SaveError> {
 }
 
 fn write_ceiling_mover(w: &mut WriteCursor, c: &CeilingMover) {
+    w.write_u32(c.thinker);
     w.write_u32(c.sector_index as u32);
     write_ceiling_type(w, c.ceiling_type);
     w.write_i32(c.top_height.raw());
@@ -717,10 +741,11 @@ fn write_ceiling_mover(w: &mut WriteCursor, c: &CeilingMover) {
 }
 
 /// Bytes [`write_ceiling_mover`] writes per ceiling.
-const CEILING_MOVER_BYTES: usize = 4 + 1 + 4 + 4 + 4 + 1 + 1 + 1 + 2;
+const CEILING_MOVER_BYTES: usize = 4 + 4 + 1 + 4 + 4 + 4 + 1 + 1 + 1 + 2;
 
 fn read_ceiling_mover(r: &mut ReadCursor<'_>) -> Result<CeilingMover, SaveError> {
     Ok(CeilingMover {
+        thinker: r.read_u32()?,
         sector_index: r.read_u32()? as usize,
         ceiling_type: read_ceiling_type(r)?,
         top_height: Fixed16_16::from_raw(r.read_i32()?),
@@ -733,107 +758,65 @@ fn read_ceiling_mover(r: &mut ReadCursor<'_>) -> Result<CeilingMover, SaveError>
     })
 }
 
-fn write_floor_type(w: &mut WriteCursor, ft: FloorType) {
-    w.write_u8(ft as u8);
-}
-
-fn read_floor_type(r: &mut ReadCursor<'_>) -> Result<FloorType, SaveError> {
-    FloorType::from_repr(r.read_u8()?).ok_or(SaveError::Truncated)
-}
-
 fn write_floor_mover(w: &mut WriteCursor, fm: &FloorMover) {
+    w.write_u32(fm.thinker);
     w.write_u32(fm.sector_index as u32);
-    w.write_i32(fm.target_height.raw());
-    w.write_i32(fm.speed.raw());
+    w.write_u8(fm.floor_type as u8);
+    w.write_u8(fm.crush as u8);
     write_move_direction(w, fm.direction);
-    w.write_i32(fm.wait_tics);
-    w.write_i32(fm.return_height.raw());
-    w.write_bool(fm.waiting);
-    w.write_i32(fm.wait_remaining);
-    w.write_bool(fm.crush == crate::state::CrushBehavior::Crush);
-    w.write_u16(fm.tag);
-    write_floor_type(w, fm.floor_type);
+    w.write_u16(fm.new_special);
+    w.write_bytes(&fm.texture);
+    w.write_i32(fm.dest_height.raw());
+    w.write_i32(fm.speed.raw());
 }
+
+/// Bytes [`write_floor_mover`] writes per floor.
+const FLOOR_MOVER_BYTES: usize = 4 + 4 + 1 + 1 + 1 + 2 + 8 + 4 + 4;
 
 fn read_floor_mover(r: &mut ReadCursor<'_>) -> Result<FloorMover, SaveError> {
     Ok(FloorMover {
+        thinker: r.read_u32()?,
         sector_index: r.read_u32()? as usize,
-        target_height: Fixed16_16::from_raw(r.read_i32()?),
-        speed: Fixed16_16::from_raw(r.read_i32()?),
+        floor_type: read_enum(r, FloorType::from_repr)?,
+        crush: read_enum(r, CrushBehavior::from_repr)?,
         direction: read_move_direction(r)?,
-        wait_tics: r.read_i32()?,
-        return_height: Fixed16_16::from_raw(r.read_i32()?),
-        waiting: r.read_bool()?,
-        wait_remaining: r.read_i32()?,
-        crush: if r.read_bool()? {
-            crate::state::CrushBehavior::Crush
-        } else {
-            crate::state::CrushBehavior::NoCrush
-        },
-        tag: r.read_u16()?,
-        floor_type: read_floor_type(r)?,
+        new_special: r.read_u16()?,
+        texture: r.read_bytes::<8>()?,
+        dest_height: Fixed16_16::from_raw(r.read_i32()?),
+        speed: Fixed16_16::from_raw(r.read_i32()?),
     })
 }
 
-fn write_platform_status(w: &mut WriteCursor, status: PlatformStatus) {
-    w.write_u8(status as u8);
-}
-
-fn read_platform_status(r: &mut ReadCursor<'_>) -> Result<PlatformStatus, SaveError> {
-    PlatformStatus::from_repr(r.read_u8()?).ok_or(SaveError::Truncated)
-}
-
-fn write_perpetual_platform(w: &mut WriteCursor, p: &PerpetualPlatform) {
+fn write_plat_mover(w: &mut WriteCursor, p: &PlatMover) {
+    w.write_u32(p.thinker);
     w.write_u32(p.sector_index as u32);
-    w.write_i32(p.low_height.raw());
-    w.write_i32(p.high_height.raw());
+    w.write_u8(p.plat_type as u8);
     w.write_i32(p.speed.raw());
-    w.write_i32(p.wait_tics);
-    w.write_i32(p.wait_remaining);
-    write_platform_status(w, p.status);
+    w.write_i32(p.low.raw());
+    w.write_i32(p.high.raw());
+    w.write_i32(p.wait);
+    w.write_i32(p.count);
+    w.write_u8(p.status as u8);
+    w.write_u8(p.old_status as u8);
     w.write_u16(p.tag);
 }
 
-fn read_perpetual_platform(r: &mut ReadCursor<'_>) -> Result<PerpetualPlatform, SaveError> {
-    Ok(PerpetualPlatform {
+/// Bytes [`write_plat_mover`] writes per platform.
+const PLAT_MOVER_BYTES: usize = 4 + 4 + 1 + 4 + 4 + 4 + 4 + 4 + 1 + 1 + 2;
+
+fn read_plat_mover(r: &mut ReadCursor<'_>) -> Result<PlatMover, SaveError> {
+    Ok(PlatMover {
+        thinker: r.read_u32()?,
         sector_index: r.read_u32()? as usize,
-        low_height: Fixed16_16::from_raw(r.read_i32()?),
-        high_height: Fixed16_16::from_raw(r.read_i32()?),
+        plat_type: read_enum(r, PlatType::from_repr)?,
         speed: Fixed16_16::from_raw(r.read_i32()?),
-        wait_tics: r.read_i32()?,
-        wait_remaining: r.read_i32()?,
-        status: read_platform_status(r)?,
+        low: Fixed16_16::from_raw(r.read_i32()?),
+        high: Fixed16_16::from_raw(r.read_i32()?),
+        wait: r.read_i32()?,
+        count: r.read_i32()?,
+        status: read_enum(r, PlatStatus::from_repr)?,
+        old_status: read_enum(r, PlatStatus::from_repr)?,
         tag: r.read_u16()?,
-    })
-}
-
-fn write_lift_status(w: &mut WriteCursor, status: LiftStatus) {
-    w.write_u8(status as u8);
-}
-
-fn read_lift_status(r: &mut ReadCursor<'_>) -> Result<LiftStatus, SaveError> {
-    LiftStatus::from_repr(r.read_u8()?).ok_or(SaveError::Truncated)
-}
-
-fn write_lift_mover(w: &mut WriteCursor, lm: &LiftMover) {
-    w.write_u32(lm.sector_index as u32);
-    w.write_i32(lm.low_height.raw());
-    w.write_i32(lm.high_height.raw());
-    w.write_i32(lm.speed.raw());
-    w.write_i32(lm.wait_tics);
-    w.write_i32(lm.wait_remaining);
-    write_lift_status(w, lm.status);
-}
-
-fn read_lift_mover(r: &mut ReadCursor<'_>) -> Result<LiftMover, SaveError> {
-    Ok(LiftMover {
-        sector_index: r.read_u32()? as usize,
-        low_height: Fixed16_16::from_raw(r.read_i32()?),
-        high_height: Fixed16_16::from_raw(r.read_i32()?),
-        speed: Fixed16_16::from_raw(r.read_i32()?),
-        wait_tics: r.read_i32()?,
-        wait_remaining: r.read_i32()?,
-        status: read_lift_status(r)?,
     })
 }
 
@@ -1036,16 +1019,10 @@ fn save_game_doomrs(gs: &GameState, level_name: [u8; 8], skill: u8, description:
         write_floor_mover(&mut w, floor);
     }
 
-    // --- Perpetual platforms ---
-    w.write_u32(gs.movers.active_platforms.len() as u32);
-    for plat in &gs.movers.active_platforms {
-        write_perpetual_platform(&mut w, plat);
-    }
-
-    // --- Lifts ---
-    w.write_u32(gs.movers.lifts.len() as u32);
-    for lift in &gs.movers.lifts {
-        write_lift_mover(&mut w, lift);
+    // --- Platforms ---
+    w.write_u32(gs.movers.active_plats.len() as u32);
+    for plat in &gs.movers.active_plats {
+        write_plat_mover(&mut w, plat);
     }
 
     // --- Scrolling walls ---
@@ -1062,6 +1039,10 @@ fn save_game_doomrs(gs: &GameState, level_name: [u8; 8], skill: u8, description:
 
     // --- Automap mapped lines (one bit per linedef) ---
     write_mapped_lines(&mut w, &gs.mapped_lines);
+
+    // --- Thinker order ---
+    w.write_u32(gs.thinker_setup_boundary);
+    w.write_u32(gs.mobjslab.next_generation());
 
     // --- Mobjs ---
     w.write_u32(gs.mobjslab.len() as u32);
@@ -1172,11 +1153,7 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     };
 
     // --- Door movers ---
-    let door_count = r.read_u32()? as usize;
-    let max_doors = (r.data.len().saturating_sub(r.pos)) / 36;
-    if door_count > max_doors {
-        return Err(SaveError::Truncated);
-    }
+    let door_count = read_count(&mut r, DOOR_MOVER_BYTES)?;
     let mut active_doors = Vec::with_capacity(door_count);
     for _ in 0..door_count {
         active_doors.push(read_door_mover(&mut r)?);
@@ -1194,47 +1171,24 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
 
     // --- Ceiling movers ---
-    let ceiling_count = r.read_u32()? as usize;
-    let max_ceilings = (r.data.len().saturating_sub(r.pos)) / CEILING_MOVER_BYTES;
-    if ceiling_count > max_ceilings {
-        return Err(SaveError::Truncated);
-    }
+    let ceiling_count = read_count(&mut r, CEILING_MOVER_BYTES)?;
     let mut active_ceilings = Vec::with_capacity(ceiling_count);
     for _ in 0..ceiling_count {
         active_ceilings.push(read_ceiling_mover(&mut r)?);
     }
 
     // --- Floor movers ---
-    let floor_count = r.read_u32()? as usize;
-    let max_floors = (r.data.len().saturating_sub(r.pos)) / 36;
-    if floor_count > max_floors {
-        return Err(SaveError::Truncated);
-    }
+    let floor_count = read_count(&mut r, FLOOR_MOVER_BYTES)?;
     let mut active_floors = Vec::with_capacity(floor_count);
     for _ in 0..floor_count {
         active_floors.push(read_floor_mover(&mut r)?);
     }
 
-    // --- Perpetual platforms ---
-    let platform_count = r.read_u32()? as usize;
-    let max_platforms = (r.data.len().saturating_sub(r.pos)) / 28;
-    if platform_count > max_platforms {
-        return Err(SaveError::Truncated);
-    }
-    let mut active_platforms = Vec::with_capacity(platform_count);
-    for _ in 0..platform_count {
-        active_platforms.push(read_perpetual_platform(&mut r)?);
-    }
-
-    // --- Lifts ---
-    let lift_count = r.read_u32()? as usize;
-    let max_lifts = (r.data.len().saturating_sub(r.pos)) / 28;
-    if lift_count > max_lifts {
-        return Err(SaveError::Truncated);
-    }
-    let mut lifts = Vec::with_capacity(lift_count);
-    for _ in 0..lift_count {
-        lifts.push(read_lift_mover(&mut r)?);
+    // --- Platforms ---
+    let plat_count = read_count(&mut r, PLAT_MOVER_BYTES)?;
+    let mut active_plats = Vec::with_capacity(plat_count);
+    for _ in 0..plat_count {
+        active_plats.push(read_plat_mover(&mut r)?);
     }
 
     // --- Scrolling walls ---
@@ -1262,6 +1216,10 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     // --- Automap mapped lines ---
     let mapped_lines = read_mapped_lines(&mut r)?;
 
+    // --- Thinker order ---
+    let thinker_setup_boundary = r.read_u32()?;
+    let next_generation = r.read_u32()?;
+
     // --- Mobjs ---
     let mobj_count = r.read_u32()? as usize;
 
@@ -1279,36 +1237,41 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
 
     let mut mobjslab = MobjSlab::new();
+    // The slots close up on load, but every actor keeps its generation, and
+    // with it its place in the thinker list between the movers.
+    let mut loaded_handles = BTreeMap::new();
 
     for _ in 0..mobj_count {
         let saved_handle = read_mobj_handle(&mut r)?;
         let mo = read_mobj(&mut r)?;
-        // Allocate the mobj in the slab. The new handle may differ from
-        // the saved one, but since we insert in order and start from an
-        // empty slab, the indices will match (slot 0, 1, 2, ...).
-        // We rely on the slab assigning sequential indices for fresh slabs.
-        let _new_handle = mobjslab.alloc(mo);
-        // Note: We do NOT attempt to reconstruct generation tags here.
-        // The player mobj handle is stored separately and remapped below.
-        let _ = saved_handle; // suppress unused warning
+        if saved_handle.generation == 0 || saved_handle.generation >= next_generation {
+            return Err(SaveError::Truncated);
+        }
+        let handle = mobjslab.alloc_saved(mo, saved_handle.generation);
+        if loaded_handles
+            .insert(saved_handle.generation, handle)
+            .is_some()
+        {
+            return Err(SaveError::Truncated);
+        }
+    }
+    mobjslab.reserve_generations(next_generation);
+
+    // Point each target at its slot in the new slab.
+    let remap = |saved: MobjHandle| {
+        loaded_handles
+            .get(&saved.generation)
+            .copied()
+            .unwrap_or(MobjHandle::NULL)
+    };
+    for &handle in loaded_handles.values() {
+        if let Some(mo) = mobjslab.get_mut(handle) {
+            mo.target = remap(mo.target);
+        }
     }
 
     // --- Player mobj handle ---
-    let saved_player_handle = read_mobj_handle(&mut r)?;
-
-    // Remap the player mobj handle: find the mobj by index in the new slab.
-    // Since we allocated in order, slot indices match, but generations differ.
-    // Walk the slab to find the matching index.
-    let player_handle = {
-        let mut found = MobjHandle::NULL;
-        for h in mobjslab.iter_handles() {
-            if h.index == saved_player_handle.index {
-                found = h;
-                break;
-            }
-        }
-        found
-    };
+    let player_handle = remap(read_mobj_handle(&mut r)?);
 
     // Havoc 👺: Defend against corrupted player_handle!
     if mobjslab.get(player_handle).is_none() {
@@ -1320,6 +1283,7 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     state.tic_num = tic_num;
     state.rng = rng;
     state.mobjslab = mobjslab;
+    state.thinker_setup_boundary = thinker_setup_boundary;
     state.player = player;
     state.player.handle = player_handle;
     // The eye height is not saved: start it standing (or sunk, if dead) at
@@ -1339,8 +1303,7 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     state.movers.active_lights = active_lights;
     state.movers.active_ceilings = active_ceilings;
     state.movers.active_floors = active_floors;
-    state.movers.active_platforms = active_platforms;
-    state.movers.lifts = lifts;
+    state.movers.active_plats = active_plats;
     state.movers.scrolling_walls = scrolling_walls;
     state.movers.conveyors = conveyors;
     state.mapped_lines = mapped_lines;
@@ -1729,79 +1692,218 @@ mod tests {
         assert_eq!(loaded.state.exit_request, Some(ExitRequest::Secret));
     }
 
-    // --- Test 16: Roundtrip with door movers preserves count ---
+    // --- Test 16: Roundtrip with door movers ---
     #[test]
     fn roundtrip_door_movers() {
         let mut gs = test_game_state();
-        gs.movers.active_doors.push(DoorMover {
-            sector: 5,
-            target_height: doom_types::Fixed16_16::from_int(128),
-            current_height: doom_types::Fixed16_16::from_int(64),
-            speed: doom_types::Fixed16_16::from_int(2),
-            is_ceiling: true,
-            wait_tics: 120,
-            countdown: 60,
-            reopen_height: doom_types::Fixed16_16::from_int(0),
-            reopen_countdown: -1,
-        });
-        gs.movers.active_doors.push(DoorMover {
-            sector: 10,
-            target_height: doom_types::Fixed16_16::from_int(0),
-            current_height: doom_types::Fixed16_16::from_int(100),
-            speed: doom_types::Fixed16_16::from_int(-2),
-            is_ceiling: true,
-            wait_tics: 0,
-            countdown: -1,
-            reopen_height: doom_types::Fixed16_16::from_int(0),
-            reopen_countdown: -1,
-        });
+        for (i, (kind, direction)) in [
+            (DoorKind::Normal, DoorDirection::Waiting),
+            (DoorKind::RaiseIn5Mins, DoorDirection::InitialWait),
+            (DoorKind::BlazeClose, DoorDirection::Down),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            gs.movers.active_doors.push(DoorMover {
+                thinker: gs.mobjslab.take_generation(),
+                sector_index: 5 + i,
+                kind,
+                top_height: Fixed16_16::from_int(124),
+                speed: Fixed16_16::from_int(2),
+                direction,
+                top_wait: 150,
+                top_countdown: 60 - i as i32,
+            });
+        }
         let data = save_game(&gs, &test_level_name(), 2, "doors test");
         let loaded = load_game(&data).expect("load must succeed");
-        assert_eq!(loaded.state.movers.active_doors.len(), 2);
-        assert_eq!(loaded.state.movers.active_doors[0].sector, 5);
-        assert_eq!(
-            loaded.state.movers.active_doors[0].target_height,
-            doom_types::Fixed16_16::from_int(128)
-        );
-        assert_eq!(loaded.state.movers.active_doors[1].sector, 10);
-        assert_eq!(
-            loaded.state.movers.active_doors[1].speed,
-            doom_types::Fixed16_16::from_int(-2)
-        );
+        assert_eq!(loaded.state.movers.active_doors, gs.movers.active_doors);
     }
 
-    // --- Test 17: Roundtrip with floor movers preserves count ---
+    // --- Test 17: Roundtrip with floor and platform movers ---
     #[test]
-    fn roundtrip_floor_movers() {
+    fn roundtrip_floor_and_platform_movers() {
         let mut gs = test_game_state();
         gs.movers.active_floors.push(FloorMover {
+            thinker: gs.mobjslab.take_generation(),
             sector_index: 3,
-            target_height: doom_types::Fixed16_16::from_int(-64),
-            speed: doom_types::Fixed16_16::from_int(4),
+            floor_type: FloorType::LowerAndChange,
+            crush: CrushBehavior::CrushAndRevert,
             direction: MoveDirection::Down,
-            wait_tics: 105,
-            return_height: doom_types::Fixed16_16::from_int(0),
-            waiting: false,
-            wait_remaining: 0,
-            crush: crate::state::CrushBehavior::Crush,
-            tag: 7,
-            floor_type: FloorType::LowerToLowest,
+            new_special: 9,
+            texture: *b"NUKAGE1\0",
+            dest_height: Fixed16_16::from_int(-64),
+            speed: Fixed16_16::from_raw(0x4000),
+        });
+        gs.movers.active_plats.push(PlatMover {
+            thinker: gs.mobjslab.take_generation(),
+            sector_index: 4,
+            plat_type: PlatType::PerpetualRaise,
+            speed: Fixed16_16::from_int(1),
+            low: Fixed16_16::from_int(-8),
+            high: Fixed16_16::from_int(72),
+            wait: -1,
+            count: 33,
+            status: PlatStatus::InStasis,
+            old_status: PlatStatus::Down,
+            tag: 12,
         });
         let data = save_game(&gs, &test_level_name(), 2, "floors test");
         let loaded = load_game(&data).expect("load must succeed");
-        assert_eq!(loaded.state.movers.active_floors.len(), 1);
-        assert_eq!(loaded.state.movers.active_floors[0].sector_index, 3);
+        assert_eq!(loaded.state.movers.active_floors, gs.movers.active_floors);
+        assert_eq!(loaded.state.movers.active_plats, gs.movers.active_plats);
+    }
+
+    /// The fixed sizes that bound a list's length before it is read.
+    #[test]
+    fn mover_sizes_match_what_is_written() {
+        let mut gs = test_game_state();
+        let base = save_game(&gs, &test_level_name(), 2, "size").len();
+        let thinker = gs.mobjslab.take_generation();
+        let size_with = |push: &dyn Fn(&mut GameState)| {
+            let mut with = gs.clone();
+            push(&mut with);
+            save_game(&with, &test_level_name(), 2, "size").len() - base
+        };
         assert_eq!(
-            loaded.state.movers.active_floors[0].target_height,
-            doom_types::Fixed16_16::from_int(-64)
+            size_with(&|gs| gs.movers.active_doors.push(DoorMover {
+                thinker,
+                sector_index: 0,
+                kind: DoorKind::Open,
+                top_height: Fixed16_16::ZERO,
+                speed: Fixed16_16::ZERO,
+                direction: DoorDirection::Up,
+                top_wait: 0,
+                top_countdown: 0,
+            })),
+            DOOR_MOVER_BYTES
         );
         assert_eq!(
-            loaded.state.movers.active_floors[0].direction,
-            MoveDirection::Down
+            size_with(&|gs| gs.movers.active_ceilings.push(CeilingMover {
+                thinker,
+                sector_index: 0,
+                ceiling_type: CeilingType::LowerToFloor,
+                top_height: Fixed16_16::ZERO,
+                bottom_height: Fixed16_16::ZERO,
+                speed: Fixed16_16::ZERO,
+                crush: false,
+                direction: MoveDirection::Down,
+                in_stasis: false,
+                tag: 0,
+            })),
+            CEILING_MOVER_BYTES
         );
         assert_eq!(
-            loaded.state.movers.active_floors[0].crush,
-            crate::state::CrushBehavior::Crush
+            size_with(&|gs| gs.movers.active_floors.push(FloorMover {
+                thinker,
+                sector_index: 0,
+                floor_type: FloorType::RaiseFloor,
+                crush: CrushBehavior::NoCrush,
+                direction: MoveDirection::Up,
+                new_special: 0,
+                texture: [0; 8],
+                dest_height: Fixed16_16::ZERO,
+                speed: Fixed16_16::ZERO,
+            })),
+            FLOOR_MOVER_BYTES
+        );
+        assert_eq!(
+            size_with(&|gs| gs.movers.active_plats.push(PlatMover {
+                thinker,
+                sector_index: 0,
+                plat_type: PlatType::BlazeDwus,
+                speed: Fixed16_16::ZERO,
+                low: Fixed16_16::ZERO,
+                high: Fixed16_16::ZERO,
+                wait: 0,
+                count: 0,
+                status: PlatStatus::Up,
+                old_status: PlatStatus::Up,
+                tag: 0,
+            })),
+            PLAT_MOVER_BYTES
+        );
+    }
+
+    /// A load keeps the thinker list: actors and movers stay in creation
+    /// order, handles still point at the right actor, and new thinkers go
+    /// last.
+    #[test]
+    fn a_load_keeps_the_thinker_order() {
+        let mut gs = test_game_state();
+        let imp = |x| {
+            Mobj::new(
+                MobjKind::Imp,
+                Fixed16_16::from_int(x),
+                Fixed16_16::ZERO,
+                Bam(0),
+            )
+        };
+        let gone = gs.mobjslab.alloc(imp(1));
+        let first = gs.mobjslab.alloc(imp(2));
+        gs.freeze_thinker_setup_boundary();
+        let door = gs.mobjslab.take_generation();
+        gs.mobjslab.free(gone);
+        // Reuses the free slot, so slot order is not creation order.
+        let last = gs.mobjslab.alloc(imp(3));
+        assert!(last.index < first.index);
+        gs.mobjslab.get_mut(last).expect("imp").target = first;
+
+        let data = save_game(&gs, &test_level_name(), 2, "order");
+        let state = load_game(&data).expect("load must succeed").state;
+        let mut order: Vec<(u32, i32)> = state
+            .mobjslab
+            .iter_handles()
+            .map(|h| {
+                (
+                    h.generation,
+                    state.mobjslab.get(h).expect("live").x.to_int(),
+                )
+            })
+            .filter(|&(generation, _)| generation != state.player.handle.generation)
+            .collect();
+        order.sort_unstable();
+        assert_eq!(order, vec![(first.generation, 2), (last.generation, 3)]);
+        assert!(first.generation < door && door < last.generation);
+        assert_eq!(state.thinker_setup_boundary, gs.thinker_setup_boundary);
+        assert_eq!(
+            state.mobjslab.next_generation(),
+            gs.mobjslab.next_generation()
+        );
+        let target = state
+            .mobjslab
+            .iter_handles()
+            .find(|h| h.generation == last.generation)
+            .and_then(|h| state.mobjslab.get(h))
+            .and_then(|mo| state.mobjslab.get(mo.target))
+            .map(|mo| mo.x.to_int());
+        assert_eq!(target, Some(2));
+    }
+
+    /// The player keeps its handle when an earlier slot is free.
+    #[test]
+    fn the_player_is_found_behind_a_free_slot() {
+        let mut gs = GameState::new("E1M1");
+        let first = gs.mobjslab.alloc(Mobj::new(
+            MobjKind::Imp,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            Bam(0),
+        ));
+        let me = gs.mobjslab.alloc(Mobj::new(
+            MobjKind::Player,
+            Fixed16_16::from_int(77),
+            Fixed16_16::ZERO,
+            Bam(0),
+        ));
+        gs.player = PlayerState::pistol_start(me);
+        gs.mobjslab.free(first);
+        let data = save_game(&gs, &test_level_name(), 2, "slot");
+        let state = load_game(&data).expect("load must succeed").state;
+        let mo = state.mobjslab.get(state.player.handle).expect("player");
+        assert_eq!(
+            (mo.kind, mo.x),
+            (MobjKind::Player, Fixed16_16::from_int(77))
         );
     }
 
@@ -1958,6 +2060,7 @@ mod tests {
     fn roundtrip_ceiling_movers() {
         let mut gs = test_game_state();
         let ceiling = CeilingMover {
+            thinker: gs.mobjslab.take_generation(),
             sector_index: 7,
             ceiling_type: CeilingType::SilentCrush,
             top_height: doom_types::Fixed16_16::from_int(128),

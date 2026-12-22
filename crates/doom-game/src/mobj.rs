@@ -707,10 +707,25 @@ impl MobjSlab {
 
     /// Allocate a slot for `mobj`, returning a stable handle.
     pub fn alloc(&mut self, mobj: Mobj) -> MobjHandle {
-        let new_gen = self.next_generation;
-        // Advance generation, skip 0 (reserved as null sentinel).
-        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        let new_gen = self.take_generation();
+        self.alloc_as(mobj, new_gen)
+    }
 
+    /// [`Self::alloc`] with a generation read from a savegame, which keeps
+    /// the actor's place in the thinker list. Later generations continue
+    /// after it.
+    pub(crate) fn alloc_saved(&mut self, mobj: Mobj, generation: u32) -> MobjHandle {
+        self.reserve_generations(generation.saturating_add(1));
+        self.alloc_as(mobj, generation)
+    }
+
+    /// Makes every generation taken from now on at least `next`.
+    pub(crate) fn reserve_generations(&mut self, next: u32) {
+        self.next_generation = self.next_generation.max(next);
+    }
+
+    /// Links `mobj` into a free slot under `new_gen`.
+    fn alloc_as(&mut self, mobj: Mobj, new_gen: u32) -> MobjHandle {
         self.live_count += 1;
 
         let handle = if let Some(free_idx) = self.free_head {
@@ -830,6 +845,16 @@ impl MobjSlab {
     #[must_use]
     pub const fn slot_count(&self) -> u32 {
         self.slots.len() as u32
+    }
+
+    /// Takes the next generation value for a thinker that is not a mobj (a
+    /// door, floor, ceiling or platform), so that its place in the thinker
+    /// list can be compared with the mobjs'.
+    pub fn take_generation(&mut self) -> u32 {
+        let taken = self.next_generation;
+        // Skip 0 (reserved as null sentinel).
+        self.next_generation = taken.wrapping_add(1).max(1);
+        taken
     }
 
     /// Returns the next generation value (used for non-allocating snapshots).
