@@ -299,6 +299,10 @@ impl DoomApp for NetGameApp {
     fn wants_quit(&self) -> bool {
         self.inner.wants_quit()
     }
+
+    fn captures_text(&self) -> bool {
+        self.inner.captures_text()
+    }
 }
 
 // ---------------------------------------------------------------------------

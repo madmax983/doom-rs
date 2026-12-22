@@ -266,6 +266,12 @@ pub trait DoomApp {
         false
     }
 
+    /// Whether the player is typing text (a save name), so host keys such as
+    /// Q for quit must reach the app as letters. Default: never.
+    fn captures_text(&self) -> bool {
+        false
+    }
+
     /// Called once per rendered frame after the frame has been dispatched to the
     /// blit thread, with timing data for that frame:
     ///
@@ -595,7 +601,7 @@ impl DoomEventLoop {
         };
     }
 
-    /// Cycle to the next renderer mode (for F2 toggle).
+    /// Cycle to the next renderer mode (for F12 toggle).
     ///
     /// Returns the new mode.
     pub fn cycle_renderer_mode(&mut self) -> RendererMode {
@@ -710,7 +716,7 @@ impl DoomEventLoop {
             last_frame = Instant::now();
 
             // ── Input ────────────────────────────────────────────────────────
-            self.poll_events();
+            self.poll_events(app.captures_text());
 
             // ── Fixed-step tic simulation ────────────────────────────────────
             let t0 = Instant::now();
@@ -762,8 +768,9 @@ impl DoomEventLoop {
         Ok(())
     }
 
-    /// Non-blocking drain of all pending crossterm events.
-    fn poll_events(&mut self) {
+    /// Non-blocking drain of all pending crossterm events. Q does not quit
+    /// while `typing`.
+    fn poll_events(&mut self, typing: bool) {
         while event::poll(Duration::from_millis(0)).unwrap_or(false) {
             match event::read() {
                 Ok(event::Event::Key(key)) => {
@@ -774,18 +781,16 @@ impl DoomEventLoop {
 
                     match key.kind {
                         KeyEventKind::Press => {
-                            if key.code == KeyCode::Char('q') {
+                            if key.code == KeyCode::Char('q') && !typing {
                                 self.is_running = false;
                             }
                             if key.code == KeyCode::Esc {
                                 self.input.push_escape();
                             }
-                            if key.code == KeyCode::F(2) {
+                            if key.code == KeyCode::F(12) {
                                 self.cycle_renderer_mode();
-                            } else if key.code == KeyCode::F(5) {
-                                self.input.push_f5();
-                            } else if key.code == KeyCode::F(9) {
-                                self.input.push_f9();
+                            } else if let KeyCode::F(number) = key.code {
+                                self.input.push_function_key(number);
                             } else if key.code == KeyCode::Tab {
                                 self.input.push_tab();
                             }
@@ -961,7 +966,7 @@ impl DoomEventLoop {
         let blit_ms = self.blit_elapsed_us.load(Ordering::Relaxed) as f64 / 1000.0;
         let mode_name = effective.name();
         let status = format!(
-            " DOOM | {fps:.0}fps | tick:{tick_ms:.1} rnd:{render_ms:.1} blit:{blit_ms:.1}ms | {mode_name} | [F2] cycle | [Q] "
+            " DOOM | {fps:.0}fps | tick:{tick_ms:.1} rnd:{render_ms:.1} blit:{blit_ms:.1}ms | {mode_name} | [F12] cycle | [Q] "
         );
 
         // ── Dispatch (non-blocking) ──────────────────────────────────────────
@@ -1104,6 +1109,7 @@ mod tests {
     fn apps_do_not_ask_to_quit_by_default() {
         let app = CountingApp { ticks: 0 };
         assert!(!app.wants_quit());
+        assert!(!app.captures_text());
     }
 
     #[test]
@@ -1131,10 +1137,10 @@ mod tests {
             .expect("value must exist in test");
         reset_modifier_sample_count();
 
-        loop_.poll_events();
+        loop_.poll_events(false);
 
         let count_before = modifier_sample_count();
-        loop_.poll_events();
+        loop_.poll_events(false);
         assert_eq!(modifier_sample_count(), count_before);
     }
 

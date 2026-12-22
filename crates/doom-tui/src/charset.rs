@@ -44,13 +44,13 @@ impl CharSet {
         chars[idx]
     }
 
-    /// All variants in cycle order (for F2 toggling).
+    /// All variants in cycle order (for F12 toggling).
     pub const ALL: &'static [Self] = &[Self::Ascii, Self::Braille, Self::Shading, Self::Blocks];
 }
 
 /// The top-level renderer mode, unifying graphics protocols and character strategies.
 ///
-/// Used for `--renderer` CLI flag and F2 runtime cycling.
+/// Used for `--renderer` CLI flag and F12 runtime cycling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RendererMode {
     /// Half-block `▀` with fg/bg colors (2 vertical pixels per cell).
@@ -68,7 +68,7 @@ pub enum RendererMode {
 }
 
 impl RendererMode {
-    /// All variants in cycle order for F2 toggling.
+    /// All variants in cycle order for F12 toggling.
     /// Graphics protocols that require terminal support are included;
     /// the event loop silently falls back to halfblocks if unsupported.
     pub const ALL: &'static [Self] = &[

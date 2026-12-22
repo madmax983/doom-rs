@@ -116,7 +116,7 @@ impl<A: DoomApp> WindowApp for DoomWindowApp<A> {
                     // which only reacts to crossterm Press/Release (not Repeat).
                     ElementState::Pressed if !event.repeat => {
                         // 'q' quits, like the terminal loop's Q handler.
-                        if code == KeyCode::Char('q') {
+                        if code == KeyCode::Char('q') && !self.app.captures_text() {
                             ctx.event_loop.exit();
                         }
                         apply_press(&mut self.input, code);

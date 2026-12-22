@@ -1,5 +1,7 @@
 # 🔭 Vantage: Spec for Quicksave & Quickload Parity
 
+> **Shipped 2026-12-22 (M24) with vanilla's behaviour instead:** later quicksaves ask before overwriting, and the prompts name the save. See [ADR 0023](../adr/0023-menu-saves-help-and-sounds.md).
+
 ## Context
 
 Following the core Savegame Parity pass, the engine is now capable of correctly serializing and deserializing deterministic game states to and from vanilla-compatible save files. However, modern players—and many classic players—rely heavily on the "Quicksave" (F6) and "Quickload" (F9) functionality for rapid iteration during difficult encounters. Currently, players must navigate through the full menu system to save or load, adding significant friction to the gameplay loop.

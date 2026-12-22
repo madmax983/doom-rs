@@ -63,7 +63,8 @@ impl PatchCache {
             "M_EPISOD", "M_EPI1", "M_EPI2", "M_EPI3", "M_EPI4", "M_JKILL", "M_ROUGH", "M_HURT",
             "M_ULTRA", "M_NMARE", "M_SKULL1", "M_SKULL2", "M_MESSG", "M_DETAIL", "M_SCRNSZ",
             "M_MSENS", "M_SVOL", "M_THERML", "M_THERMM", "M_THERMR", "M_THERMO", "M_PAUSE",
-            "TITLEPIC", "CREDIT", "HELP", "HELP1", "HELP2",
+            "TITLEPIC", "CREDIT", "HELP", "HELP1", "HELP2", "M_RDTHIS", "M_LSLEFT", "M_LSCNTR",
+            "M_LSRGHT",
         ];
         for name in &names {
             self.get(name, wad);

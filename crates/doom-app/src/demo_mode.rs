@@ -113,6 +113,10 @@ impl DoomApp for DemoRecordingWrapper {
     fn wants_quit(&self) -> bool {
         self.inner.wants_quit()
     }
+
+    fn captures_text(&self) -> bool {
+        self.inner.captures_text()
+    }
 }
 
 impl Drop for DemoRecordingWrapper {
@@ -230,6 +234,10 @@ impl DoomApp for DemoPlaybackApp {
     fn wants_quit(&self) -> bool {
         self.inner.wants_quit()
     }
+
+    fn captures_text(&self) -> bool {
+        self.inner.captures_text()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -241,7 +249,7 @@ impl DoomApp for DemoPlaybackApp {
 /// Uses a 1×1 blockmap with one sector and no geometry. Mirrors the pattern
 /// used in doom-game's movement and specials tests.
 #[cfg(test)]
-fn make_test_level() -> doom_map::Level {
+pub fn make_test_level() -> doom_map::Level {
     use doom_map::{Blockmap, Level, Reject, Sector};
 
     // 1×1 blockmap with one empty block.

@@ -8,13 +8,19 @@
 //! `load_game(&save_game(gs, ...)).expect("Value must exist").state` must produce a `GameState`
 //! equivalent to the original.
 
+mod world;
+
+pub use world::WorldArchive;
+
 use crate::prelude::*;
+use doom_map::Level;
 use doom_types::limits::{NUM_AMMO, NUM_WEAPONS};
 use doom_types::{Bam, Fixed16_16};
 
 use crate::mobj::{Mobj, MobjHandle, MobjSlab, StateNum};
 use crate::player::{PlayerState, PspriteState};
 use crate::savegame_vanilla;
+use crate::spawn::Skill;
 use crate::state::{
     CeilingMover, CeilingType, ConveyorBelt, DoorMover, ExitRequest, FloorMover, FloorType,
     GameState, LiftMover, LiftStatus, LightSpecial, MoveDirection, PerpetualPlatform,
@@ -94,6 +100,9 @@ pub struct SaveGame {
     pub header: SaveHeader,
     /// The restored game state.
     pub state: GameState,
+    /// The level's changed parts, if the save carries them
+    /// ([`WorldArchive::to_bytes`] appended to the save).
+    pub world: Option<WorldArchive>,
 }
 
 // ---------------------------------------------------------------------------
@@ -103,6 +112,9 @@ pub struct SaveGame {
 /// Errors that can occur during `load_game`.
 #[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 pub enum SaveError {
+    /// The saved world does not fit the level it is being restored into.
+    #[error("saved world does not match the level")]
+    WorldMismatch,
     /// Input data is too short to contain even a header.
     #[error("save data too short for header")]
     TooShort,
@@ -449,7 +461,9 @@ fn read_mobj(r: &mut ReadCursor<'_>) -> Result<Mobj, SaveError> {
     let momz = read_fixed(r)?;
     let state = read_state_num(r)?;
     let tics = r.read_i16()?;
-    let target = read_mobj_handle(r)?;
+    // `P_UnArchiveThinkers` clears `target` too: the saved handle means
+    // nothing in the new slab, and the actor looks for a target again.
+    let _saved_target = read_mobj_handle(r)?;
     let movedir = r.read_u8()?;
     let movecount = r.read_i32()?;
     let reactiontime = r.read_i32()?;
@@ -473,7 +487,7 @@ fn read_mobj(r: &mut ReadCursor<'_>) -> Result<Mobj, SaveError> {
         momz,
         state,
         tics,
-        target,
+        target: MobjHandle::NULL,
         tracer: MobjHandle::NULL,
         movedir,
         movecount,
@@ -1065,8 +1079,8 @@ fn save_game_doomrs(gs: &GameState, level_name: [u8; 8], skill: u8, description:
 
     // --- Mobjs ---
     w.write_u32(gs.mobjslab.len() as u32);
-    for h in gs.mobjslab.iter_handles() {
-        // Write the handle itself so we can reconstruct the slab.
+    for h in thinker_order(&gs.mobjslab) {
+        // The handle itself lets the loader recognise the player.
         write_mobj_handle(&mut w, h);
         let mo = gs
             .mobjslab
@@ -1279,36 +1293,21 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     }
 
     let mut mobjslab = MobjSlab::new();
+    let mut handles = Vec::with_capacity(mobj_count);
 
     for _ in 0..mobj_count {
         let saved_handle = read_mobj_handle(&mut r)?;
         let mo = read_mobj(&mut r)?;
-        // Allocate the mobj in the slab. The new handle may differ from
-        // the saved one, but since we insert in order and start from an
-        // empty slab, the indices will match (slot 0, 1, 2, ...).
-        // We rely on the slab assigning sequential indices for fresh slabs.
-        let _new_handle = mobjslab.alloc(mo);
-        // Note: We do NOT attempt to reconstruct generation tags here.
-        // The player mobj handle is stored separately and remapped below.
-        let _ = saved_handle; // suppress unused warning
+        handles.push((saved_handle, mobjslab.alloc(mo)));
     }
 
-    // --- Player mobj handle ---
+    // Slots freed before the save shift every later index, so the player's
+    // handle is looked up, not reused.
     let saved_player_handle = read_mobj_handle(&mut r)?;
-
-    // Remap the player mobj handle: find the mobj by index in the new slab.
-    // Since we allocated in order, slot indices match, but generations differ.
-    // Walk the slab to find the matching index.
-    let player_handle = {
-        let mut found = MobjHandle::NULL;
-        for h in mobjslab.iter_handles() {
-            if h.index == saved_player_handle.index {
-                found = h;
-                break;
-            }
-        }
-        found
-    };
+    let player_handle = handles
+        .iter()
+        .find(|(saved, _)| *saved == saved_player_handle)
+        .map_or(MobjHandle::NULL, |&(_, new)| new);
 
     // Havoc 👺: Defend against corrupted player_handle!
     if mobjslab.get(player_handle).is_none() {
@@ -1346,8 +1345,62 @@ fn load_game_doomrs(data: &[u8]) -> Result<SaveGame, SaveError> {
     state.mapped_lines = mapped_lines;
     state.exit_request = exit_request;
     state.stats.level_time = level_time;
+    state.skill = Skill::from_num(skill).unwrap_or(Skill::Medium);
 
-    Ok(SaveGame { header, state })
+    let world = WorldArchive::read(&mut r)?;
+
+    Ok(SaveGame {
+        header,
+        state,
+        world,
+    })
+}
+
+/// Live actors in thinker (creation) order, the order vanilla saves them in.
+fn thinker_order(slab: &MobjSlab) -> Vec<MobjHandle> {
+    let mut handles: Vec<_> = slab.iter_handles().collect();
+    handles.sort_unstable_by_key(|h| h.generation);
+    handles
+}
+
+/// Finish a load once its level is at hand: restore the saved world into
+/// `level`, then link every actor into the level's blockmap and sector lists
+/// and size the noise-alert state, as `P_SetupLevel` and
+/// `P_UnArchiveThinkers` leave them.
+///
+/// # Errors
+///
+/// Returns [`SaveError::WorldMismatch`] if the save is from another level.
+pub fn attach_level(save: &SaveGame, level: &mut Level) -> Result<GameState, SaveError> {
+    let mut gs = save.state.clone();
+    if let Some(world) = &save.world {
+        world.restore(&mut gs, level)?;
+    }
+    crate::sound::init_sound_state(&mut gs, level.sectors.len());
+    let bm = &level.blockmap;
+    gs.mobjslab
+        .setup_blockmap(bm.x_origin, bm.y_origin, bm.x_count, bm.y_count);
+    for handle in thinker_order(&gs.mobjslab) {
+        gs.mobjslab.set_thing_position(handle);
+    }
+    gs.freeze_thinker_setup_boundary();
+    Ok(gs)
+}
+
+/// The slot description in a save's header, without reading the rest.
+/// `None` if `data` is not a doom-rs save.
+#[must_use]
+pub fn read_description(data: &[u8]) -> Option<String> {
+    /// Magic, version, level name, skill and level time come first.
+    const OFFSET: usize = 4 + 4 + 8 + 1 + 4;
+    if !data.starts_with(&SAVE_MAGIC) {
+        return None;
+    }
+    let raw = data.get(OFFSET..OFFSET + 24)?;
+    let len = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    core::str::from_utf8(&raw[..len])
+        .ok()
+        .map(ToString::to_string)
 }
 
 /// Generate the filename for a save slot (e.g. `"doomsav0.dsg"`).

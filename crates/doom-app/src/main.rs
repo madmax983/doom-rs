@@ -62,6 +62,8 @@ use doom_renderer::SwitchList;
 
 #[cfg(test)]
 mod menu_message_tests;
+#[cfg(test)]
+mod menu_saves_tests;
 
 use audio_system::{AudioSystem, music_lump_for_map, sound_request_sfx};
 use doom_audio::{GenmidiBank, MidiPlayer, MusScore, SfxEmitter, SfxPriority, compute_spatial};
@@ -232,7 +234,7 @@ struct Args {
     /// Renderer mode: halfblocks, sixel, kitty, iterm2, ascii, braille, shading, blocks.
     /// Default: auto-detect best graphics protocol, fall back to halfblocks.
     /// Graphics protocols silently fall back to halfblocks if unsupported.
-    /// Press F2 at runtime to cycle through all modes.
+    /// Press F12 at runtime to cycle through all modes.
     #[arg(long, default_value = "auto")]
     renderer: String,
 
@@ -357,8 +359,9 @@ pub(crate) struct DoomGame {
     /// Displayed at the top of the screen and ticks down each frame.
     hud_messages: doom_renderer::HudMessageQueue,
     console: console::Console,
-    /// Path used for quick save (F5) and quick load (F9).
-    save_path: std::path::PathBuf,
+    /// Directory holding the `doom_save_<slot>.bin` files; empty means the
+    /// working directory.
+    save_dir: std::path::PathBuf,
     /// The vanilla automap (`am_map.c`).
     automap: AutomapState,
     /// Optional audio subsystem.  `None` when no audio device is available.
@@ -441,8 +444,6 @@ pub(crate) struct DoomGame {
     hud_message_forced: bool,
 }
 
-/// The first map of a new game (`G_InitNew`): MAP01 for Doom II, otherwise
-/// the chosen episode's first map.
 /// The key a message box sees this tic: Escape, a typed character (`y`,
 /// `n`, space or anything else), or any other menu key as "other".
 const fn menu_message_key(input: &TicInput) -> Option<doom_game::menu::MenuKey> {
@@ -453,12 +454,21 @@ const fn menu_message_key(input: &TicInput) -> Option<doom_game::menu::MenuKey> 
     if let Some(ch) = input.console_char {
         return Some(MenuKey::from_char(ch));
     }
-    if input.menu_select || input.menu_left || input.menu_right {
+    if input.menu_select
+        || input.menu_left
+        || input.menu_right
+        || input.menu_up
+        || input.menu_down
+        || input.tab_pressed
+        || input.function_key.is_some()
+    {
         return Some(MenuKey::Other);
     }
     None
 }
 
+/// The first map of a new game (`G_InitNew`): MAP01 for Doom II, otherwise
+/// the chosen episode's first map.
 const fn new_game_map(doom2: bool, episode: u8) -> doom_game::MapId {
     if doom2 {
         doom_game::MapId::doom2(1)
@@ -592,7 +602,7 @@ impl DoomGame {
             cheats: doom_game::CheatState::new(),
             hud_messages: doom_renderer::HudMessageQueue::new(4),
             console: console::Console::new(),
-            save_path: std::path::PathBuf::from("doom_save.bin"),
+            save_dir: std::path::PathBuf::new(),
             automap: AutomapState::new(),
             audio,
             live_sound_origins: Vec::new(),
@@ -695,9 +705,61 @@ impl DoomGame {
         self.wad_font = Some(WadFont::load(&mut self.patch_cache, &self.wad_stack));
     }
 
-    /// Edge-triggered navigation of the open in-game menu.
+    /// `M_Responder`: offer this tic's keys to the menu and play the sound
+    /// they make. Returns whether the menu used them, in which case nothing
+    /// else may.
+    fn menu_responder(&mut self, input: &TicInput) -> bool {
+        let used = self.route_menu_keys(input);
+        // Only the last of a tic's menu sounds is heard (see
+        // `doom_game::menu::sound`).
+        if let Some(sound) = self.menu.take_sounds().pop() {
+            self.play_ui_sound(sound);
+        }
+        used
+    }
+
+    fn route_menu_keys(&mut self, input: &TicInput) -> bool {
+        if self.menu.naming_slot().is_some() {
+            self.type_save_name(input);
+            return true;
+        }
+        if self.menu.message().is_some() {
+            if let Some(key) = menu_message_key(input)
+                && let doom_game::menu::MessageKeyOutcome::Dismissed(Some(result)) =
+                    self.menu.message_key(key)
+            {
+                self.handle_menu_result(result);
+            }
+            return true;
+        }
+        if self.menu.is_active() {
+            self.navigate_open_menu(input);
+            return true;
+        }
+        // The console has the keyboard while it is open.
+        if self.console.visible {
+            return false;
+        }
+        if let Some(hotkey) = input
+            .function_key
+            .and_then(doom_game::menu::MenuHotkey::from_function_key)
+        {
+            if let Some(result) = self.menu.hotkey(hotkey) {
+                self.handle_menu_result(result);
+            }
+            return true;
+        }
+        if input.escape_pressed {
+            self.menu.toggle();
+            return true;
+        }
+        false
+    }
+
+    /// Edge-triggered navigation of the open menu.
     fn navigate_open_menu(&mut self, input: &TicInput) {
-        if !self.menu.is_active() {
+        if input.escape_pressed {
+            self.menu.toggle();
             return;
         }
         if input.menu_up {
@@ -705,20 +767,126 @@ impl DoomGame {
         } else if input.menu_down {
             self.menu.move_down();
         }
-        if input.menu_left {
-            if let Some(result) = self.menu.adjust(-1) {
-                self.handle_menu_result(result);
-            }
+        let result = if input.menu_left {
+            self.menu.adjust(-1)
         } else if input.menu_right {
-            if let Some(result) = self.menu.adjust(1) {
-                self.handle_menu_result(result);
-            }
+            self.menu.adjust(1)
+        } else {
+            None
+        };
+        if let Some(result) = result {
+            self.handle_menu_result(result);
         }
         if input.menu_select {
             if let Some(result) = self.menu.select() {
                 self.handle_menu_result(result);
             }
+        } else if input.console_char == Some('\x08') {
+            self.menu.back();
         }
+    }
+
+    /// Feed this tic's keys to the save name being typed. A letter and Enter
+    /// can share a tic, so the letter goes first.
+    fn type_save_name(&mut self, input: &TicInput) {
+        use doom_game::menu::SaveNameKey;
+        let typed = match input.console_char {
+            Some('\x08') => Some(SaveNameKey::Backspace),
+            Some('\n') | None => None,
+            Some(ch) => Some(SaveNameKey::Char(ch)),
+        };
+        let keys = [
+            typed,
+            input.menu_select.then_some(SaveNameKey::Enter),
+            input.escape_pressed.then_some(SaveNameKey::Escape),
+        ];
+        for key in keys.into_iter().flatten() {
+            let Some(slot) = self.menu.naming_slot() else {
+                return;
+            };
+            let name = self.menu.save_name(usize::from(slot));
+            let width = self
+                .wad_font
+                .as_ref()
+                .map_or(0, |font| doom_renderer::finale::hu_text_width(font, name));
+            if let Some(result) = self.menu.save_name_key(key, width) {
+                self.handle_menu_result(result);
+            }
+        }
+    }
+
+    fn save_slot_path(&self, slot: u8) -> std::path::PathBuf {
+        self.save_dir.join(format!("doom_save_{slot}.bin"))
+    }
+
+    /// `M_ReadSaveStrings`: tell the menu what is in each slot.
+    fn read_save_names(&mut self) {
+        let mut slot = 0;
+        let names = [(); doom_game::menu::SAVE_SLOTS].map(|()| {
+            let name = savegame::save_description(&self.save_slot_path(slot));
+            slot += 1;
+            name
+        });
+        self.menu.set_save_names(names);
+    }
+
+    /// `G_DoSaveGame`, under the name the menu holds for the slot.
+    fn save_slot(&mut self, slot: u8) {
+        let saved = savegame::save_game(
+            &self.save_slot_path(slot),
+            &self.gs,
+            &self.level,
+            self.menu.save_name(usize::from(slot)),
+            self.compat,
+        );
+        match saved {
+            Ok(()) => {
+                self.gs.player.message =
+                    Some(doom_game::tables::deh_string(doom_game::strings::GGSAVED).into());
+            }
+            Err(e) => self.report_save_error(&format!("Save failed: {e}")),
+        }
+    }
+
+    /// `M_LoadSelect`: load a slot, from the title screen or any map.
+    fn load_slot(&mut self, slot: u8) {
+        self.menu.close();
+        if let Err(e) = self.try_load_slot(slot) {
+            self.report_save_error(&format!("Load failed: {e}"));
+        }
+    }
+
+    /// Shown even with messages off, or a lost save would go unnoticed.
+    fn report_save_error(&mut self, text: &str) {
+        self.console.print(text.to_string());
+        self.show_forced_hud_message(text);
+    }
+
+    /// `G_DoLoadGame`: set up the save's level, then put the saved game into
+    /// it. Nothing changes if any step fails.
+    fn try_load_slot(&mut self, slot: u8) -> Result<()> {
+        let (_header, payload) = savegame::load_game(&self.save_slot_path(slot), self.compat)?;
+        let map_name = payload.state.level_name.clone();
+        // No WAD attached (tests): reuse the loaded level.
+        let mut level = if self.wad_stack.has_iwad() {
+            Level::from_wad_stack(&self.wad_stack, &map_name)?
+        } else {
+            self.level.clone()
+        };
+        savegame::apply_save(&mut self.gs, &mut level, &payload)?;
+        self.level = level;
+        self.skill = self.gs.skill;
+        self.title_screen = None;
+        self.intermission_renderer = None;
+        self.phase_controller
+            .start_new_game(Self::map_id_from_level_name(&map_name));
+        self.phase_controller.clear_load_request();
+        self.automap.stop();
+        self.live_sound_origins.clear();
+        self.prev_health = self.gs.player.health();
+        self.ensure_player_psprites_initialized();
+        self.start_level_music();
+        Ok(())
     }
 
     /// One finale tic: the menu takes input first (`M_Responder`), then the
@@ -726,19 +894,11 @@ impl DoomGame {
     /// the finale, as it pauses single-player games.
     fn tick_finale(&mut self, input: &TicInput, transition_pressed: bool) {
         self.menu.tick();
-        if self.route_menu_message(input) {
-            return;
-        }
-        if input.escape_pressed && !self.console.visible {
-            if self.menu.is_active() {
-                self.menu.close();
-            } else {
-                self.menu.open();
-                return;
-            }
-        }
-        if self.menu.is_active() {
-            self.navigate_open_menu(input);
+        let used = self.menu_responder(input);
+        // A new or loaded game, or End Game, may have ended the finale.
+        if self.menu.is_active()
+            || !matches!(self.phase_controller.phase(), GamePhase::Finale { .. })
+        {
             return;
         }
         let key_down = transition_pressed
@@ -749,10 +909,11 @@ impl DoomGame {
             || input.menu_down
             || input.menu_left
             || input.menu_right;
-        if key_down {
+        if key_down && !used {
             self.phase_controller.finale_key_down();
         }
-        self.phase_controller.set_finale_buttons(input.buttons != 0);
+        self.phase_controller
+            .set_finale_buttons(input.buttons != 0 && !used);
         self.phase_controller.tick(&mut self.gs);
         self.play_finale_audio();
         if let Some(map_id) = self.phase_controller.should_load_map() {
@@ -847,43 +1008,8 @@ impl DoomGame {
                 self.quit_countdown = Some(doom_game::menu::message::QUIT_DELAY_TICS);
             }
             doom_game::menu::MenuResult::EndGame => self.start_title(),
-            doom_game::menu::MenuResult::Refused => {
-                self.play_ui_sound(doom_game::menu::message::REFUSED_SOUND);
-            }
-            doom_game::menu::MenuResult::LoadGame(slot) => {
-                let path = format!("doom_save_{slot}.bin");
-                match savegame::load_game(std::path::Path::new(&path), self.compat) {
-                    Ok((_header, payload)) => {
-                        if let Err(e) = savegame::apply_save(&mut self.gs, &payload) {
-                            self.console.print(format!("Load failed: {e}"));
-                            self.hud_messages.push(format!("Load failed: {e}"), 105);
-                        } else {
-                            self.console.print("Game loaded.".to_string());
-                            self.hud_messages.push("Game loaded.".to_string(), 105);
-                            self.start_level_music();
-                            self.menu.close();
-                        }
-                    }
-                    Err(e) => {
-                        self.console.print(format!("Load failed: {e}"));
-                        self.hud_messages.push(format!("Load failed: {e}"), 105);
-                    }
-                }
-            }
-            doom_game::menu::MenuResult::SaveGame(slot) => {
-                let path = format!("doom_save_{slot}.bin");
-                if let Err(e) =
-                    savegame::save_game(std::path::Path::new(&path), &self.gs, slot, self.compat)
-                {
-                    self.console.print(format!("Save failed: {e}"));
-                    self.hud_messages.push(format!("Save failed: {e}"), 105);
-                } else {
-                    self.console.print(format!("Saved to slot {slot}."));
-                    self.hud_messages
-                        .push(format!("Saved to slot {slot}."), 105);
-                    self.menu.close();
-                }
-            }
+            doom_game::menu::MenuResult::LoadGame(slot) => self.load_slot(slot),
+            doom_game::menu::MenuResult::SaveGame(slot) => self.save_slot(slot),
             doom_game::menu::MenuResult::SfxVolumeChanged(v) => {
                 if let Some(audio) = self.audio.as_ref() {
                     audio.set_sfx_volume(v);
@@ -916,8 +1042,13 @@ impl DoomGame {
             // Kept in the menu's settings and saved to `default.cfg`.
             doom_game::menu::MenuResult::ScreenSizeChanged(_)
             | doom_game::menu::MenuResult::MouseSensitivityChanged(_)
-            | doom_game::menu::MenuResult::PageChange
             | doom_game::menu::MenuResult::MessageShown => {}
+            doom_game::menu::MenuResult::PageChange => {
+                use doom_game::menu::MenuPage;
+                if matches!(self.menu.page(), MenuPage::Load | MenuPage::Save) {
+                    self.read_save_names();
+                }
+            }
         }
     }
 
@@ -1005,25 +1136,6 @@ impl DoomGame {
         self.menu.set_game_status(usergame, in_level);
     }
 
-    /// The message-box half of `M_Responder`. Returns `true` while a box
-    /// is up, so the caller skips the rest of its input handling.
-    fn route_menu_message(&mut self, input: &TicInput) -> bool {
-        if self.menu.message().is_none() {
-            return false;
-        }
-        if let Some(key) = menu_message_key(input) {
-            if let doom_game::menu::MessageKeyOutcome::Dismissed(result) =
-                self.menu.message_key(key)
-            {
-                self.play_ui_sound(doom_game::menu::message::MESSAGE_DISMISS_SOUND);
-                if let Some(result) = result {
-                    self.handle_menu_result(result);
-                }
-            }
-        }
-        true
-    }
-
     /// Count down to exit after a confirmed Quit.
     const fn tick_quit_countdown(&mut self) {
         match self.quit_countdown {
@@ -1045,6 +1157,7 @@ impl DoomGame {
             &self.menu,
             &mut self.patch_cache,
             &self.wad_stack,
+            self.wad_font.as_ref(),
             &self.bitmap_font,
         );
     }
@@ -1518,6 +1631,10 @@ impl DoomApp for DoomGame {
         self.quit_requested
     }
 
+    fn captures_text(&self) -> bool {
+        self.menu.naming_slot().is_some()
+    }
+
     fn tick(&mut self, mut input: TicInput) {
         let transition_pressed = self.transition_input_pressed(&input);
         self.tick_quit_countdown();
@@ -1529,53 +1646,26 @@ impl DoomApp for DoomGame {
         if let Some(ref mut ts) = self.title_screen {
             ts.tick();
             self.menu.tick();
-            if self.route_menu_message(&input) {
-                return;
-            }
             // Vanilla `G_Responder`: on the title screen any key opens the menu.
-            if !self.menu.is_active() {
-                if menu_message_key(&input).is_some() || input.menu_up || input.menu_down {
-                    self.menu.open();
-                }
-                return;
-            }
-
-            // Edge-triggered navigation: Up/Down arrows, Escape = back.
-            if input.menu_up {
-                self.menu.move_up();
-            } else if input.menu_down {
-                self.menu.move_down();
-            }
-            // Left/Right adjust the highlighted slider (volume controls).
-            if input.menu_left {
-                if let Some(result) = self.menu.adjust(-1) {
-                    self.handle_menu_result(result);
-                }
-            } else if input.menu_right {
-                if let Some(result) = self.menu.adjust(1) {
-                    self.handle_menu_result(result);
-                }
-            }
-            if input.escape_pressed {
-                self.menu.back();
-            }
-
-            // Enter = select; Backspace = back.
-            if input.menu_select {
-                if let Some(result) = self.menu.select() {
-                    self.handle_menu_result(result);
-                }
-            } else if input.console_char == Some('\x08') {
-                // Backspace = back in menu (alternative to Escape).
-                self.menu.back();
+            if !self.menu_responder(&input) && menu_message_key(&input).is_some() {
+                self.menu.open();
             }
             return;
         }
 
         match self.phase_controller.phase() {
             GamePhase::Intermission { .. } => {
+                self.menu.tick();
+                let used = self.menu_responder(&input) || self.menu.is_active();
+                // A new or loaded game, or End Game, ends the tally.
+                if !matches!(
+                    self.phase_controller.phase(),
+                    GamePhase::Intermission { .. }
+                ) {
+                    return;
+                }
                 if let Some(renderer) = self.intermission_renderer.as_mut() {
-                    if transition_pressed {
+                    if transition_pressed && !used {
                         if renderer.is_done() {
                             self.phase_controller.request_skip();
                         } else {
@@ -1602,24 +1692,21 @@ impl DoomApp for DoomGame {
 
         // Tick menu skull animation each tic regardless of menu state.
         self.menu.tick();
-        if self.route_menu_message(&input) {
-            return;
+        // A key the menu used reaches nothing else; held movement keys do.
+        if self.menu_responder(&input) {
+            if self.title_screen.is_some() {
+                return;
+            }
+            input = TicInput {
+                forward_move: input.forward_move,
+                side_move: input.side_move,
+                angle_turn: input.angle_turn,
+                ..TicInput::default()
+            };
         }
 
         // Handle console / cheat input before forwarding movement to the
         // game simulation.
-        // Escape: toggle the in-game menu (when console is not open).
-        if input.escape_pressed && !self.console.visible {
-            if self.menu.is_active() {
-                self.menu.close();
-            } else {
-                self.menu.open();
-            }
-        }
-
-        // Also handle in-game menu navigation via edge-triggered keys.
-        self.navigate_open_menu(&input);
-
         if let Some(ch) = input.console_char {
             if ch == '`' || ch == '~' {
                 // Toggle the console overlay on backtick/tilde.
@@ -1709,38 +1796,6 @@ impl DoomApp for DoomGame {
 
         // Tick down HUD messages (and drop them while messages are off).
         self.tick_hud_messages();
-
-        // Quick save (F5).
-        if input.f5_save {
-            if let Err(e) = savegame::save_game(&self.save_path, &self.gs, 0, self.compat) {
-                self.console.print(format!("Save failed: {e}"));
-                self.hud_messages.push(format!("Save failed: {e}"), 105);
-            } else {
-                self.console.print("Game saved.".to_string());
-                self.hud_messages.push("Game saved.".to_string(), 105);
-            }
-        }
-
-        // Quick load (F9).
-        if input.f9_load {
-            match savegame::load_game(&self.save_path, self.compat) {
-                Ok((_header, payload)) => {
-                    if let Err(e) = savegame::apply_save(&mut self.gs, &payload) {
-                        self.console.print(format!("Load failed: {e}"));
-                        self.hud_messages.push(format!("Load failed: {e}"), 105);
-                    } else {
-                        self.ensure_player_psprites_initialized();
-                        self.console.print("Game loaded.".to_string());
-                        self.hud_messages.push("Game loaded.".to_string(), 105);
-                        self.start_level_music();
-                    }
-                }
-                Err(e) => {
-                    self.console.print(format!("Load failed: {e}"));
-                    self.hud_messages.push(format!("Load failed: {e}"), 105);
-                }
-            }
-        }
 
         let cmd = crate::net_mode::ticinput_to_ticcmd(input);
 
@@ -1877,6 +1932,7 @@ impl DoomApp for DoomGame {
                 } else {
                     fb.clear(0);
                 }
+                self.draw_menu_overlay(fb);
                 return;
             }
             GamePhase::Finale { finale, .. } => {

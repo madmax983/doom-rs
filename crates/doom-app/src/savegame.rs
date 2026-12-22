@@ -23,10 +23,12 @@
 use doom_game::{
     GameState,
     savegame::{
-        SaveFormat, SaveGame, detect_save_format, load_game as engine_load,
+        SaveFormat, SaveGame, WorldArchive, attach_level, detect_save_format,
+        load_game as engine_load, read_description,
         save_game_with_format as engine_save_with_format,
     },
 };
+use doom_map::Level;
 use doom_types::CompatibilityProfile;
 use std::path::Path;
 
@@ -60,6 +62,10 @@ pub enum SaveError {
         actual: SaveFormat,
     },
 
+    /// The save belongs to a different version of its level.
+    #[error("saved world does not match the level")]
+    WorldMismatch,
+
     /// Vanilla DSG payload support has not landed yet.
     #[error("vanilla DSG payload support is not implemented yet")]
     UnsupportedVanillaDsg,
@@ -69,6 +75,7 @@ impl From<doom_game::savegame::SaveError> for SaveError {
     fn from(err: doom_game::savegame::SaveError) -> Self {
         match err {
             doom_game::savegame::SaveError::TooShort => Self::Truncated,
+            doom_game::savegame::SaveError::WorldMismatch => Self::WorldMismatch,
             doom_game::savegame::SaveError::BadMagic => Self::BadMagic,
             doom_game::savegame::SaveError::BadVersion => Self::BadVersion,
             doom_game::savegame::SaveError::Truncated => Self::Truncated,
@@ -93,7 +100,9 @@ pub const fn save_format_for_compat(compat: CompatibilityProfile) -> SaveFormat 
 /// Etches the current [`GameState`] into the disk at the given `path`.
 ///
 /// Overwrites any existing file at `path` without mercy.
-/// The game is saved into a specific `slot` for easy retrieval.
+/// `level` is the level the game is running in, whose doors, floors and
+/// switches are saved too. `description` is the name the Load page shows (at
+/// most 23 bytes).
 ///
 /// # The Hero's Journey
 ///
@@ -102,14 +111,16 @@ pub const fn save_format_for_compat(compat: CompatibilityProfile) -> SaveFormat 
 /// # use doom_game::GameState;
 /// # use doom_types::CompatibilityProfile;
 /// # use std::path::Path;
+/// # fn hangar() -> doom_map::Level { unimplemented!() }
 /// let mut state = GameState::new("E1M1");
+/// let level = hangar();
 ///
 /// // The hero bravely conquers the first room...
 /// // state.player.health() -= 10;
 ///
 /// // Time to rest at the campfire.
 /// let save_path = Path::new("save1.dsg");
-/// save_game(save_path, &state, 1, CompatibilityProfile::Extended)
+/// save_game(save_path, &state, &level, "HANGAR", CompatibilityProfile::Extended)
 ///     .expect("Failed to write save file!");
 /// ```
 ///
@@ -120,17 +131,19 @@ pub const fn save_format_for_compat(compat: CompatibilityProfile) -> SaveFormat 
 pub fn save_game(
     path: &Path,
     gs: &GameState,
-    slot: u8,
+    level: &Level,
+    description: &str,
     compat: CompatibilityProfile,
 ) -> Result<(), SaveError> {
-    save_game_with_format(path, gs, slot, save_format_for_compat(compat))
+    save_game_with_format(path, gs, level, description, save_format_for_compat(compat))
 }
 
 /// Save the current game using an explicit on-disk format, bypassing profile mapping.
 pub fn save_game_with_format(
     path: &Path,
     gs: &GameState,
-    slot: u8,
+    level: &Level,
+    description: &str,
     format: SaveFormat,
 ) -> Result<(), SaveError> {
     // Generate an 8-byte padded level name.
@@ -139,14 +152,17 @@ pub fn save_game_with_format(
     let copy_len = src_bytes.len().min(8);
     level_name[..copy_len].copy_from_slice(&src_bytes[..copy_len]);
 
-    let description = format!("Slot {slot}");
-
-    // We assume skill 2 (Medium) for now since `GameState` does not currently store the skill level.
-    // However, the `doom-app` sets skill at level spawn.
-    // Let's pass 2 (HMP) to satisfy the engine signature.
-    let data = engine_save_with_format(gs, &level_name, 2, &description, format)?;
+    let mut data = engine_save_with_format(gs, &level_name, gs.skill as u8, description, format)?;
+    data.extend(WorldArchive::capture(gs, level).to_bytes());
     std::fs::write(path, &data)?;
     Ok(())
+}
+
+/// The name of the save at `path` (`M_ReadSaveStrings`), or `None` if there
+/// is no doom-rs save there.
+#[must_use]
+pub fn save_description(path: &Path) -> Option<String> {
+    read_description(&std::fs::read(path).ok()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -220,7 +236,9 @@ pub fn load_game_with_format(
 ///
 /// Unlike older systems which only restored player inventory, this engine-native
 /// system restores the *complete* simulation. Every Mobj, sector mover, and RNG
-/// index is brought back to the exact moment it was saved.
+/// index is brought back to the exact moment it was saved. `level` must be
+/// freshly loaded from the WAD: the saved doors, floors and switches are put
+/// back on top of it.
 ///
 /// # The Hero's Journey
 ///
@@ -229,28 +247,30 @@ pub fn load_game_with_format(
 /// # use doom_game::GameState;
 /// # use doom_types::CompatibilityProfile;
 /// # use std::path::Path;
+/// # fn hangar() -> doom_map::Level { unimplemented!() }
 /// let mut current_state = GameState::new("E1M1");
+/// let mut level = hangar(); // fresh from the WAD
 /// let save_path = Path::new("save1.dsg");
 ///
 /// if let Ok((_header, payload)) = load_game(save_path, CompatibilityProfile::Extended) {
 ///     // Overwrite the current timeline with the saved one.
-///     apply_save(&mut current_state, &payload).expect("Failed to apply save!");
+///     apply_save(&mut current_state, &mut level, &payload).expect("Failed to apply save!");
 /// }
 /// ```
 ///
 /// # Errors
-/// Currently always returns `Ok(())`, but exists as a `Result` for future-proofing
-/// validation logic.
-#[allow(
-    clippy::unnecessary_wraps,
-    reason = "public API keeps Result for future save validation"
-)]
-pub fn apply_save(gs: &mut GameState, payload: &SaveGame) -> Result<(), SaveError> {
+/// Returns [`SaveError::WorldMismatch`], leaving `gs` and `level` alone, if the
+/// save was made in a different level.
+pub fn apply_save(
+    gs: &mut GameState,
+    level: &mut Level,
+    payload: &SaveGame,
+) -> Result<(), SaveError> {
     // Completely overwrite the current game state with the deserialized one.
     // This is valid because `GameState` implements `Clone` and owns all its data.
     // The IWAD-derived rules are not in the save: keep the running session's.
     let (ultimate_boss_rules, edition) = (gs.ultimate_boss_rules, gs.edition);
-    *gs = payload.state.clone();
+    *gs = attach_level(payload, level)?;
     gs.ultimate_boss_rules = ultimate_boss_rules;
     gs.edition = edition;
     Ok(())
@@ -263,6 +283,7 @@ pub fn apply_save(gs: &mut GameState, payload: &SaveGame) -> Result<(), SaveErro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::demo_mode::make_test_level;
     use doom_game::savegame::{SAVE_MAGIC, SaveFormat};
     use doom_game::{Mobj, PlayerState};
     use doom_types::CompatibilityProfile;
@@ -316,8 +337,14 @@ mod tests {
         let gs = make_gs();
         let path = temp_path("doom_rs_test_extended_profile.dsg");
 
-        save_game(&path, &gs, 3, CompatibilityProfile::Extended)
-            .expect("extended save must succeed");
+        save_game(
+            &path,
+            &gs,
+            &make_test_level(),
+            "Slot 3",
+            CompatibilityProfile::Extended,
+        )
+        .expect("extended save must succeed");
 
         let data = std::fs::read(&path).expect("must read saved bytes");
         assert_eq!(&data[..4], &SAVE_MAGIC);
@@ -334,8 +361,14 @@ mod tests {
         let gs = make_gs();
         let path = temp_path("doom_rs_test_strict_profile.dsg");
 
-        let err = save_game(&path, &gs, 1, CompatibilityProfile::VanillaStrict)
-            .expect_err("strict save should fail until vanilla payload support exists");
+        let err = save_game(
+            &path,
+            &gs,
+            &make_test_level(),
+            "Slot 1",
+            CompatibilityProfile::VanillaStrict,
+        )
+        .expect_err("strict save should fail until vanilla payload support exists");
         assert!(matches!(err, SaveError::UnsupportedVanillaDsg));
         assert!(
             !path.exists(),
@@ -348,7 +381,8 @@ mod tests {
         let gs = make_gs();
         let path = temp_path("doom_rs_test_profile_mismatch.dsg");
 
-        save_game_with_format(&path, &gs, 2, SaveFormat::DoomRs).expect("doomrs save must succeed");
+        save_game_with_format(&path, &gs, &make_test_level(), "Slot 2", SaveFormat::DoomRs)
+            .expect("doomrs save must succeed");
 
         let err = load_game(&path, CompatibilityProfile::VanillaStrict)
             .expect_err("strict load should reject DoomRs save files");
@@ -384,7 +418,14 @@ mod tests {
         let gs = make_gs();
         let path = temp_path("doom_rs_test_header.bin");
 
-        save_game(&path, &gs, 3, CompatibilityProfile::Extended).expect("save_game must succeed");
+        save_game(
+            &path,
+            &gs,
+            &make_test_level(),
+            "Slot 3",
+            CompatibilityProfile::Extended,
+        )
+        .expect("save_game must succeed");
 
         let (header, _payload) =
             load_game(&path, CompatibilityProfile::Extended).expect("load_game must succeed");
@@ -413,7 +454,14 @@ mod tests {
         let gs = make_gs();
         let path = temp_path("doom_rs_test_payload.bin");
 
-        save_game(&path, &gs, 0, CompatibilityProfile::Extended).expect("save_game must succeed");
+        save_game(
+            &path,
+            &gs,
+            &make_test_level(),
+            "Slot 0",
+            CompatibilityProfile::Extended,
+        )
+        .expect("save_game must succeed");
 
         let (_header, payload) =
             load_game(&path, CompatibilityProfile::Extended).expect("load_game must succeed");
