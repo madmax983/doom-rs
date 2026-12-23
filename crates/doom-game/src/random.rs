@@ -87,6 +87,39 @@ impl DoomRng {
     }
 }
 
+/// Vanilla `M_Random`: a second walk over [`RNG_TABLE`] with its own index
+/// (`rndindex`), for what must not disturb the playsim's `P_Random`.
+///
+/// It feeds the status bar face, the pitch of each sound and the melt
+/// between screens. It is not saved and never traced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MRandom {
+    index: u8,
+}
+
+impl MRandom {
+    /// How many bytes `wipe_initMelt` draws: one per screen column.
+    const MELT_DRAWS: u16 = 320;
+
+    /// `M_Random`.
+    #[inline]
+    pub const fn next_byte(&mut self) -> u8 {
+        self.index = self.index.wrapping_add(1);
+        RNG_TABLE[self.index as usize]
+    }
+
+    /// Skip the bytes vanilla's screen melt draws.
+    pub const fn skip_melt(&mut self) {
+        self.index = self.index.wrapping_add((Self::MELT_DRAWS % 256) as u8);
+    }
+
+    /// `rndindex`: the table index of the last byte drawn.
+    #[must_use]
+    pub const fn index(self) -> u8 {
+        self.index
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Damage variance
 // ---------------------------------------------------------------------------

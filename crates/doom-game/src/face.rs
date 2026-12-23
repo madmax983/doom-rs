@@ -1,274 +1,181 @@
-//! Mugshot face animation FSM (`ST_updateFaceWidget` in vanilla Doom).
+//! The status bar face (`ST_updateFaceWidget`, `st_stuff.c`).
 //!
-//! Tracks which face expression to show in the status bar based on player
-//! state.  Expressions are prioritized: Dead > God > Ouch > Pain > `EvilGrin` >
-//! Rampage > Normal.
-//!
-//! Call `tick_face` once per tic after resolving damage.  Call `face_patch_name`
-//! to get the WAD lump name to render.
+//! [`GameState::st_ticker`] is `ST_Ticker`: once per tic, after the playsim,
+//! it draws one `M_Random` byte and advances [`FaceState`]. The renderer then
+//! draws the lump named by [`FaceState::patch_name`].
 
-use doom_types::angle::Bam;
+use crate::geom::r_point_to_angle2;
+use crate::mobj::MobjHandle;
+use crate::player::{PlayerState, powers::PW_INVULNERABILITY};
+use crate::state::GameState;
+use doom_types::limits::NUM_WEAPONS;
+use doom_types::weapons::WeaponType;
 
-// ---------------------------------------------------------------------------
-// Face direction
-// ---------------------------------------------------------------------------
+const TICRATE: i32 = 35;
 
-/// The direction the face is looking (for idle/damage expressions).
+const NUM_PAIN_FACES: i32 = 5;
+const NUM_STRAIGHT_FACES: u8 = 3;
+/// `ST_FACESTRIDE`: straight (3), turned (2), ouch, evil grin, rampage.
+const FACE_STRIDE: u8 = 8;
+/// `ST_TURNOFFSET`: turned right; the next face is turned left.
+const TURN_OFFSET: u8 = 3;
+const OUCH_OFFSET: u8 = 5;
+const EVIL_GRIN_OFFSET: u8 = 6;
+const RAMPAGE_OFFSET: u8 = 7;
+const GOD_FACE: u8 = 40;
+const DEAD_FACE: u8 = 41;
+
+const EVIL_GRIN_COUNT: i32 = 2 * TICRATE;
+const STRAIGHT_FACE_COUNT: i32 = TICRATE / 2;
+const TURN_COUNT: i32 = TICRATE;
+const RAMPAGE_DELAY: i32 = 2 * TICRATE;
+const MUCH_PAIN: i32 = 20;
+
+const ANG45: u32 = 0x2000_0000;
+const ANG180: u32 = 0x8000_0000;
+
+/// Every face lump in vanilla `faces[]` order (`ST_loadUnloadGraphics`).
+pub static FACE_PATCHES: [&str; 42] = [
+    "STFST00", "STFST01", "STFST02", "STFTR00", "STFTL00", "STFOUCH0", "STFEVL0", "STFKILL0",
+    "STFST10", "STFST11", "STFST12", "STFTR10", "STFTL10", "STFOUCH1", "STFEVL1", "STFKILL1",
+    "STFST20", "STFST21", "STFST22", "STFTR20", "STFTL20", "STFOUCH2", "STFEVL2", "STFKILL2",
+    "STFST30", "STFST31", "STFST32", "STFTR30", "STFTL30", "STFOUCH3", "STFEVL3", "STFKILL3",
+    "STFST40", "STFST41", "STFST42", "STFTR40", "STFTL40", "STFOUCH4", "STFEVL4", "STFKILL4",
+    "STFGOD0", "STFDEAD0",
+];
+
+/// Where the player's attacker stands, for the turned faces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FaceDir {
-    /// Looking straight ahead.
-    Forward,
-    /// Turned left.
-    Left,
-    /// Turned right.
-    Right,
+struct AttackBearing {
+    /// The player's view angle.
+    facing: u32,
+    /// `R_PointToAngle2` from the player to the attacker.
+    to_attacker: u32,
 }
 
-// ---------------------------------------------------------------------------
-// FaceKind
-// ---------------------------------------------------------------------------
-
-/// Which mugshot expression is currently displayed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FaceKind {
-    /// Normal idle / damage-turn.
-    Normal {
-        /// Health tier, where 0 is 80-100% HP and 4 is 0-19% HP.
-        tier: u8,
-        /// The direction the face is looking.
-        dir: FaceDir,
-    },
-    /// Took any damage (< 20 HP in one hit).
-    Pain {
-        /// Health tier (0-4).
-        tier: u8,
-    },
-    /// Took 20+ HP damage in one tic — big ouch face.
-    Ouch {
-        /// Health tier (0-4).
-        tier: u8,
-    },
-    /// Just picked up a new weapon — evil grin.
-    EvilGrin,
-    /// Firing continuously (rampage).
-    Rampage {
-        /// Health tier (0-4).
-        tier: u8,
-    },
-    /// Invulnerability active — gold eyes.
-    GodMode,
-    /// Dead (health ≤ 0).
-    Dead,
-    /// Gibbed (extreme damage death).
-    XDead,
-}
-
-// ---------------------------------------------------------------------------
-// Priority
-// ---------------------------------------------------------------------------
-
-const fn priority(kind: FaceKind) -> u8 {
-    match kind {
-        FaceKind::XDead | FaceKind::Dead => 8,
-        FaceKind::GodMode => 7,
-        FaceKind::Ouch { .. } => 6,
-        FaceKind::Pain { .. } => 5,
-        FaceKind::EvilGrin => 4,
-        FaceKind::Rampage { .. } => 3,
-        FaceKind::Normal { .. } => 0,
-    }
-}
-
-// ---------------------------------------------------------------------------
-// FaceState
-// ---------------------------------------------------------------------------
-
-/// Per-player face animation state.
-#[derive(Clone, Debug)]
+/// The state of the face: vanilla's `st_faceindex`, `st_facecount`,
+/// `st_oldhealth` and `oldweaponsowned`, plus the two statics inside
+/// `ST_updateFaceWidget`.
+///
+/// Vanilla never resets `count`, `priority` or `last_attack_down` between
+/// levels, so a new level must take over the old level's value and call
+/// [`Self::start`] on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FaceState {
-    /// Currently displayed expression.
-    pub kind: FaceKind,
-    /// Tics remaining for the current expression (0 = may be replaced).
-    pub display_tics: u32,
-    /// Running count of consecutive tics the player has been firing.
-    pub firing_tics: u32,
-    /// How many tics until we do the next random idle glance.
-    pub idle_countdown: u32,
-    /// Angle of the attacker at the last damage event (for turn direction).
-    pub last_attack_angle: Bam,
-    /// Was the player firing last tic?
-    pub was_firing: bool,
-    /// Flag set for one tic when a new weapon is picked up.
-    pub new_weapon_flag: bool,
-    /// Damage received this tic (set by `damage_mobj`, cleared each tic).
-    pub damage_this_tic: i32,
-    /// Whether the player was dead last tic (to avoid re-triggering).
-    last_was_dead: bool,
+    /// Index into [`FACE_PATCHES`].
+    index: u8,
+    /// Tics until the face is picked at random again.
+    count: i32,
+    /// A face only gives way to an event of higher priority.
+    priority: u8,
+    /// Tics of held fire left before the rampage face; -1 when not firing.
+    last_attack_down: i32,
+    /// Health after the previous tic, -1 at level start.
+    old_health: i32,
+    /// Weapons already grinned about.
+    old_weapons: [bool; NUM_WEAPONS],
 }
 
 impl FaceState {
-    /// Create initial face state (alive, tier 0, facing forward).
+    /// The face at program start, for a pistol-start player.
     #[must_use]
     pub const fn new() -> Self {
+        let mut old_weapons = [false; NUM_WEAPONS];
+        old_weapons[WeaponType::Fist as usize] = true;
+        old_weapons[WeaponType::Pistol as usize] = true;
         Self {
-            kind: FaceKind::Normal {
-                tier: 0,
-                dir: FaceDir::Forward,
-            },
-            display_tics: 0,
-            firing_tics: 0,
-            idle_countdown: IDLE_GLANCE_INTERVAL,
-            last_attack_angle: Bam(0),
-            was_firing: false,
-            new_weapon_flag: false,
-            damage_this_tic: 0,
-            last_was_dead: false,
+            index: 0,
+            count: 0,
+            priority: 0,
+            last_attack_down: -1,
+            old_health: -1,
+            old_weapons,
         }
     }
 
-    /// Advance the face FSM by one tic.
+    /// `ST_Start` (`ST_initData`): the player spawned owning `weapons`.
+    pub const fn start(&mut self, weapons: [bool; NUM_WEAPONS]) {
+        self.index = 0;
+        self.old_health = -1;
+        self.old_weapons = weapons;
+    }
+
+    /// The lump to draw.
+    #[must_use]
+    pub fn patch_name(&self) -> &'static str {
+        FACE_PATCHES[usize::from(self.index)]
+    }
+
+    /// `ST_updateFaceWidget`, then `st_oldhealth = plyr->health`.
     ///
-    /// `health` — current player HP (can be ≤ 0 when dead).
-    /// `is_firing` — true if the player fired a weapon this tic.
-    /// `is_invulnerable` — true if the invulnerability sphere is active.
-    /// `attacker_angle` — angle from player to last attacker.
-    pub fn tick(
-        &mut self,
-        health: i32,
-        is_firing: bool,
-        is_invulnerable: bool,
-        attacker_angle: Option<Bam>,
-    ) {
-        let tier = health_tier(health);
+    /// `attack` is `None` without an attacker other than the player.
+    fn tick(&mut self, player: &PlayerState, attack: Option<AttackBearing>, random: u8) {
+        let health = player.health();
+        let pain = pain_offset(health);
+        // Vanilla has this the wrong way round: the ouch face needs health to
+        // have *risen* by more than 20 on a tic that also hurt.
+        let ouch = health - self.old_health > MUCH_PAIN;
 
-        // --- Firing streak counter ---
-        if is_firing {
-            self.firing_tics = self.firing_tics.saturating_add(1);
-        } else {
-            self.firing_tics = 0;
-        }
-        self.was_firing = is_firing;
-
-        // --- Idle glance countdown ---
-        if self.idle_countdown > 0 {
-            self.idle_countdown -= 1;
+        if self.priority < 10 && player.is_dead() {
+            self.show(9, DEAD_FACE, 1);
         }
 
-        // --- Tick down current expression ---
-        if self.display_tics > 0 {
-            self.display_tics -= 1;
+        if self.priority < 9 && player.bonus_count != 0 && self.old_weapons != player.weapons {
+            self.old_weapons = player.weapons;
+            self.show(8, pain + EVIL_GRIN_OFFSET, EVIL_GRIN_COUNT);
         }
 
-        // --- Priority cascade (highest wins) ---
-
-        // 1. Dead / gibbed
-        if health <= 0 {
-            if !self.last_was_dead {
-                self.kind = FaceKind::Dead;
-                self.display_tics = 0; // hold until game reset
-            }
-            self.last_was_dead = true;
-            self.damage_this_tic = 0;
-            return;
-        }
-        self.last_was_dead = false;
-
-        // 2. God mode
-        if is_invulnerable {
-            self.set_face(FaceKind::GodMode, GOD_HOLD_TICS);
-            self.damage_this_tic = 0;
-            return;
-        }
-
-        // 3. Ouch (20+ damage in one tic)
-        if self.damage_this_tic >= 20 {
-            let kind = FaceKind::Ouch { tier };
-            // Ouch is based on direction but uses the pain patches — just
-            // store direction in Normal after ouch expires; for now use Ouch.
-            self.set_face_if_higher(kind, OUCH_HOLD_TICS);
-            // Also remember attacker direction so normal face looks that way
-            if let Some(angle) = attacker_angle {
-                self.last_attack_angle = angle;
-            }
-            self.damage_this_tic = 0;
-            return;
-        }
-
-        // 4. Pain (any damage)
-        if self.damage_this_tic > 0 {
-            self.set_face_if_higher(FaceKind::Pain { tier }, PAIN_HOLD_TICS);
-            // Store direction so normal face uses it after pain expires.
-            if let Some(angle) = attacker_angle {
-                self.last_attack_angle = angle;
-            }
-            self.damage_this_tic = 0;
-            return;
-        }
-
-        self.damage_this_tic = 0;
-
-        // 5. Evil grin (new weapon)
-        if self.new_weapon_flag {
-            self.new_weapon_flag = false;
-            self.set_face_if_higher(FaceKind::EvilGrin, GRIN_HOLD_TICS);
-            return;
-        }
-
-        // 6. Rampage (firing 2+ consecutive tics)
-        if self.firing_tics >= RAMPAGE_THRESHOLD {
-            self.set_face_if_higher(FaceKind::Rampage { tier }, RAMPAGE_HOLD_TICS);
-            return;
-        }
-
-        // 7. Normal — if current expression expired, go back to idle
-        if self.display_tics == 0 {
-            let dir = if self.idle_countdown == 0 {
-                // Time for a random idle glance.
-                self.idle_countdown = IDLE_GLANCE_INTERVAL;
-                // Alternate L/R based on a simple counter.
-                static GLANCE_TOGGLE: core::sync::atomic::AtomicBool =
-                    core::sync::atomic::AtomicBool::new(false);
-                let toggle = GLANCE_TOGGLE.fetch_xor(true, core::sync::atomic::Ordering::Relaxed);
-                if toggle {
-                    FaceDir::Right
-                } else {
-                    FaceDir::Left
-                }
+        if self.priority < 8
+            && player.damage_count != 0
+            && let Some(bearing) = attack
+        {
+            let offset = if ouch {
+                OUCH_OFFSET
             } else {
-                FaceDir::Forward
+                turn_offset(bearing)
             };
-            self.kind = FaceKind::Normal { tier, dir };
-        } else if let FaceKind::Normal { dir, .. } = self.kind {
-            // Update tier while keeping direction.
-            self.kind = FaceKind::Normal { tier, dir };
+            self.show(7, pain + offset, TURN_COUNT);
         }
-    }
 
-    const fn set_face(&mut self, kind: FaceKind, hold_tics: u32) {
-        self.kind = kind;
-        self.display_tics = hold_tics;
-    }
-
-    const fn set_face_if_higher(&mut self, kind: FaceKind, hold_tics: u32) {
-        if self.display_tics == 0 || priority(kind) >= priority(self.kind) {
-            self.set_face(kind, hold_tics);
+        if self.priority < 7 && player.damage_count != 0 {
+            if ouch {
+                self.show(7, pain + OUCH_OFFSET, TURN_COUNT);
+            } else {
+                self.show(6, pain + RAMPAGE_OFFSET, TURN_COUNT);
+            }
         }
+
+        if self.priority < 6 {
+            if !player.attack_down {
+                self.last_attack_down = -1;
+            } else if self.last_attack_down == -1 {
+                self.last_attack_down = RAMPAGE_DELAY;
+            } else {
+                self.last_attack_down -= 1;
+                if self.last_attack_down == 0 {
+                    self.show(5, pain + RAMPAGE_OFFSET, 1);
+                    self.last_attack_down = 1;
+                }
+            }
+        }
+
+        if self.priority < 5 && (player.god_mode || player.powers[PW_INVULNERABILITY] != 0) {
+            self.show(4, GOD_FACE, 1);
+        }
+
+        // Look left or right once the face has timed out.
+        if self.count == 0 {
+            self.show(0, pain + random % NUM_STRAIGHT_FACES, STRAIGHT_FACE_COUNT);
+        }
+        self.count -= 1;
+
+        self.old_health = health;
     }
 
-    /// Signal that the player picked up a new weapon (sets the grin flag).
-    pub const fn on_new_weapon(&mut self) {
-        self.new_weapon_flag = true;
-    }
-
-    /// Signal that the player took `amount` damage from direction `angle`.
-    pub const fn on_damage(&mut self, amount: i32, angle: Bam) {
-        self.damage_this_tic += amount;
-        self.last_attack_angle = angle;
-    }
-
-    /// Reset to fresh state (new level / respawn).
-    pub const fn reset(&mut self) {
-        *self = Self::new();
+    const fn show(&mut self, priority: u8, index: u8, count: i32) {
+        self.priority = priority;
+        self.index = index;
+        self.count = count;
     }
 }
 
@@ -278,211 +185,63 @@ impl Default for FaceState {
     }
 }
 
-/// Map health to tier: 0 (80-100%) … 4 (0-19%).
-#[must_use]
-pub const fn health_tier(health: i32) -> u8 {
-    if health > 80 {
-        0
-    } else if health > 60 {
-        1
-    } else if health > 40 {
-        2
-    } else if health > 20 {
-        3
+/// `ST_calcPainOffset`: the first face of the row for `health`.
+// Verified in proofs.rs::lemma_face_index_in_bounds: with any offset below
+// `FACE_STRIDE` this stays inside `FACE_PATCHES`.
+fn pain_offset(health: i32) -> u8 {
+    let tier = (100 - health.clamp(0, 100)) * NUM_PAIN_FACES / 101;
+    FACE_STRIDE * tier.unsigned_abs() as u8
+}
+
+/// Which way to look at an attacker: ahead (the rampage face), right or left.
+const fn turn_offset(bearing: AttackBearing) -> u8 {
+    let AttackBearing {
+        facing,
+        to_attacker,
+    } = bearing;
+    let (diff, right) = if to_attacker > facing {
+        let diff = to_attacker - facing;
+        (diff, diff > ANG180)
     } else {
-        4
+        let diff = facing - to_attacker;
+        (diff, diff <= ANG180)
+    };
+    if diff < ANG45 {
+        RAMPAGE_OFFSET
+    } else if right {
+        TURN_OFFSET
+    } else {
+        TURN_OFFSET + 1
     }
 }
 
-// ---------------------------------------------------------------------------
-// Hold durations (tics at 35 Hz)
-// ---------------------------------------------------------------------------
+impl GameState {
+    /// `ST_Ticker`: draw the tic's `M_Random` byte and update the face.
+    ///
+    /// [`Self::tick`] ends with this. Call it alone on a tic the menu pauses:
+    /// vanilla's `P_Ticker` returns early then, but `ST_Ticker` still runs.
+    pub fn st_ticker(&mut self) {
+        let random = self.m_random.next_byte();
+        let attack = self.attack_bearing();
+        self.face.tick(&self.player, attack, random);
+    }
 
-const OUCH_HOLD_TICS: u32 = 35;
-const PAIN_HOLD_TICS: u32 = 35;
-const GRIN_HOLD_TICS: u32 = 35;
-const GOD_HOLD_TICS: u32 = 1; // re-evaluated every tic while active
-const RAMPAGE_HOLD_TICS: u32 = 2;
-const RAMPAGE_THRESHOLD: u32 = 2;
-const IDLE_GLANCE_INTERVAL: u32 = 105;
-
-// ---------------------------------------------------------------------------
-// Patch name resolution
-// ---------------------------------------------------------------------------
-
-/// Return the WAD lump name for the given face expression.
-///
-/// Names match vanilla Doom's `ST_lib.c` face patch naming scheme.
-#[must_use]
-pub fn face_patch_name(kind: FaceKind) -> &'static str {
-    match kind {
-        FaceKind::Normal { tier, dir } => {
-            let t = tier.min(4) as usize;
-            match dir {
-                FaceDir::Forward => ["STFST00", "STFST10", "STFST20", "STFST30", "STFST40"][t],
-                FaceDir::Left => ["STFTL00", "STFTL10", "STFTL20", "STFTL30", "STFTL40"][t],
-                FaceDir::Right => ["STFTR00", "STFTR10", "STFTR20", "STFTR30", "STFTR40"][t],
-            }
+    /// `None` as well when the attacker's mobj has been freed. Vanilla then
+    /// reads the stale memory.
+    fn attack_bearing(&self) -> Option<AttackBearing> {
+        let attacker = self.player.attacker;
+        if attacker == MobjHandle::NULL || attacker == self.player.handle {
+            return None;
         }
-        FaceKind::Pain { tier } => {
-            // Pain uses the same ST_F_xxx00 scheme but with the ouch variant
-            // in vanilla; we use the damage-direction approach: straight.
-            let t = tier.min(4) as usize;
-            ["STFST00", "STFST10", "STFST20", "STFST30", "STFST40"][t]
-        }
-        FaceKind::Ouch { tier } => {
-            let t = tier.min(4) as usize;
-            ["STFOUCH0", "STFOUCH1", "STFOUCH2", "STFOUCH3", "STFOUCH4"][t]
-        }
-        FaceKind::EvilGrin => "STFEVL0",
-        FaceKind::Rampage { tier } => {
-            let t = tier.min(4) as usize;
-            ["STFKLL00", "STFKLL10", "STFKLL20", "STFKLL30", "STFKLL40"][t]
-        }
-        FaceKind::GodMode => "STFGOD0",
-        FaceKind::Dead => "STFDEAD0",
-        FaceKind::XDead => "STFXDTH1",
+        let from = self.mobjslab.get(self.player.handle)?;
+        let to = self.mobjslab.get(attacker)?;
+        Some(AttackBearing {
+            facing: from.angle.0,
+            to_attacker: r_point_to_angle2(from.x.raw(), from.y.raw(), to.x.raw(), to.y.raw()),
+        })
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_face() -> FaceState {
-        FaceState::new()
-    }
-
-    fn tick_simple(face: &mut FaceState, health: i32) {
-        face.tick(health, false, false, None);
-    }
-
-    #[test]
-    fn initial_state_is_normal_forward_tier0() {
-        let face = make_face();
-        assert_eq!(
-            face.kind,
-            FaceKind::Normal {
-                tier: 0,
-                dir: FaceDir::Forward
-            }
-        );
-    }
-
-    #[test]
-    fn death_takes_highest_priority() {
-        let mut face = make_face();
-        // Simulate god mode + death simultaneously — dead wins.
-        face.tick(0, false, true, None);
-        assert_eq!(face.kind, FaceKind::Dead);
-    }
-
-    #[test]
-    fn god_mode_overrides_normal() {
-        let mut face = make_face();
-        face.tick(100, false, true, None);
-        assert_eq!(face.kind, FaceKind::GodMode);
-    }
-
-    #[test]
-    fn ouch_on_20_damage() {
-        let mut face = make_face();
-        face.on_damage(20, Bam(0));
-        face.tick(80, false, false, Some(Bam(0)));
-        assert!(matches!(face.kind, FaceKind::Ouch { .. }));
-    }
-
-    #[test]
-    fn pain_on_small_damage() {
-        let mut face = make_face();
-        face.on_damage(5, Bam(0));
-        face.tick(95, false, false, Some(Bam(0)));
-        assert!(matches!(face.kind, FaceKind::Pain { .. }));
-    }
-
-    #[test]
-    fn evil_grin_on_new_weapon() {
-        let mut face = make_face();
-        face.on_new_weapon();
-        tick_simple(&mut face, 100);
-        assert_eq!(face.kind, FaceKind::EvilGrin);
-    }
-
-    #[test]
-    fn rampage_after_sustained_firing() {
-        let mut face = make_face();
-        // Fire for RAMPAGE_THRESHOLD tics.
-        for _ in 0..RAMPAGE_THRESHOLD {
-            face.tick(100, true, false, None);
-        }
-        assert!(matches!(face.kind, FaceKind::Rampage { .. }));
-    }
-
-    #[test]
-    fn dead_face_holds() {
-        let mut face = make_face();
-        tick_simple(&mut face, 0);
-        assert_eq!(face.kind, FaceKind::Dead);
-        // More ticks at 0 health: stays dead.
-        tick_simple(&mut face, 0);
-        assert_eq!(face.kind, FaceKind::Dead);
-    }
-
-    // -----------------------------------------------------------------------
-    // health_tier
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn health_tier_mapping() {
-        assert_eq!(health_tier(100), 0);
-        assert_eq!(health_tier(81), 0);
-        assert_eq!(health_tier(80), 1);
-        assert_eq!(health_tier(61), 1);
-        assert_eq!(health_tier(60), 2);
-        assert_eq!(health_tier(41), 2);
-        assert_eq!(health_tier(40), 3);
-        assert_eq!(health_tier(21), 3);
-        assert_eq!(health_tier(20), 4);
-        assert_eq!(health_tier(1), 4);
-        assert_eq!(health_tier(0), 4);
-    }
-
-    // -----------------------------------------------------------------------
-    // face_patch_name
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn patch_names_match_vanilla() {
-        assert_eq!(
-            face_patch_name(FaceKind::Normal {
-                tier: 0,
-                dir: FaceDir::Forward
-            }),
-            "STFST00"
-        );
-        assert_eq!(
-            face_patch_name(FaceKind::Normal {
-                tier: 2,
-                dir: FaceDir::Left
-            }),
-            "STFTL20"
-        );
-        assert_eq!(
-            face_patch_name(FaceKind::Normal {
-                tier: 4,
-                dir: FaceDir::Right
-            }),
-            "STFTR40"
-        );
-        assert_eq!(face_patch_name(FaceKind::Ouch { tier: 3 }), "STFOUCH3");
-        assert_eq!(face_patch_name(FaceKind::EvilGrin), "STFEVL0");
-        assert_eq!(face_patch_name(FaceKind::Rampage { tier: 1 }), "STFKLL10");
-        assert_eq!(face_patch_name(FaceKind::GodMode), "STFGOD0");
-        assert_eq!(face_patch_name(FaceKind::Dead), "STFDEAD0");
-        assert_eq!(face_patch_name(FaceKind::XDead), "STFXDTH1");
-    }
-}
+#[path = "face_tests.rs"]
+mod tests;

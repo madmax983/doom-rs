@@ -138,7 +138,10 @@ pub struct PlayerState {
     pub attacker: MobjHandle,
 
     // --- Input debounce ---
-    /// Was attack held last tic (for auto-fire).
+    /// Vanilla `player_t::attackdown`: whether the trigger was held the last
+    /// time `A_WeaponReady` looked. It stays set through a whole attack, even
+    /// if the button is let go, and a new player starts with it set
+    /// (`G_PlayerReborn`: "don't do anything immediately").
     pub attack_down: bool,
     /// Tics remaining before the current weapon may fire again.
     pub attack_cooldown: u8,
@@ -247,7 +250,7 @@ impl PlayerState {
             pending_weapon: None,
             psprites: [PspriteState::default(); NUM_PSPRITES],
             attacker: MobjHandle::NULL,
-            attack_down: false,
+            attack_down: true,
             attack_cooldown: 0,
             refire: 0,
             bob: 0,

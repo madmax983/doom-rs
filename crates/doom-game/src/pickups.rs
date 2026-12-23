@@ -357,9 +357,7 @@ pub fn p_touch_special_thing(gs: &mut GameState, item_handle: MobjHandle) -> boo
     // Pickup jingle: sfx_itemup, sfx_wpnup or sfx_getpow, as vanilla picks it.
     if let Some(mo) = gs.mobjslab.get(item_handle) {
         let (ix, iy) = (mo.x, mo.y);
-        gs.sound
-            .sound_queue
-            .push(crate::state::SoundRequest::ItemPickup(class, ix, iy));
+        crate::sound_prop::queue_sound(gs, crate::state::SoundRequest::ItemPickup(class, ix, iy));
     }
 
     true

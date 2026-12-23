@@ -2139,6 +2139,7 @@ pub fn monster_activate_door_linedef(
         return false;
     }
 
+    let doors = gs.movers.active_doors.len();
     open_door(
         gs,
         level,
@@ -2149,7 +2150,17 @@ pub fn monster_activate_door_linedef(
             crate::linedef_dispatch::DoorBehavior::OpenStay
         },
     );
+    // `EV_VerticalDoor` is silent when it only turns a moving door around.
+    if gs.movers.active_doors.len() > doors {
+        crate::mover_sound::start_sector_sound(gs, level, sector_idx, SfxId::DOROPN);
+    }
     true
+}
+
+/// The lines `P_UseSpecialLine` hands to `EV_VerticalDoor`. They are doors,
+/// not switches: using one never flips a texture or clicks.
+const fn is_manual_door(special: u16) -> bool {
+    matches!(special, 1 | 26..=28 | 31..=34 | 117 | 118)
 }
 
 /// Enqueue a door mover that closes a door.
@@ -2377,8 +2388,12 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
             if matches!(trigger, TriggerType::SwitchOnce | TriggerType::SwitchRepeat) {
                 let activated =
                     dispatch_linedef(gs, level, ld_idx, special, trigger, handle, use_side);
-                if activated {
-                    crate::switch::toggle_switch_texture(level, ld_idx);
+                // `P_ChangeSwitchTexture` clicks only if it finds a switch
+                // texture to flip: a lift used from its side is silent.
+                if activated
+                    && !is_manual_door(special)
+                    && crate::switch::toggle_switch_texture(level, ld_idx)
+                {
                     // Switch click at the linedef midpoint; exit switches
                     // (11/51/52/124) get the exit variant.
                     let line = &level.linedefs[ld_idx];
@@ -2391,22 +2406,21 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
                         i32::from(level.vertexes[usize::from(line.to_vertex)].y),
                     );
                     let is_exit = matches!(special, 11 | 51 | 52 | 124);
-                    gs.sound
-                        .sound_queue
-                        .push(crate::state::SoundRequest::SwitchPressed(
+                    crate::sound_prop::queue_sound(
+                        gs,
+                        crate::state::SoundRequest::SwitchPressed(
                             is_exit,
                             Fixed16_16::from_int(i32::midpoint(fx, tx)),
                             Fixed16_16::from_int(i32::midpoint(fy, ty)),
-                        ));
+                        ),
+                    );
                 }
                 return;
             }
         }
 
         if special == 0 && blocks_use {
-            gs.sound
-                .sound_queue
-                .push(crate::state::SoundRequest::PlayerUseFail);
+            crate::sound_prop::queue_sound(gs, crate::state::SoundRequest::PlayerUseFail);
             return;
         }
 
@@ -4000,6 +4014,49 @@ mod tests {
         );
     }
 
+    /// The sounds one press of use makes on `special` with `texture` on the
+    /// front side.
+    fn use_sounds(special: u16, texture: [u8; 8]) -> Vec<SfxId> {
+        let mut gs = GameState::new("TEST");
+        let mut level = make_door_level_with_special(0, special);
+        level.sidedefs[0].middle_texture = texture;
+        level.linedefs[0].tag = 7;
+        // Turn the line so its front faces the player.
+        (level.linedefs[0].from_vertex, level.linedefs[0].to_vertex) = (1, 0);
+        level.sectors[1].tag = 7;
+        let mut mo = Mobj::new(
+            MobjKind::Player,
+            Fixed16_16::from_int(-32),
+            Fixed16_16::ZERO,
+            Bam::ZERO,
+        );
+        mo.health = 100;
+        let handle = gs.mobjslab.alloc(mo);
+        gs.player = crate::player::PlayerState::pistol_start(handle);
+        p_use_lines(&mut gs, &mut level, handle);
+        let flipped = level.sidedefs[0].middle_texture != texture;
+        let sounds: Vec<SfxId> = gs
+            .sound
+            .sound_queue
+            .iter()
+            .map(crate::sound_prop::SoundRequest::sfx)
+            .collect();
+        assert_eq!(flipped, sounds.contains(&SfxId::SWTCHN));
+        sounds
+    }
+
+    #[test]
+    fn manual_doors_do_not_click() {
+        assert_eq!(use_sounds(1, *b"SW1EXIT\0"), [SfxId::DOROPN]);
+    }
+
+    #[test]
+    fn switches_click_only_with_a_switch_texture() {
+        // SR 63: open, wait, close the tagged door.
+        assert!(use_sounds(63, *b"SW1EXIT\0").contains(&SfxId::SWTCHN));
+        assert!(!use_sounds(63, *b"STARTAN3").contains(&SfxId::SWTCHN));
+    }
+
     #[test]
     fn p_use_lines_uses_fractional_angle_without_east_fallback() {
         static INIT_TRIG: std::sync::Once = std::sync::Once::new();
@@ -4330,6 +4387,13 @@ mod tests {
         assert!(monster_activate_door_linedef(&mut gs, &level, 0));
         assert_eq!(gs.movers.active_doors.len(), 1);
         assert_eq!(gs.movers.active_doors[0].sector, 1);
+        let sounds: Vec<SfxId> = gs
+            .sound
+            .sound_queue
+            .iter()
+            .map(crate::sound_prop::SoundRequest::sfx)
+            .collect();
+        assert_eq!(sounds, [SfxId::DOROPN]);
     }
 
     /// Vanilla `EV_VerticalDoor` (`p_doors.c`): re-triggering a raise door
