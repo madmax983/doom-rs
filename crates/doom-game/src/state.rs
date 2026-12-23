@@ -9,7 +9,8 @@ use crate::player::PlayerState;
 use crate::prelude::*;
 use crate::spawn::Skill;
 
-use crate::random::DoomRng;
+use crate::face::FaceState;
+use crate::random::{DoomRng, MRandom};
 use crate::stats::LevelStats;
 
 pub use crate::sound_prop::{SoundPropagation, SoundRequest};
@@ -66,6 +67,13 @@ pub struct GameState {
 
     /// Deterministic RNG — must advance identically on all peers.
     pub rng: DoomRng,
+
+    /// Vanilla `M_Random`, for the status bar face and sound pitches. Local
+    /// to this machine: the playsim never reads it.
+    pub m_random: MRandom,
+
+    /// The status bar face, advanced by [`Self::st_ticker`].
+    pub face: FaceState,
 
     /// All live (and recently-killed) actors.
     pub mobjslab: MobjSlab,
@@ -207,6 +215,8 @@ impl GameState {
         Self {
             tic_num: 0,
             rng: DoomRng::new(),
+            m_random: MRandom::default(),
+            face: FaceState::new(),
             mobjslab: MobjSlab::new(),
             player: PlayerState::default(),
             level_name: level_name.to_string(),

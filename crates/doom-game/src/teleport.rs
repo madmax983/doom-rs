@@ -192,7 +192,7 @@ fn spawn_fog(gs: &mut GameState, level: &Level, x: Fixed16_16, y: Fixed16_16, z:
     let fog = crate::spawn::p_spawn_mobj(gs, Some(level), x, y, z, MobjKind::TeleportFog);
     if let Some(f) = gs.mobjslab.get(fog) {
         let (fx, fy) = (f.x, f.y);
-        gs.sound.sound_queue.push(SoundRequest::Teleport(fx, fy));
+        crate::sound_prop::queue_sound(gs, SoundRequest::Teleport(fx, fy));
     }
 }
 

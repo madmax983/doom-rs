@@ -18,18 +18,20 @@
 
 use crate::framebuffer::Framebuffer;
 use crate::patch_cache::PatchCache;
-use doom_game::face::{FaceState, face_patch_name};
+use doom_game::face::FaceState;
 use doom_game::player::{
     KEY_BLUE_CARD, KEY_BLUE_SKULL, KEY_RED_CARD, KEY_RED_SKULL, KEY_YELLOW_CARD, KEY_YELLOW_SKULL,
     PlayerState,
 };
-use doom_types::weapons::{AmmoType, WEAPON_AMMO};
+use doom_game::weapon_fire::weapon_ammo;
 use doom_wad::WadStack;
 
 // ---------------------------------------------------------------------------
 // Layout constants
 // ---------------------------------------------------------------------------
 
+/// `am_noammo`, as a [`weapon_ammo`] slot.
+const NO_AMMO: usize = doom_game::tables::AM_NOAMMO as usize;
 /// First row of the status bar.
 pub const STATUS_BAR_Y: usize = 168;
 /// Height of the status bar in rows.
@@ -84,8 +86,8 @@ pub struct StatusBarData {
     pub armor: i32,
     /// Armor type: 0 = none, 1 = green security armor, 2 = blue combat armor.
     pub armor_type: u8,
-    /// Ammo count for the currently ready weapon.
-    pub ammo_current: u32,
+    /// Ammo count for the currently ready weapon, `None` if it uses none.
+    pub ammo_current: Option<u32>,
     /// All ammo pool counts: [bullets, shells, cells, rockets].
     pub ammo: [u32; 4],
     /// Maximum ammo for each type.
@@ -94,6 +96,10 @@ pub struct StatusBarData {
     pub ready_weapon: usize,
     /// Owned weapons bitmask-style array (index 0-8).
     pub weapons: [bool; 9],
+    /// `weapons` as they were when vanilla last redrew the whole bar
+    /// (`ST_doRefresh`): at the level's first frame, or when the bar came
+    /// back after a full-screen view.
+    pub weapons_at_refresh: [bool; 9],
     /// Key bitmask (same as `PlayerState::keys`).
     pub keys: u8,
     /// Mugshot frame index (0-7, placeholder for future sprite-based faces).
@@ -105,14 +111,9 @@ impl StatusBarData {
     #[must_use]
     pub fn from_player(player: &PlayerState) -> Self {
         let weapon_idx = player.weapon as usize;
-        let ammo_type = WEAPON_AMMO
-            .get(weapon_idx)
-            .copied()
-            .unwrap_or(AmmoType::None);
-        let ammo_current = match ammo_type {
-            AmmoType::None => 0,
-            _ => player.ammo(ammo_type as usize),
-        };
+        // `weaponinfo[readyweapon].ammo`, so a `DeHackEd` patch counts.
+        let slot = weapon_ammo(player.weapon);
+        let ammo_current = (slot != NO_AMMO).then(|| player.ammo_slot(slot));
 
         Self {
             health: player.health(),
@@ -128,6 +129,7 @@ impl StatusBarData {
             max_ammo: player.max_ammo,
             ready_weapon: weapon_idx,
             weapons: player.weapons,
+            weapons_at_refresh: player.weapons,
             keys: player.keys,
             face_index: 0,
         }
@@ -932,12 +934,13 @@ pub fn draw_status_bar_data(fb: &mut Framebuffer, data: &StatusBarData) {
     let bar_y = STATUS_BAR_Y as i32;
 
     // --- Ammo count (x=2..43): current weapon ammo, large yellow ---
-    let ammo_color = if data.ammo_current < 10 {
+    let ammo_current = data.ammo_current.unwrap_or(0);
+    let ammo_color = if ammo_current < 10 {
         COLOR_RED
     } else {
         COLOR_YELLOW
     };
-    draw_number(fb, 2, bar_y + 12, data.ammo_current as i32, 3, ammo_color);
+    draw_number(fb, 2, bar_y + 12, ammo_current as i32, 3, ammo_color);
 
     // --- Health (x=48..103): "HEALTH" label + percentage ---
     draw_text(fb, 48, bar_y + 2, b"HEALTH", COLOR_LABEL);
@@ -1109,6 +1112,11 @@ pub fn draw_stysnum(
     }
 }
 
+/// The ARMS numbers of missing weapons.
+const GRAY_NUMBERS: [&str; 6] = [
+    "STGNUM2", "STGNUM3", "STGNUM4", "STGNUM5", "STGNUM6", "STGNUM7",
+];
+
 /// Draw the status bar using actual WAD patches.
 ///
 /// All positions are exact values from vanilla Doom's `st_stuff.h`:
@@ -1138,9 +1146,15 @@ pub fn draw_status_bar_wad(
         let bar_x = (320 - i32::from(p.width)) / 2;
         fb.draw_patch(bar_x, BAR, p);
     }
+    // `st_backing_screen`: the bar without its widgets.
+    let backing =
+        (data.weapons != data.weapons_at_refresh).then(|| fb.data[STATUS_BAR_Y * FB_W..].to_vec());
 
     // 2. Ammo — right edge x=44, y=171, 3 digits. (ST_AMMOX=44)
-    draw_stnum(fb, cache, wad, 44, AMY, data.ammo_current as i32, 3);
+    //    Blank for a weapon without ammo (vanilla's `largeammo`).
+    if let Some(ammo) = data.ammo_current {
+        draw_stnum(fb, cache, wad, 44, AMY, ammo as i32, 3);
+    }
 
     // 3. Health — right edge x=90, y=171, 3 digits + percent. (ST_HEALTHX=90)
     draw_stnum(fb, cache, wad, 90, AMY, data.health, 3);
@@ -1157,26 +1171,42 @@ pub fn draw_status_bar_wad(
     }
     let arm_xs = [111i32, 123, 135, 111, 123, 135];
     let arm_ys = [172i32, 172, 172, 182, 182, 182];
+    // Each number is `weaponowned[slot + 1]`: 2 is the pistol, 7 the BFG.
+    // Owned is yellow (the ammo tally's font), missing is gray.
     for slot in 0..6usize {
-        let weapon_num = slot + 2; // weapons 2-7
-        let owned = data.weapons.get(weapon_num).copied().unwrap_or(false);
-        if owned {
-            let name = [
-                "STGNUM0", "STGNUM1", "STGNUM2", "STGNUM3", "STGNUM4", "STGNUM5", "STGNUM6",
-                "STGNUM7", "STGNUM8", "STGNUM9",
-            ][weapon_num];
-            if let Some(patch) = cache.get(name, wad) {
-                let p = patch;
-                fb.draw_patch_vanilla(arm_xs[slot], arm_ys[slot], p);
+        let owned = data.weapons[slot + 1];
+        // `STlib_updateMultIcon` erases the old number with the backing
+        // screen, which has no ARMS panel: a weapon picked up since the last
+        // full redraw sits on a patch of plain `STBAR`.
+        if owned
+            && !data.weapons_at_refresh[slot + 1]
+            && let Some(backing) = &backing
+            && let Some(gray) = cache.get(GRAY_NUMBERS[slot], wad)
+        {
+            let left = (arm_xs[slot] - i32::from(gray.left_offset)).max(0) as usize;
+            let top = (arm_ys[slot] - i32::from(gray.top_offset) - BAR).max(0) as usize;
+            let right = (left + usize::from(gray.width)).min(FB_W);
+            let bottom = (top + usize::from(gray.height)).min(STATUS_BAR_HEIGHT);
+            for row in top..bottom {
+                let span = row * FB_W + left.min(right)..row * FB_W + right;
+                fb.data[STATUS_BAR_Y * FB_W..][span.clone()].copy_from_slice(&backing[span]);
             }
+        }
+        let name = if owned {
+            [
+                "STYSNUM2", "STYSNUM3", "STYSNUM4", "STYSNUM5", "STYSNUM6", "STYSNUM7",
+            ][slot]
+        } else {
+            GRAY_NUMBERS[slot]
+        };
+        if let Some(patch) = cache.get(name, wad) {
+            fb.draw_patch_vanilla(arm_xs[slot], arm_ys[slot], patch);
         }
     }
 
     // 5. Face mugshot — ST_FACEX=143, ST_FACEY=168.
-    let face_name = face_patch_name(face.kind);
-    if let Some(patch) = cache.get(face_name, wad) {
-        let p = patch;
-        fb.draw_patch_vanilla(143, BAR, p);
+    if let Some(patch) = cache.get(face.patch_name(), wad) {
+        fb.draw_patch_vanilla(143, BAR, patch);
     }
 
     // 6. Armor — right edge x=221, y=171, 3 digits + percent. (ST_ARMORX=221)
@@ -1187,28 +1217,22 @@ pub fn draw_status_bar_wad(
     }
 
     // 7. Keys — x=239, y=171/181/191. (ST_KEY0-2Y = 171,181,191)
-    let key_bits = [
-        (KEY_BLUE_CARD, 0usize, 171i32),
-        (KEY_YELLOW_CARD, 1, 181),
-        (KEY_RED_CARD, 2, 191),
-        (KEY_BLUE_SKULL, 3, 171),
-        (KEY_YELLOW_SKULL, 4, 181),
-        (KEY_RED_SKULL, 5, 191),
+    //    A skull key replaces the card of its color.
+    let key_slots = [
+        (KEY_BLUE_CARD, "STKEYS0", KEY_BLUE_SKULL, "STKEYS3", 171i32),
+        (KEY_YELLOW_CARD, "STKEYS1", KEY_YELLOW_SKULL, "STKEYS4", 181),
+        (KEY_RED_CARD, "STKEYS2", KEY_RED_SKULL, "STKEYS5", 191),
     ];
-    let mut slot_used = [false; 3];
-    for (bit, idx, ky) in &key_bits {
-        if data.keys & bit != 0 {
-            let slot = idx % 3;
-            if !slot_used[slot] {
-                let name = [
-                    "STKEYS0", "STKEYS1", "STKEYS2", "STKEYS3", "STKEYS4", "STKEYS5",
-                ][*idx];
-                if let Some(patch) = cache.get(name, wad) {
-                    let p = patch;
-                    fb.draw_patch_vanilla(239, *ky, p);
-                }
-                slot_used[slot] = true;
-            }
+    for (card, card_name, skull, skull_name, ky) in key_slots {
+        let name = if data.keys & skull != 0 {
+            skull_name
+        } else if data.keys & card != 0 {
+            card_name
+        } else {
+            continue;
+        };
+        if let Some(patch) = cache.get(name, wad) {
+            fb.draw_patch_vanilla(239, ky, patch);
         }
     }
 
@@ -1246,7 +1270,7 @@ mod tests {
         assert_eq!(d.health, 0);
         assert_eq!(d.armor, 0);
         assert_eq!(d.armor_type, 0);
-        assert_eq!(d.ammo_current, 0);
+        assert_eq!(d.ammo_current, None);
         assert_eq!(d.ammo, [0; 4]);
         assert_eq!(d.max_ammo, [0; 4]);
         assert_eq!(d.ready_weapon, 0);
@@ -1408,7 +1432,7 @@ mod tests {
         let data = StatusBarData {
             health: 100,
             armor: 50,
-            ammo_current: 42,
+            ammo_current: Some(42),
             ammo: [200, 50, 300, 50],
             max_ammo: [200, 50, 300, 50],
             weapons: [true, true, true, false, false, false, false, false, false],
@@ -1702,5 +1726,134 @@ mod tests {
             found_yellow,
             "god mode face top border must contain COLOR_YELLOW pixels"
         );
+    }
+
+    // --- The WAD bar ---
+
+    const PANEL: u8 = 10;
+    const ARMS: u8 = 20;
+    const YELLOW: u8 = 30;
+    const GRAY: u8 = 40;
+
+    /// Every status bar lump as a small one-color patch: digit `n` of a font
+    /// has the font's color plus `n`.
+    fn bar_wad() -> WadStack {
+        use crate::finale::tests::{iwad, patch};
+        let mut names: Vec<(String, Vec<u8>)> = vec![
+            ("STBAR".into(), patch(320, 32, PANEL, 0, 0)),
+            ("STARMS".into(), patch(40, 32, ARMS, 0, 0)),
+            ("STTPRCNT".into(), patch(2, 2, 9, 0, 0)),
+        ];
+        for n in 0..10u8 {
+            names.push((format!("STTNUM{n}"), patch(14, 16, 100 + n, 0, 0)));
+            names.push((format!("STYSNUM{n}"), patch(4, 6, YELLOW + n, 0, 0)));
+            names.push((format!("STGNUM{n}"), patch(5, 7, GRAY + n, 0, 0)));
+        }
+        for n in 0..6u8 {
+            names.push((format!("STKEYS{n}"), patch(7, 5, 60 + n, 0, 0)));
+        }
+        names.push(("STFGOD0".into(), patch(24, 29, 77, 0, 0)));
+        let lumps: Vec<(&str, Vec<u8>)> = names
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.clone()))
+            .collect();
+        iwad(&lumps)
+    }
+
+    fn draw_bar(data: &StatusBarData) -> Framebuffer {
+        let mut fb = Framebuffer::new();
+        let face = FaceState::new();
+        draw_status_bar_wad(&mut fb, &mut PatchCache::new(), &bar_wad(), data, &face);
+        fb
+    }
+
+    /// The color at the top left of each ARMS number, 2 to 7.
+    fn arms(fb: &Framebuffer) -> [u8; 6] {
+        [
+            (111, 172),
+            (123, 172),
+            (135, 172),
+            (111, 182),
+            (123, 182),
+            (135, 182),
+        ]
+        .map(|(x, y)| fb.get_pixel(x, y).expect("on screen"))
+    }
+
+    #[test]
+    fn arms_numbers_are_yellow_when_owned_and_gray_when_not() {
+        let mut p = default_player();
+        assert_eq!(
+            arms(&draw_bar(&StatusBarData::from_player(&p))),
+            [YELLOW + 2, GRAY + 3, GRAY + 4, GRAY + 5, GRAY + 6, GRAY + 7],
+            "a new player has the pistol, number 2"
+        );
+        p.weapons[doom_types::weapons::WeaponType::Bfg as usize] = true;
+        p.weapons[doom_types::weapons::WeaponType::Chainsaw as usize] = true;
+        assert_eq!(
+            arms(&draw_bar(&StatusBarData::from_player(&p))),
+            [
+                YELLOW + 2,
+                GRAY + 3,
+                GRAY + 4,
+                GRAY + 5,
+                GRAY + 6,
+                YELLOW + 7
+            ],
+            "7 is the BFG; the chainsaw has no number"
+        );
+    }
+
+    /// The gray number is 5x7 and the yellow one 4x6, so the last row and
+    /// column show what was under the number.
+    #[test]
+    fn a_weapon_picked_up_since_the_refresh_sits_on_plain_bar() {
+        let mut p = default_player();
+        let before = p.weapons;
+        p.weapons[doom_types::weapons::WeaponType::Shotgun as usize] = true;
+        let mut data = StatusBarData::from_player(&p);
+        assert_eq!(draw_bar(&data).get_pixel(127, 172), Some(ARMS));
+        data.weapons_at_refresh = before;
+        let fb = draw_bar(&data);
+        assert_eq!(fb.get_pixel(123, 172), Some(YELLOW + 3));
+        assert_eq!(fb.get_pixel(127, 172), Some(PANEL));
+        assert_eq!(fb.get_pixel(127, 178), Some(PANEL));
+        assert_eq!(fb.get_pixel(128, 172), Some(ARMS));
+        assert_eq!(fb.get_pixel(127, 179), Some(ARMS));
+    }
+
+    #[test]
+    fn fist_shows_no_ammo_count() {
+        let mut p = default_player();
+        assert_eq!(
+            draw_bar(&StatusBarData::from_player(&p)).get_pixel(43, 171),
+            Some(100),
+            "50 bullets end in 0"
+        );
+        p.weapon = doom_types::weapons::WeaponType::Fist;
+        let data = StatusBarData::from_player(&p);
+        assert_eq!(data.ammo_current, None);
+        assert_eq!(draw_bar(&data).get_pixel(43, 171), Some(PANEL));
+    }
+
+    #[test]
+    fn skull_key_replaces_the_card() {
+        let mut p = default_player();
+        p.keys = KEY_BLUE_CARD | KEY_BLUE_SKULL | KEY_RED_CARD;
+        let fb = draw_bar(&StatusBarData::from_player(&p));
+        assert_eq!(fb.get_pixel(239, 171), Some(63));
+        assert_eq!(fb.get_pixel(239, 181), Some(PANEL));
+        assert_eq!(fb.get_pixel(239, 191), Some(62));
+    }
+
+    #[test]
+    fn the_god_face_is_drawn() {
+        let mut gs = doom_game::GameState::new("E1M1");
+        gs.player.god_mode = true;
+        gs.st_ticker();
+        let mut fb = Framebuffer::new();
+        let data = StatusBarData::from_player(&gs.player);
+        draw_status_bar_wad(&mut fb, &mut PatchCache::new(), &bar_wad(), &data, &gs.face);
+        assert_eq!(fb.get_pixel(143, 168), Some(77));
     }
 }

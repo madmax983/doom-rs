@@ -97,7 +97,7 @@ pub use cheats::{CheatEvent, CheatId, CheatState};
 pub use combat::{MELEERANGE, MISSILERANGE, damage_mobj, p_line_attack, p_radius_attack};
 pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
 pub use doors::{ev_do_door, ev_vertical_door, spawn_door_specials};
-pub use face::{FaceDir, FaceKind, FaceState, face_patch_name, health_tier};
+pub use face::{FACE_PATCHES, FaceState};
 pub use floors::{StairType, ev_build_stairs, ev_do_donut, ev_do_floor};
 pub use intermission::{IntermissionStats, par_time};
 pub use linedef_dispatch::{
@@ -121,7 +121,7 @@ pub use pickups::{
 pub use plats::{ev_do_plat, ev_stop_plat};
 pub use player::PlayerState;
 pub use projectile::{ProjectileInfo, p_spawn_missile, p_spawn_player_missile, projectile_info};
-pub use random::{DoomRng, RNG_TABLE};
+pub use random::{DoomRng, MRandom, RNG_TABLE};
 #[cfg(feature = "std")]
 pub use random::{RngTraceEntry, rng_trace_enable, rng_trace_set_leveltime, rng_trace_take};
 pub use random::{p_damage_with_variance, p_missile_angle_spread, p_random_chance, randomize_tics};

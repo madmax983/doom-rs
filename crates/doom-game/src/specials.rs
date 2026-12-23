@@ -766,13 +766,14 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
                         i32::from(level.vertexes[usize::from(line.to_vertex)].y),
                     );
                     let is_exit = matches!(special, 11 | 51 | 52 | 124);
-                    gs.sound
-                        .sound_queue
-                        .push(crate::state::SoundRequest::SwitchPressed(
+                    crate::sound_prop::queue_sound(
+                        gs,
+                        crate::state::SoundRequest::SwitchPressed(
                             is_exit,
                             Fixed16_16::from_int(i32::midpoint(fx, tx)),
                             Fixed16_16::from_int(i32::midpoint(fy, ty)),
-                        ));
+                        ),
+                    );
                 }
                 return;
             }
@@ -784,9 +785,7 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
         }
 
         if blocks_use {
-            gs.sound
-                .sound_queue
-                .push(crate::state::SoundRequest::PlayerUseFail);
+            crate::sound_prop::queue_sound(gs, crate::state::SoundRequest::PlayerUseFail);
             return;
         }
     }
@@ -1204,6 +1203,52 @@ mod tests {
             doom_types::Fixed16_16::from_int(124),
             "door target must be four units below the lowest adjacent ceiling"
         );
+    }
+
+    use doom_types::sfx::SfxId;
+
+    /// The sounds one press of use makes on `special` with `texture` on the
+    /// front side.
+    fn use_sounds(special: u16, texture: [u8; 8]) -> Vec<SfxId> {
+        let mut gs = GameState::new("TEST");
+        let mut level = make_door_level_with_special(0, special);
+        level.sidedefs[0].middle_texture = texture;
+        level.linedefs[0].tag = 7;
+        // Turn the line so its front faces the player.
+        (level.linedefs[0].from_vertex, level.linedefs[0].to_vertex) = (1, 0);
+        level.sectors[1].tag = 7;
+        link_lines(&mut level);
+        let mut mo = Mobj::new(
+            MobjKind::Player,
+            Fixed16_16::from_int(-32),
+            Fixed16_16::ZERO,
+            Bam::ZERO,
+        );
+        mo.health = 100;
+        let handle = gs.mobjslab.alloc(mo);
+        gs.player = crate::player::PlayerState::pistol_start(handle);
+        p_use_lines(&mut gs, &mut level, handle);
+        let flipped = level.sidedefs[0].middle_texture != texture;
+        let sounds: Vec<SfxId> = gs
+            .sound
+            .sound_queue
+            .iter()
+            .map(crate::sound_prop::SoundRequest::sfx)
+            .collect();
+        assert_eq!(flipped, sounds.contains(&SfxId::SWTCHN));
+        sounds
+    }
+
+    #[test]
+    fn manual_doors_do_not_click() {
+        assert_eq!(use_sounds(1, *b"SW1EXIT\0"), [SfxId::DOROPN]);
+    }
+
+    #[test]
+    fn switches_click_only_with_a_switch_texture() {
+        // SR 63: open, wait, close the tagged door.
+        assert!(use_sounds(63, *b"SW1EXIT\0").contains(&SfxId::SWTCHN));
+        assert!(!use_sounds(63, *b"STARTAN3").contains(&SfxId::SWTCHN));
     }
 
     #[test]

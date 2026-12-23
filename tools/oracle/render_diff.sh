@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renderer oracle: play a shareware demo in the instrumented Chocolate Doom and
 # in doom-app, dump every frame from both, and count the frames whose 3D view
-# is pixel-identical.
+# and whose status bar are pixel-identical.
 #
 # Usage:   bash render_diff.sh <N> <MAP> [workdir]
 # Example: bash render_diff.sh 3 E1M7 /tmp/render3
@@ -9,7 +9,7 @@
 # Shareware demos: 1 = E1M5, 2 = E1M3, 3 = E1M7. Both engines run at their
 # default view size (screenblocks 9, high detail). Needs build.sh first (for
 # renderer-dump.patch) and a release doom-app. Writes <workdir>/diff.txt with
-# one "tic differing_pixels" line per frame.
+# one "tic view_pixels bar_pixels" line per frame (how many pixels differ).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,4 +54,4 @@ PY
   --capture-dir "$WORK/ours" >/dev/null 2>&1
 
 python3 -I "$HERE/cmp_frames.py" "$WORK/ours" "$WORK/choco" 9 > "$WORK/diff.txt"
-echo "DEMO$N: $(awk '$2 == 0' "$WORK/diff.txt" | wc -l) of $(wc -l < "$WORK/diff.txt") frames identical ($WORK/diff.txt)"
+echo "DEMO$N: of $(wc -l < "$WORK/diff.txt") frames, $(awk '$2 == 0' "$WORK/diff.txt" | wc -l) have an identical view and $(awk '$3 == 0' "$WORK/diff.txt" | wc -l) an identical status bar ($WORK/diff.txt)"

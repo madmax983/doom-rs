@@ -415,9 +415,7 @@ fn queue_locked_door_feedback(
             (LockedDoorColor::Yellow, false) => s::PD_YELLOWO,
         };
         gs.player.message = Some(alloc::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
-        gs.sound
-            .sound_queue
-            .push(SoundRequest::PlayerUseLockedDoor(color));
+        crate::sound_prop::queue_sound(gs, SoundRequest::PlayerUseLockedDoor(color));
     }
 }
 
