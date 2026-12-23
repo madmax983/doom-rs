@@ -261,6 +261,7 @@ fn a_weapon_ready(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
 
     let attack_held = cmd.buttons & bt::BT_ATTACK != 0;
     if !attack_held {
+        gs.player.attack_down = false;
         gs.player.refire = 0;
         a_weapon_ready_bob(gs);
         return;
@@ -272,6 +273,8 @@ fn a_weapon_ready(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
         a_weapon_ready_bob(gs);
         return;
     }
+
+    gs.player.attack_down = true;
 
     // Vanilla `A_WeaponReady` fires without touching `refire`: the first shot of
     // a burst therefore runs with `refire == 0` (accurate — `A_FirePistol`/
@@ -601,10 +604,6 @@ pub fn tick_psprites(gs: &mut GameState, cmd: TicCmd, level: Option<&Level>) {
     // weapon state starts this tic is already one tic shorter when drawn.
     tick_psprite_slot(gs, psprite_slots::WEAPON, cmd, level);
     tick_psprite_slot(gs, psprite_slots::FLASH, cmd, level);
-    // A dead player's weapon only lowers, so the trigger is never read.
-    if !gs.player.is_dead() {
-        gs.player.attack_down = cmd.buttons & bt::BT_ATTACK != 0;
-    }
     // End of vanilla `P_MovePsprites`: the flash is drawn where the weapon is.
     let weapon = gs.player.psprites[psprite_slots::WEAPON];
     gs.player.psprites[psprite_slots::FLASH].sx = weapon.sx;
@@ -1555,6 +1554,37 @@ mod tests {
             }
         }
         assert!(fired, "held pistol should fire from ready after raising");
+    }
+
+    /// Vanilla only looks at the trigger in `A_WeaponReady`, so letting go and
+    /// pressing again during a rocket's recoil does not fire a second one.
+    #[test]
+    fn attack_down_only_changes_while_the_weapon_is_ready() {
+        let mut gs = make_game_state();
+        gs.player.weapon = WeaponType::RocketLauncher;
+        gs.player.weapons[WeaponType::RocketLauncher as usize] = true;
+        gs.player.give_ammo(AmmoType::Rockets as usize, 10);
+        setup_psprites(&mut gs.player);
+        let ready = weapon_info(WeaponType::RocketLauncher).readystate;
+        let weapon_state = |gs: &GameState| gs.player.psprites[psprite_slots::WEAPON].state;
+        let release = cmd_with_buttons(0);
+        let attack = cmd_with_buttons(bt::BT_ATTACK);
+        assert!(gs.player.attack_down, "a new player must let go first");
+        for _ in 0..40 {
+            tick_psprites(&mut gs, attack, None);
+        }
+        assert_eq!(weapon_state(&gs), ready, "held since spawn: no shot");
+        tick_psprites(&mut gs, release, None);
+        assert!(!gs.player.attack_down);
+
+        tick_psprites(&mut gs, attack, None);
+        assert_ne!(weapon_state(&gs), ready, "fires");
+        while weapon_state(&gs) != ready {
+            tick_psprites(&mut gs, release, None);
+            if weapon_state(&gs) != ready {
+                assert!(gs.player.attack_down, "still set during the attack");
+            }
+        }
     }
 
     /// Regression (demo sync): vanilla `A_WeaponReady` sways the weapon psprite

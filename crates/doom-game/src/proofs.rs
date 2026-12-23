@@ -1673,4 +1673,70 @@ proof fn lemma_first_save_after_f6_picks(q: int, saves: Seq<int>)
     lemma_picked_slot_is_stable(saves[0], saves.subrange(1, saves.len() as int));
 }
 
+// ---------------------------------------------------------------------------
+// The status bar face (face.rs, vanilla ST_updateFaceWidget)
+// ---------------------------------------------------------------------------
+
+/// `ST_calcPainOffset`: `ST_FACESTRIDE * (((100-health)*ST_NUMPAINFACES)/101)`.
+pub open spec fn pain_offset(health: int) -> int {
+    let h = if health > 100 { 100 } else if health < 0 { 0 } else { health };
+    8 * (((100 - h) * 5) / 101)
+}
+
+/// Any face of a pain row (offset below `ST_FACESTRIDE`) is one of the first
+/// 40 entries of `FACE_PATCHES`, so with the god (40) and dead (41) faces the
+/// table read in `patch_name` never panics.
+proof fn lemma_face_index_in_bounds(health: int, offset: int)
+    requires
+        0 <= offset < 8,
+    ensures
+        0 <= pain_offset(health) + offset < 40,
+        pain_offset(health) % 8 == 0,
+{
+    let h = if health > 100 { 100 } else if health < 0 { 0 } else { health };
+    let tier = ((100 - h) * 5) / 101;
+    assert(0 <= tier <= 4) by (nonlinear_arith)
+        requires
+            0 <= h <= 100,
+            tier == ((100 - h) * 5) / 101,
+    ;
+}
+
+/// A worse row never shows for better health.
+proof fn lemma_pain_offset_antitone(a: int, b: int)
+    requires
+        a <= b,
+    ensures
+        pain_offset(a) >= pain_offset(b),
+{
+}
+
+/// A face goes up only when no face of the same or higher priority is up
+/// (`if (priority < p)`), or when its time ran out.
+pub open spec fn face_may_change(current: int, count: int, event: int) -> bool {
+    current < event || count == 0
+}
+
+/// The dead face (priority 9) beats every other face, and nothing but the
+/// timer ends it.
+proof fn lemma_dead_face_wins(current: int, count: int, event: int)
+    requires
+        0 <= current < 9,
+        0 <= event <= 9,
+        count > 0,
+    ensures
+        face_may_change(current, count, 9),
+        !face_may_change(9, count, event),
+{
+}
+
+/// `wipe_initMelt` draws 320 bytes: `MRandom::skip_melt` adds 320 mod 256.
+proof fn lemma_melt_draws(index: int)
+    requires
+        0 <= index < 256,
+    ensures
+        (index + 320) % 256 == (index + 64) % 256,
+{
+}
+
 } // verus!

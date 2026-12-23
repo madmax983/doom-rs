@@ -522,7 +522,7 @@ mod tests {
         app.tick(TicInput::default());
 
         assert!(
-            app.inner.gs.player.attack_down,
+            app.inner.gs.player.cmd.buttons & doom_types::bt::BT_ATTACK != 0,
             "BT_ATTACK must reach the game state during playback"
         );
     }

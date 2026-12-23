@@ -270,7 +270,13 @@ pub fn apply_save(
     // This is valid because `GameState` implements `Clone` and owns all its data.
     // The IWAD-derived rules are not in the save: keep the running session's.
     let (ultimate_boss_rules, edition) = (gs.ultimate_boss_rules, gs.edition);
-    *gs = attach_level(payload, level)?;
+    let loaded = attach_level(payload, level)?;
+    // `G_InitNew` runs first: `M_Random` restarts, and `ST_Start` sees a
+    // pistol-start player, but the face keeps its timers.
+    let mut face = gs.face.clone();
+    face.start(doom_game::PlayerState::pistol_start(gs.player.handle).weapons);
+    *gs = loaded;
+    gs.face = face;
     gs.ultimate_boss_rules = ultimate_boss_rules;
     gs.edition = edition;
     Ok(())

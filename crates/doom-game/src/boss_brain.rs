@@ -204,7 +204,7 @@ pub(crate) fn a_spawn_fly(gs: &mut GameState, handle: MobjHandle, level: Option<
     let fog = crate::spawn::p_spawn_mobj(gs, level, tx, ty, tz, MobjKind::SpawnFire);
     if let Some(f) = gs.mobjslab.get(fog) {
         let (fx, fy) = (f.x, f.y);
-        gs.sound.sound_queue.push(SoundRequest::Teleport(fx, fy));
+        crate::sound_prop::queue_sound(gs, SoundRequest::Teleport(fx, fy));
     }
 
     // Randomly select the monster to spawn.

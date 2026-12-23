@@ -46,6 +46,8 @@ flowchart LR
    with a `NULL` origin and `S_StartSound` stops that origin's last sound, so
    the app plays only the last one queued in a tic. This is why End Game with
    no game running says "oof" from F7 but fires the pistol from the menu.
+   Every queued sound still draws its pitch byte from `M_Random` (ADR 0022),
+   heard or not, so the menu moves the status bar face as in vanilla.
 3. **Named saves and `quickSaveSlot`** live in `menu::saves`. Like vanilla,
    backing out of the first quicksave leaves the pick pending, so the next
    ordinary save becomes the quicksave slot. `proofs.rs` proves the slot stays

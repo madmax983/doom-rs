@@ -209,3 +209,36 @@ fn the_menu_works_over_the_intermission() {
         GamePhase::Intermission { .. }
     ));
 }
+
+/// `S_StartSound` draws a pitch byte from `M_Random` for every menu sound,
+/// also the ones cut off by a later one, and the face reads that stream.
+#[test]
+fn menu_sounds_draw_from_the_faces_random_stream() {
+    let mut game = make_doom_game();
+    let mut fb = doom_renderer::Framebuffer::new();
+    game.render(&mut fb);
+    let start = game.gs.m_random.index();
+    // One byte for the opening sound, one for `ST_Ticker`.
+    game.tick(escape());
+    assert_eq!(game.gs.m_random.index(), start.wrapping_add(2));
+    // No sound: only `ST_Ticker`.
+    game.tick(TicInput::default());
+    assert_eq!(game.gs.m_random.index(), start.wrapping_add(3));
+}
+
+/// The sound that confirms a load comes before `G_InitNew` restarts
+/// `M_Random`, so it leaves no trace in the loaded game's stream.
+#[test]
+fn a_load_restarts_the_faces_random_stream() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut game = game_saving_to(&dir);
+    let mut fb = doom_renderer::Framebuffer::new();
+    first_quicksave(&mut game, "a");
+    game.render(&mut fb);
+    game.tick(function_key(9));
+    game.tick(key('y'));
+    // `ST_Ticker` of the first loaded tic.
+    assert_eq!(game.gs.m_random.index(), 1);
+    game.render(&mut fb);
+    assert_eq!(game.gs.m_random.index(), 65);
+}

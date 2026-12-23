@@ -70,12 +70,10 @@ pub fn start_sector_sound(gs: &mut GameState, level: &Level, sector_idx: usize, 
         return;
     }
     let (x, y) = crate::specials::sector_sound_origin(level, sector_idx);
-    gs.sound.sound_queue.push(SoundRequest::SectorSfx(
-        sfx,
-        SectorId::from_index(sector_idx),
-        x,
-        y,
-    ));
+    crate::sound_prop::queue_sound(
+        gs,
+        SoundRequest::SectorSfx(sfx, SectorId::from_index(sector_idx), x, y),
+    );
 }
 
 /// Queue `sfx_stnmov` from a moving plane when the tic is due.

@@ -38,7 +38,6 @@ mod savegame;
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
-use doom_game::FaceState;
 use doom_game::dehacked::DehPatch;
 use doom_game::{
     AmKey, AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen,
@@ -411,8 +410,12 @@ pub(crate) struct DoomGame {
     wad_font: Option<WadFont>,
     /// WAD stack for patch lookups and stacked map loads.
     wad_stack: WadStack,
-    /// Mugshot face animation FSM.
-    face_state: FaceState,
+    /// Whether the current level has been drawn. Vanilla melts to a level's
+    /// first frame, which moves the `M_Random` stream the face reads.
+    level_shown: bool,
+    /// The player's weapons when the whole status bar was last redrawn
+    /// (`ST_doRefresh`), `None` while the bar is off screen.
+    bar_weapons: Option<[bool; doom_types::limits::NUM_WEAPONS]>,
     /// Title screen state. `Some` = still on title screen, `None` = in gameplay.
     title_screen: Option<TitleScreen>,
     /// Optional plain-text debug event log (opened with --debug-log).
@@ -623,7 +626,8 @@ impl DoomGame {
             view_fb: Some(Framebuffer::new()),
             wad_font: None,
             wad_stack: WadStack::new(),
-            face_state: FaceState::new(),
+            level_shown: false,
+            bar_weapons: None,
             title_screen,
             debug_log,
             pain_sfx_id,
@@ -712,7 +716,11 @@ impl DoomGame {
         let used = self.route_menu_keys(input);
         // Only the last of a tic's menu sounds is heard (see
         // `doom_game::menu::sound`).
-        if let Some(sound) = self.menu.take_sounds().pop() {
+        let sounds = self.menu.take_sounds();
+        for _ in &sounds {
+            self.draw_ui_sound_pitch();
+        }
+        if let Some(sound) = sounds.last() {
             self.play_ui_sound(sound);
         }
         used
@@ -883,6 +891,7 @@ impl DoomGame {
         self.phase_controller.clear_load_request();
         self.automap.stop();
         self.live_sound_origins.clear();
+        self.level_shown = false;
         self.prev_health = self.gs.player.health();
         self.ensure_player_psprites_initialized();
         self.start_level_music();
@@ -1106,6 +1115,16 @@ impl DoomGame {
         }
     }
 
+    /// Draw the `M_Random` byte `S_StartSound` spends on a menu sound's
+    /// pitch, because the face reads the same stream. A sound that started or
+    /// loaded a game came before `G_InitNew` restarted the stream, so the new
+    /// level, not drawn yet, owes nothing for it.
+    const fn draw_ui_sound_pitch(&mut self) {
+        if self.level_shown {
+            let _pitch = self.gs.m_random.next_byte();
+        }
+    }
+
     /// Play a menu sound (no origin, full volume) by lump name.
     fn play_ui_sound(&self, lump: &str) {
         let lump = doom_game::tables::deh_lump_name("DS", lump);
@@ -1252,6 +1271,15 @@ impl DoomGame {
             let z = gs.mobjslab.get(handle).map(|mo| mo.z).unwrap_or_default();
             doom_game::player_view::reset_view(&mut gs, z);
         }
+
+        // The face keeps its timers from level to level (`ST_Start`), and
+        // `M_Random` only restarts with a new game (`G_InitNew`).
+        gs.face = self.gs.face.clone();
+        gs.face.start(gs.player.weapons);
+        if carry_player_state == PlayerStateCarry::Carry {
+            gs.m_random = self.gs.m_random;
+        }
+        self.level_shown = false;
 
         init_scrolling_walls(&mut gs, &level);
         init_conveyors(&mut gs, &level);
@@ -1752,6 +1780,7 @@ impl DoomApp for DoomGame {
             };
             if delta != 0 {
                 let _ = self.menu.size_display(delta);
+                self.draw_ui_sound_pitch();
                 self.play_ui_sound("DSSTNMOV");
             }
         }
@@ -1809,7 +1838,10 @@ impl DoomApp for DoomGame {
         let pre_kills = self.gs.player.kill_count;
         let pre_items = self.gs.player.item_count;
 
-        if !paused {
+        if paused {
+            // The menu stops `P_Ticker` but not `ST_Ticker`.
+            self.gs.st_ticker();
+        } else {
             self.gs.tick(cmd, Some(&mut self.level));
             self.ensure_player_psprites_initialized();
             self.phase_controller.tick(&mut self.gs);
@@ -1864,8 +1896,6 @@ impl DoomApp for DoomGame {
                 // Simple formula: one palette step per 8 HP lost, clamped.
                 let palette = ((damage / 8) as usize).clamp(1, 8);
                 self.palette_flash.trigger(palette, 12);
-                // Signal face FSM about damage.
-                self.face_state.on_damage(damage, Bam::ZERO);
                 // Play DSPLPAIN on any damage taken.
                 if let (Some(audio), Some(sfx_id)) = (&self.audio, self.pain_sfx_id) {
                     audio.play_sfx(
@@ -1880,14 +1910,6 @@ impl DoomApp for DoomGame {
                     let msg = format!("damage -{damage} health={cur_health}");
                     self.dlog(&msg);
                 }
-            }
-            // Tick face FSM every tic.
-            {
-                let is_firing = self.gs.player.attack_down;
-                let is_invulnerable =
-                    self.gs.player.powers[doom_game::player::powers::PW_INVULNERABILITY] > 0;
-                self.face_state
-                    .tick(cur_health, is_firing, is_invulnerable, None);
             }
             if self.debug_log.is_some() {
                 // Log player snapshot every 35 tics (once per second of gametime).
@@ -1959,6 +1981,13 @@ impl DoomApp for DoomGame {
                 return;
             }
             GamePhase::Playing => {}
+        }
+
+        if !self.level_shown {
+            // doom-app has no melt, but the face must stay on vanilla's bytes.
+            self.level_shown = true;
+            self.bar_weapons = None;
+            self.gs.m_random.skip_melt();
         }
 
         let handle = self.gs.player.handle;
@@ -2061,14 +2090,17 @@ impl DoomApp for DoomGame {
         // `ST_Drawer`: the status bar is off only for a full-screen view
         // (`screenblocks` 11) outside the automap.
         if self.automap.active || view.has_status_bar() {
-            let data = doom_renderer::StatusBarData::from_player(&self.gs.player);
+            let mut data = doom_renderer::StatusBarData::from_player(&self.gs.player);
+            data.weapons_at_refresh = *self.bar_weapons.get_or_insert(data.weapons);
             draw_status_bar_wad(
                 fb,
                 &mut self.patch_cache,
                 &self.wad_stack,
                 &data,
-                &self.face_state,
+                &self.gs.face,
             );
+        } else {
+            self.bar_weapons = None;
         }
 
         // Draw cheat message overlay at the top of the screen (if active).
@@ -6835,6 +6867,27 @@ mod tests {
             (0, 0),
             "get_scroll_offset must return (0, 0) for a level with no scrolling walls"
         );
+    }
+
+    #[test]
+    fn face_keeps_moving_while_the_menu_pauses_the_game() {
+        let mut game = make_doom_game();
+        game.menu.open();
+        let before = (game.gs.tic_num, game.gs.m_random.index());
+        game.tick(TicInput::default());
+        assert_eq!(game.gs.tic_num, before.0, "the playsim is paused");
+        assert_eq!(game.gs.m_random.index(), before.1 + 1);
+    }
+
+    /// The melt to a level's first frame draws 320 bytes, once.
+    #[test]
+    fn first_frame_of_a_level_skips_the_melt_bytes() {
+        let mut game = make_doom_game();
+        let mut fb = Framebuffer::new();
+        let start = game.gs.m_random.index();
+        game.render(&mut fb);
+        game.render(&mut fb);
+        assert_eq!(game.gs.m_random.index(), start.wrapping_add(64));
     }
 
     // -----------------------------------------------------------------------

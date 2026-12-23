@@ -176,11 +176,13 @@ variable so the CSV oracle is unchanged without them:
 | `CHOCO_VIS=1` | one `vis` line per drawn vissprite (lump, scale, x range, gz) on stderr |
 | `CHOCO_PSP=1` | weapon and flash psprite state, tics, `extralight`, sx, sy per tic |
 | `CHOCO_SEC=1` | a per-tic checksum of sector heights and lights (`CHOCO_SECDUMP=tic` dumps them) |
+| `CHOCO_FACE=1` | per tic, one `snd` line per audible `S_StartSound` and one `face` line: `st_faceindex`, `st_facecount` and the `M_Random` index |
 | `CHOCO_SEG=tic` | `R_StoreWallRange` parameters for every seg drawn that tic (`CHOCO_COL=x` adds one column's) |
 
 `doom-app --capture out.raw --capture-frames N --capture-dir dir` writes the
 same `shot_NNNNN.raw` files from doom-rs. `render_diff.sh` runs both on a
-shareware demo and compares every frame's 3D view with `cmp_frames.py`:
+shareware demo and compares every frame's 3D view and status bar with
+`cmp_frames.py`:
 
 ```
 ORACLE_BUILD_DIR=/tmp/oracle bash tools/oracle/render_diff.sh 3 E1M7 /tmp/render3   # 1 = E1M5, 2 = E1M3
@@ -202,6 +204,11 @@ ADR 0019 (sector thing-list order, `VDOORWAIT`): DEMO1 5,020 of 5,025,
 DEMO2 3,830 of 3,835, DEMO3 2,131 of 2,133, and every remaining frame is
 such a read. Chocolate's bytes there come from its heap, so two Chocolate
 runs can disagree on them (DEMO1 tic 2747, DEMO2 tics 2153 and 2284).
+
+The status bar matches on every frame of DEMO1 and DEMO2 and on 2,086 of
+2,133 frames of DEMO3 (ADR 0022). The face reads `M_Random`, which every
+audible sound also draws from, so one sound too many or too few shifts it
+for the rest of the level: compare the `snd` lines of `CHOCO_FACE` first.
 
 ## Files in this dir (committed)
 
