@@ -197,6 +197,53 @@ impl SoundRequest {
     }
 }
 
+/// `S_CLIPPING_DIST` and `S_CLOSE_DIST`.
+const CLIPPING_DIST: i32 = 1200 << 16;
+const CLOSE_DIST: i32 = 200 << 16;
+/// `S_ATTENUATOR`: `(S_CLIPPING_DIST - S_CLOSE_DIST) >> FRACBITS`.
+const ATTENUATOR: i32 = 1000;
+/// `snd_SfxVolume` at the default menu setting (8 of 15, times 8).
+const DEFAULT_SFX_VOLUME: i32 = 64;
+
+/// Queue `request`, drawing the `M_Random` byte `S_StartSound` spends on the
+/// pitch of every audible sound except `sfx_itemup` and `sfx_tink`.
+///
+/// Every sound must go through here: the face reads the same `M_Random`
+/// stream, so a missed draw changes which way it looks.
+pub(crate) fn queue_sound(gs: &mut GameState, request: SoundRequest) {
+    if !matches!(request.sfx(), SfxId::ITEMUP | SfxId::TINK) && is_audible(gs, &request) {
+        let _pitch = gs.m_random.next_byte();
+    }
+    gs.sound.sound_queue.push(request);
+}
+
+/// Whether `S_StartSound` gets past `S_AdjustSoundParams`, at the default
+/// sound volume.
+fn is_audible(gs: &GameState, request: &SoundRequest) -> bool {
+    let (x, y) = match *request {
+        SoundRequest::Sfx(_, origin, x, y) if origin != gs.player.handle => (x, y),
+        SoundRequest::SectorSfx(_, _, x, y) | SoundRequest::Teleport(x, y) => (x, y),
+        // From the player or with no origin. A switch click counts as the
+        // latter: vanilla passes `buttonlist[0].soundorg`, which is null
+        // unless another switch is still pressed in.
+        _ => return true,
+    };
+    // `gamemap == 8` is loud everywhere, MAP08 included.
+    if gs.level_name.ends_with("M8") || gs.level_name == "MAP08" {
+        return true;
+    }
+    let Some(listener) = gs.mobjslab.get(gs.player.handle) else {
+        return true;
+    };
+    let dist = crate::geom::p_aprox_distance(
+        listener.x.raw().wrapping_sub(x.raw()),
+        listener.y.raw().wrapping_sub(y.raw()),
+    );
+    dist < CLOSE_DIST
+        || (dist <= CLIPPING_DIST
+            && DEFAULT_SFX_VOLUME * ((CLIPPING_DIST - dist) >> 16) / ATTENUATOR > 0)
+}
+
 /// Vanilla `S_StartSound(mo, sfx)`: queue `sfx` from the actor `origin`.
 ///
 /// Does nothing for [`SfxId::NONE`] or a freed actor.
@@ -206,9 +253,7 @@ pub fn start_sound(gs: &mut GameState, origin: MobjHandle, sfx: SfxId) {
     }
     if let Some(mo) = gs.mobjslab.get(origin) {
         let (x, y) = (mo.x, mo.y);
-        gs.sound
-            .sound_queue
-            .push(SoundRequest::Sfx(sfx, origin, x, y));
+        queue_sound(gs, SoundRequest::Sfx(sfx, origin, x, y));
     }
 }
 
@@ -217,7 +262,7 @@ pub fn start_sound(gs: &mut GameState, origin: MobjHandle, sfx: SfxId) {
 /// Does nothing for [`SfxId::NONE`].
 pub fn start_global_sound(gs: &mut GameState, sfx: SfxId) {
     if sfx != SfxId::NONE {
-        gs.sound.sound_queue.push(SoundRequest::GlobalSfx(sfx));
+        queue_sound(gs, SoundRequest::GlobalSfx(sfx));
     }
 }
 
@@ -403,5 +448,51 @@ mod tests {
         assert!(is_full_volume_boss(MobjKind::Cyberdemon));
         assert!(!is_full_volume_boss(MobjKind::BossBrain));
         assert!(!is_full_volume_boss(MobjKind::Trooper));
+    }
+
+    /// How many `M_Random` bytes `request` draws with the player at the
+    /// origin of `level`.
+    fn draws(level: &str, request: SoundRequest) -> u8 {
+        let mut gs = GameState::new(level);
+        let mo = crate::mobj::Mobj::new(
+            MobjKind::Player,
+            Fixed16_16::ZERO,
+            Fixed16_16::ZERO,
+            doom_types::Bam::ZERO,
+        );
+        gs.player.handle = gs.mobjslab.alloc(mo);
+        queue_sound(&mut gs, request);
+        assert_eq!(gs.sound.sound_queue, vec![request], "always queued");
+        gs.m_random.index()
+    }
+
+    #[test]
+    fn audible_sounds_draw_one_pitch_byte() {
+        let at = |x: i32| {
+            SoundRequest::SectorSfx(
+                SfxId::DOROPN,
+                SectorId(0),
+                Fixed16_16::from_int(x),
+                Fixed16_16::ZERO,
+            )
+        };
+        assert_eq!(draws("E1M1", at(199)), 1);
+        // 64 * (1200 - dist) / 1000 has to reach 1.
+        assert_eq!(draws("E1M1", at(1184)), 1);
+        assert_eq!(draws("E1M1", at(1185)), 0);
+        assert_eq!(draws("E1M1", at(5000)), 0);
+        assert_eq!(draws("E1M8", at(5000)), 1);
+        assert_eq!(draws("MAP08", at(5000)), 1);
+        assert_eq!(draws("MAP18", at(5000)), 0);
+    }
+
+    #[test]
+    fn item_pickups_keep_their_pitch() {
+        let far = Fixed16_16::from_int(5000);
+        let pickup = |class| SoundRequest::ItemPickup(class, far, far);
+        assert_eq!(draws("E1M1", pickup(PickupClass::Item)), 0);
+        assert_eq!(draws("E1M1", pickup(PickupClass::Weapon)), 1);
+        assert_eq!(draws("E1M1", SoundRequest::GlobalSfx(SfxId::BOSPN)), 1);
+        assert_eq!(draws("E1M1", SoundRequest::PlayerUseFail), 1);
     }
 }

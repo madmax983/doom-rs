@@ -664,6 +664,7 @@ impl GameState {
     ///    weapon firing (`BT_ATTACK`) and use-key activation (`BT_USE`).
     /// 3. Run the world simulation (`tick_world`): the thinker loop (where
     ///    the player's mobj moves), movers, sector specials.
+    /// 4. `ST_Ticker` (`st_ticker`): the status bar face.
     ///
     /// `level` is `None` in unit tests (skips blockmap collision, `BT_USE`,
     /// and sector specials) and `Some(&mut level)` in real gameplay.
@@ -681,6 +682,8 @@ impl GameState {
         tick_world(self, level);
         #[cfg(feature = "style_meter")]
         self.style.tick(self.tic_num);
+
+        self.st_ticker();
     }
 
     // -----------------------------------------------------------------------
