@@ -1774,6 +1774,73 @@ proof fn lemma_door_waits_vdoorwait(n: nat)
 }
 
 // ---------------------------------------------------------------------------
+// Quicksave slot (menu::saves::QuickSlot, vanilla quickSaveSlot)
+// ---------------------------------------------------------------------------
+
+/// `quickSaveSlot`: -1 unset, -2 picking, otherwise a slot.
+pub open spec fn quick_slot_ok(q: int) -> bool {
+    -2 <= q < 6
+}
+
+/// `M_DoSave(slot)`.
+pub open spec fn quick_after_save(q: int, slot: int) -> int {
+    if q == -2 { slot } else { q }
+}
+
+/// `M_QuickSave` in a level: ask for a slot, or keep the one there is.
+pub open spec fn quick_after_f6(q: int) -> int {
+    if q < 0 { -2 } else { q }
+}
+
+/// The quicksave slot after `saves`, a sequence of finished saves.
+pub open spec fn quick_after_saves(q: int, saves: Seq<int>) -> int
+    decreases saves.len(),
+{
+    if saves.len() == 0 {
+        q
+    } else {
+        quick_after_saves(quick_after_save(q, saves[0]), saves.subrange(1, saves.len() as int))
+    }
+}
+
+/// Every step keeps the slot in range, so quickload never names a slot the
+/// Load page does not have.
+proof fn lemma_quick_slot_in_range(q: int, slot: int)
+    requires
+        quick_slot_ok(q),
+        0 <= slot < 6,
+    ensures
+        quick_slot_ok(quick_after_save(q, slot)),
+        quick_slot_ok(quick_after_f6(q)),
+{
+}
+
+/// Once picked, no later save moves the quicksave slot.
+proof fn lemma_picked_slot_is_stable(q: int, saves: Seq<int>)
+    requires
+        q >= 0,
+    ensures
+        quick_after_saves(q, saves) == q,
+    decreases saves.len(),
+{
+    if saves.len() > 0 {
+        lemma_picked_slot_is_stable(q, saves.subrange(1, saves.len() as int));
+    }
+}
+
+/// The first save after F6 picks the slot, whatever is saved later.
+proof fn lemma_first_save_after_f6_picks(q: int, saves: Seq<int>)
+    requires
+        q < 0,
+        saves.len() > 0,
+        saves[0] >= 0,
+    ensures
+        quick_after_saves(quick_after_f6(q), saves) == saves[0],
+{
+    lemma_picked_slot_is_stable(saves[0], saves.subrange(1, saves.len() as int));
+}
+
+// ---------------------------------------------------------------------------
 // The thinker list (tic::run_thinkers_in_range, thinkers.rs; ADR 0020)
 // ---------------------------------------------------------------------------
 

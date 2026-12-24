@@ -1,12 +1,17 @@
 //! Menu system and title screen logic.
 //!
 //! `GameMenu` drives the classic Doom menu: Main, Episode selection, Skill
-//! selection, Load/Save game, and Options.  `TitleScreen` manages the
+//! selection, Load/Save game, Options, and Read This!.  `TitleScreen` manages the
 //! title-screen demo cycle (TITLEPIC -> Demo -> CREDIT -> Demo -> ...).
 
 use crate::prelude::*;
 
 pub mod message;
+pub mod saves;
+pub mod sound;
+
+pub use saves::{MenuHotkey, QuickSlot, SAVE_SLOTS, SaveNameKey};
+use sound::{CLOSE_SOUND, MOVE_SOUND, OPEN_SOUND, REFUSED_SOUND, SELECT_SOUND, SLIDER_SOUND};
 
 pub use message::{MenuKey, MenuMessage, MessageRoutine, SHAREWARE_EPISODE_MESSAGE};
 
@@ -14,6 +19,10 @@ pub use message::{MenuKey, MenuMessage, MessageRoutine, SHAREWARE_EPISODE_MESSAG
 mod message_tests;
 #[cfg(test)]
 mod options_tests;
+#[cfg(test)]
+mod saves_tests;
+#[cfg(test)]
+mod sound_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Specifies the version of the game engine (Doom 1 vs Doom 2)
@@ -39,7 +48,8 @@ pub enum GameVersion {
 /// Which page of the menu is currently displayed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuPage {
-    /// Main menu: New Game, Options, Load Game, Save Game, Quit.
+    /// Main menu: New Game, Options, Load Game, Save Game, Read This!
+    /// (not in Doom II), Quit.
     Main,
     /// Episode selection (Doom 1 only): Knee-Deep, Shores of Hell, Inferno.
     Episode,
@@ -54,6 +64,12 @@ pub enum MenuPage {
     Options,
     /// Sound volume (vanilla `SoundDef`): SFX and music sliders.
     Sound,
+    /// First help screen (vanilla `ReadDef1`): `HELP2`, or `HELP` in
+    /// Doom II.
+    ReadThis1,
+    /// Second help screen (vanilla `ReadDef2`): `HELP1`. The Ultimate Doom
+    /// has only this one.
+    ReadThis2,
 }
 
 // ---------------------------------------------------------------------------
@@ -71,8 +87,12 @@ pub enum MenuAction {
     SelectSkill(u8),
     /// Load from the given save slot (0-5).
     LoadSlot(u8),
-    /// Save to the given save slot (0-5).
+    /// Save to the given save slot (0-5), after typing a name.
     SaveSlot(u8),
+    /// Open the first help screen (`M_ReadThis`).
+    ReadThis,
+    /// Leave the last help screen for the main menu (`M_FinishReadThis`).
+    FinishReadThis,
     /// Quit the game (asks first).
     Quit,
     /// End the game in progress and return to the title screen (asks first).
@@ -124,7 +144,7 @@ pub enum MenuResult {
     },
     /// Load from save slot.
     LoadGame(u8),
-    /// Save to save slot.
+    /// Save to save slot, under [`GameMenu::save_name`].
     SaveGame(u8),
     /// The player confirmed quitting: play `sound`, wait
     /// [`message::QUIT_DELAY_TICS`], then exit.
@@ -137,10 +157,9 @@ pub enum MenuResult {
     /// A message box opened; the caller routes keys to
     /// [`GameMenu::message_key`] until it closes.
     MessageShown,
-    /// The item cannot be used now; the caller plays
-    /// [`message::REFUSED_SOUND`] (vanilla End Game with no game running).
-    Refused,
-    /// Navigated to a new page (no external action needed).
+    /// Navigated to a new page. On [`MenuPage::Load`] and
+    /// [`MenuPage::Save`] the caller refreshes the slot names
+    /// ([`GameMenu::set_save_names`]).
     PageChange,
     /// SFX volume slider moved; payload is the new value (0–15).
     SfxVolumeChanged(u8),
@@ -162,8 +181,8 @@ pub enum MenuResult {
 pub enum MessageKeyOutcome {
     /// No message box is open, or the box ignored the key.
     Ignored,
-    /// The box closed (the caller plays [`message::MESSAGE_DISMISS_SOUND`])
-    /// and the menu closed with it. Carries what the answer asks for.
+    /// The box closed and the menu closed with it. Carries what the answer
+    /// asks for.
     Dismissed(Option<MenuResult>),
 }
 
@@ -194,13 +213,19 @@ static MAIN_ITEMS_DOOM1: &[MenuItem] = &[
         enabled: true,
     },
     MenuItem {
+        label: "Read This!",
+        action: MenuAction::ReadThis,
+        enabled: true,
+    },
+    MenuItem {
         label: "Quit Game",
         action: MenuAction::Quit,
         enabled: true,
     },
 ];
 
-/// Main menu items for Doom 2 (New Game goes directly to Skill select).
+/// Main menu items for Doom 2 (New Game goes directly to Skill select, and
+/// there is no Read This!).
 static MAIN_ITEMS_DOOM2: &[MenuItem] = &[
     MenuItem {
         label: "New Game",
@@ -407,6 +432,20 @@ static SOUND_ITEMS: &[MenuItem] = &[
     EMPTY_ROW,
 ];
 
+/// `ReadMenu1` where a second help screen follows.
+static READ_THIS_NEXT_ITEMS: &[MenuItem] = &[MenuItem {
+    label: "",
+    action: MenuAction::GoTo(MenuPage::ReadThis2),
+    enabled: true,
+}];
+
+/// The last help screen: Doom II's `ReadMenu1`, everyone's `ReadMenu2`.
+static READ_THIS_LAST_ITEMS: &[MenuItem] = &[MenuItem {
+    label: "",
+    action: MenuAction::FinishReadThis,
+    enabled: true,
+}];
+
 // ---------------------------------------------------------------------------
 // OptionSettings
 // ---------------------------------------------------------------------------
@@ -509,6 +548,14 @@ pub struct GameMenu {
     /// The game is in a level, not an intermission or finale
     /// (`gamestate == GS_LEVEL`).
     in_level: bool,
+    /// Names of the saves on disk (`savegamestrings`), `None` if empty.
+    save_names: [Option<String>; SAVE_SLOTS],
+    /// The save name being typed, if any (`saveStringEnter`).
+    save_entry: Option<saves::SaveEntry>,
+    /// `quickSaveSlot`.
+    quick_slot: QuickSlot,
+    /// Sounds queued since the last [`Self::take_sounds`].
+    sounds: Vec<&'static str>,
 }
 
 impl GameMenu {
@@ -530,7 +577,21 @@ impl GameMenu {
             message: None,
             usergame: false,
             in_level: false,
+            save_names: [const { None }; SAVE_SLOTS],
+            save_entry: None,
+            quick_slot: QuickSlot::Unset,
+            sounds: Vec::new(),
         }
+    }
+
+    fn push_sound(&mut self, sound: &'static str) {
+        self.sounds.push(sound);
+    }
+
+    /// The lump names of the sounds played since the last call, oldest
+    /// first. See [`sound`] for why only the last one is heard.
+    pub fn take_sounds(&mut self) -> Vec<&'static str> {
+        core::mem::take(&mut self.sounds)
     }
 
     /// Tell the menu whether a player-started game is running
@@ -575,6 +636,10 @@ impl GameMenu {
         let routine = message.routine;
         self.message = None;
         self.active = false;
+        // Confirming quit exits before `M_Responder` gets to this sound.
+        if (routine, key) != (Some(MessageRoutine::Quit), MenuKey::Yes) {
+            self.push_sound(CLOSE_SOUND);
+        }
         let result = match (routine, key) {
             (Some(MessageRoutine::Quit), MenuKey::Yes) => Some(MenuResult::Quit {
                 sound: message::quit_sound(self.is_doom2, self.skull_tic),
@@ -583,6 +648,10 @@ impl GameMenu {
                 Some(MenuResult::StartGame { episode, skill: 4 })
             }
             (Some(MessageRoutine::EndGame), MenuKey::Yes) => Some(MenuResult::EndGame),
+            (Some(MessageRoutine::QuickSave { slot }), MenuKey::Yes) => Some(self.do_save(slot)),
+            (Some(MessageRoutine::QuickLoad { slot }), MenuKey::Yes) => {
+                Some(MenuResult::LoadGame(slot))
+            }
             _ => None,
         };
         MessageKeyOutcome::Dismissed(result)
@@ -650,7 +719,8 @@ impl GameMenu {
         })
     }
 
-    /// Adjust the highlighted slider by `delta` (left = -1, right = +1).
+    /// Adjust the highlighted slider by `delta` (left = -1, right = +1),
+    /// with the slider sound even when it is already at its end.
     ///
     /// Returns the corresponding [`MenuResult`] when the highlighted item
     /// is a volume slider and the value actually changed; `None` otherwise.
@@ -658,12 +728,17 @@ impl GameMenu {
         if self.message.is_some() {
             return None;
         }
-        let items = self.items();
-        let item = items.get(self.cursor)?;
-        if !item.enabled {
-            return None;
+        let action = self.items().get(self.cursor)?.action;
+        if matches!(
+            action,
+            MenuAction::SfxVolume
+                | MenuAction::MusicVolume
+                | MenuAction::ScreenSize
+                | MenuAction::MouseSensitivity
+        ) {
+            self.push_sound(SLIDER_SOUND);
         }
-        match item.action {
+        match action {
             MenuAction::SfxVolume => {
                 let new = (i32::from(self.sfx_volume) + delta).clamp(0, 15) as u8;
                 if new == self.sfx_volume {
@@ -700,17 +775,88 @@ impl GameMenu {
         }
     }
 
-    /// Activate the menu and navigate to the Main page.
+    /// Activate the menu and navigate to the Main page, silently
+    /// (`M_StartControlPanel`).
     pub const fn open(&mut self) {
         self.active = true;
         self.page = MenuPage::Main;
         self.cursor = 0;
     }
 
-    /// Deactivate the menu, dropping any message box.
+    /// Deactivate the menu silently, dropping any message box or half-typed
+    /// save name (`M_ClearMenus`).
     pub fn close(&mut self) {
         self.active = false;
         self.message = None;
+        self.save_entry = None;
+    }
+
+    /// Escape (`key_menu_activate`): open the menu, or close it from any
+    /// page. A message box or a save name being typed takes Escape itself.
+    pub fn toggle(&mut self) {
+        if self.message.is_some() || self.save_entry.is_some() {
+            return;
+        }
+        if self.active {
+            self.close();
+            self.push_sound(CLOSE_SOUND);
+        } else {
+            self.open();
+            self.push_sound(OPEN_SOUND);
+        }
+    }
+
+    /// `M_SetupNextMenu`.
+    const fn go_to(&mut self, page: MenuPage) -> MenuResult {
+        self.page = page;
+        self.cursor = 0;
+        MenuResult::PageChange
+    }
+
+    /// Whether this is The Ultimate Doom, the only release with four
+    /// episodes.
+    const fn is_ultimate(&self) -> bool {
+        !self.is_doom2 && self.episodes_listed == 4
+    }
+
+    /// Where Read This! and F1 lead (`M_Init`'s version hacks): The
+    /// Ultimate Doom skips straight to the second page.
+    const fn first_help_page(&self) -> MenuPage {
+        if self.is_ultimate() {
+            MenuPage::ReadThis2
+        } else {
+            MenuPage::ReadThis1
+        }
+    }
+
+    const fn toggle_messages(&mut self) -> MenuResult {
+        self.options.show_messages = !self.options.show_messages;
+        MenuResult::MessagesToggled(self.options.show_messages)
+    }
+
+    const fn toggle_detail(&mut self) -> MenuResult {
+        self.options.low_detail = !self.options.low_detail;
+        MenuResult::DetailToggled(self.options.low_detail)
+    }
+
+    /// `M_QuitDOOM`.
+    fn ask_quit(&mut self) -> MenuResult {
+        let text = message::quit_message(self.is_doom2, self.skull_tic);
+        self.start_message(text, Some(MessageRoutine::Quit));
+        MenuResult::MessageShown
+    }
+
+    /// `M_EndGame`.
+    fn ask_end_game(&mut self) -> Option<MenuResult> {
+        if !self.usergame {
+            self.push_sound(REFUSED_SOUND);
+            return None;
+        }
+        self.start_message(
+            crate::tables::deh_string(message::END_GAME_MESSAGE),
+            Some(MessageRoutine::EndGame),
+        );
+        Some(MenuResult::MessageShown)
     }
 
     /// Whether the menu is currently active/visible.
@@ -761,37 +907,35 @@ impl GameMenu {
             MenuPage::Save => SAVE_ITEMS,
             MenuPage::Options => OPTIONS_ITEMS,
             MenuPage::Sound => SOUND_ITEMS,
+            MenuPage::ReadThis1 if !self.is_doom2 => READ_THIS_NEXT_ITEMS,
+            MenuPage::ReadThis1 | MenuPage::ReadThis2 => READ_THIS_LAST_ITEMS,
         }
     }
 
     /// Move the cursor up, wrapping, and skipping empty rows.
     pub fn move_up(&mut self) {
-        let items = self.items();
-        let len = items.len();
-        if len == 0 || !items.iter().any(|i| i.enabled) {
-            return;
-        }
-        let mut cursor = self.cursor.min(len - 1);
-        loop {
-            cursor = if cursor == 0 { len - 1 } else { cursor - 1 };
-            if items[cursor].enabled {
-                break;
-            }
-        }
-        self.cursor = cursor;
+        self.move_cursor(|cursor, len| if cursor == 0 { len - 1 } else { cursor - 1 });
     }
 
     /// Move the cursor down, wrapping, and skipping empty rows.
     pub fn move_down(&mut self) {
-        let items = self.items();
-        let len = items.len();
-        if len == 0 || !items.iter().any(|i| i.enabled) {
+        self.move_cursor(|cursor, len| (cursor + 1) % len);
+    }
+
+    /// Step the cursor until it lands on a real row, with a sound per step.
+    fn move_cursor(&mut self, next: impl Fn(usize, usize) -> usize) {
+        if self.message.is_some() || self.save_entry.is_some() {
+            return;
+        }
+        let len = self.items().len();
+        if !self.items().iter().any(|i| i.enabled) {
             return;
         }
         let mut cursor = self.cursor.min(len - 1);
         loop {
-            cursor = (cursor + 1) % len;
-            if items[cursor].enabled {
+            cursor = next(cursor, len);
+            self.push_sound(MOVE_SOUND);
+            if self.items()[cursor].enabled {
                 break;
             }
         }
@@ -801,41 +945,56 @@ impl GameMenu {
     /// Activate the currently-highlighted item.
     ///
     /// Returns `Some(MenuResult)` if the caller needs to take action
-    /// (start game, load, save, quit).  Returns `None` for no-ops or
-    /// disabled items.
+    /// (start game, load, save, quit).  Returns `None` for no-ops,
+    /// disabled items and empty Load slots.
     pub fn select(&mut self) -> Option<MenuResult> {
-        if self.message.is_some() {
+        if self.message.is_some() || self.save_entry.is_some() {
             return None;
         }
-        let items = self.items();
-        if self.cursor >= items.len() {
-            return None;
-        }
-        let item = &items[self.cursor];
+        let item = self.items().get(self.cursor)?;
         if !item.enabled {
             return None;
         }
+        let action = item.action;
+        if let MenuAction::LoadSlot(n) = action
+            && self
+                .save_names
+                .get(usize::from(n))
+                .is_none_or(Option::is_none)
+        {
+            return None;
+        }
+        // Vanilla runs the item, then plays its sound over any the item made.
+        let result = self.activate(action);
+        if !matches!(
+            action,
+            MenuAction::SfxVolume
+                | MenuAction::MusicVolume
+                | MenuAction::ScreenSize
+                | MenuAction::MouseSensitivity
+        ) {
+            self.push_sound(SELECT_SOUND);
+        }
+        result
+    }
 
-        match item.action {
-            MenuAction::GoTo(MenuPage::Save) if !self.usergame => {
-                self.start_message(crate::tables::deh_string(message::SAVE_DEAD_MESSAGE), None);
-                Some(MenuResult::MessageShown)
+    /// The highlighted item's vanilla `routine`.
+    fn activate(&mut self, action: MenuAction) -> Option<MenuResult> {
+        match action {
+            MenuAction::GoTo(MenuPage::Save) => self.open_save_page(),
+            MenuAction::GoTo(page) => Some(self.go_to(page)),
+            MenuAction::ReadThis => {
+                let page = self.first_help_page();
+                Some(self.go_to(page))
             }
-            MenuAction::GoTo(MenuPage::Save) if !self.in_level => None,
-            MenuAction::GoTo(page) => {
-                self.page = page;
-                self.cursor = 0;
-                Some(MenuResult::PageChange)
-            }
+            MenuAction::FinishReadThis => Some(self.go_to(MenuPage::Main)),
             MenuAction::SelectEpisode(ep) if ep > self.episodes_playable => {
                 self.start_message(crate::tables::deh_string(SHAREWARE_EPISODE_MESSAGE), None);
                 Some(MenuResult::MessageShown)
             }
             MenuAction::SelectEpisode(ep) => {
                 self.selected_episode = ep;
-                self.page = MenuPage::Skill;
-                self.cursor = 0;
-                Some(MenuResult::PageChange)
+                Some(self.go_to(MenuPage::Skill))
             }
             MenuAction::SelectSkill(4) => {
                 let episode = self.selected_episode;
@@ -850,68 +1009,45 @@ impl GameMenu {
                 skill: sk,
             }),
             MenuAction::LoadSlot(n) => Some(MenuResult::LoadGame(n)),
-            MenuAction::SaveSlot(n) => Some(MenuResult::SaveGame(n)),
-            MenuAction::Quit => {
-                let text = message::quit_message(self.is_doom2, self.skull_tic);
-                self.start_message(text, Some(MessageRoutine::Quit));
-                Some(MenuResult::MessageShown)
+            MenuAction::SaveSlot(n) => {
+                self.start_save_entry(n);
+                None
             }
-            MenuAction::EndGame if !self.usergame => Some(MenuResult::Refused),
-            MenuAction::EndGame => {
-                self.start_message(
-                    crate::tables::deh_string(message::END_GAME_MESSAGE),
-                    Some(MessageRoutine::EndGame),
-                );
-                Some(MenuResult::MessageShown)
-            }
+            MenuAction::Quit => Some(self.ask_quit()),
+            MenuAction::EndGame => self.ask_end_game(),
             // Enter on a slider moves it right, as in vanilla `M_Responder`.
             MenuAction::SfxVolume
             | MenuAction::MusicVolume
             | MenuAction::ScreenSize
             | MenuAction::MouseSensitivity => self.adjust(1),
-            MenuAction::ToggleMessages => {
-                self.options.show_messages = !self.options.show_messages;
-                Some(MenuResult::MessagesToggled(self.options.show_messages))
-            }
-            MenuAction::ToggleDetail => {
-                self.options.low_detail = !self.options.low_detail;
-                Some(MenuResult::DetailToggled(self.options.low_detail))
-            }
+            MenuAction::ToggleMessages => Some(self.toggle_messages()),
+            MenuAction::ToggleDetail => Some(self.toggle_detail()),
             MenuAction::Noop => None,
         }
     }
 
-    /// Navigate back to the previous page, or close the menu from Main.
+    /// Backspace (`key_menu_back`): back to the previous page. The main
+    /// menu and The Ultimate Doom's help screen have none, so there it does
+    /// nothing.
     pub fn back(&mut self) {
-        if self.message.is_some() {
+        if self.message.is_some() || self.save_entry.is_some() {
             return;
         }
-        match self.page {
-            MenuPage::Main => {
-                self.close();
-            }
-            MenuPage::Episode => {
-                self.page = MenuPage::Main;
-                self.cursor = 0;
-            }
-            MenuPage::Skill => {
-                if self.is_doom2 {
-                    // Doom 2 skips episode; back from Skill goes to Main.
-                    self.page = MenuPage::Main;
-                } else {
-                    self.page = MenuPage::Episode;
-                }
-                self.cursor = 0;
-            }
-            MenuPage::Load | MenuPage::Save | MenuPage::Options => {
-                self.page = MenuPage::Main;
-                self.cursor = 0;
-            }
-            MenuPage::Sound => {
-                self.page = MenuPage::Options;
-                self.cursor = 0;
-            }
-        }
+        let previous = match self.page {
+            MenuPage::Main => return,
+            MenuPage::ReadThis2 if self.is_ultimate() => return,
+            MenuPage::Skill if !self.is_doom2 => MenuPage::Episode,
+            MenuPage::Sound => MenuPage::Options,
+            MenuPage::ReadThis2 => MenuPage::ReadThis1,
+            MenuPage::Episode
+            | MenuPage::Skill
+            | MenuPage::Load
+            | MenuPage::Save
+            | MenuPage::Options
+            | MenuPage::ReadThis1 => MenuPage::Main,
+        };
+        self.go_to(previous);
+        self.push_sound(OPEN_SOUND);
     }
 
     /// Advance the skull cursor animation by one tic.
@@ -1106,10 +1242,10 @@ mod tests {
     // =======================================================================
 
     #[test]
-    fn main_page_has_5_items() {
+    fn main_page_has_6_items() {
         let mut menu = GameMenu::new(GameVersion::Doom1);
         menu.open();
-        assert_eq!(menu.items().len(), 5);
+        assert_eq!(menu.items().len(), 6);
     }
 
     #[test]
@@ -1250,11 +1386,12 @@ mod tests {
     // =======================================================================
 
     #[test]
-    fn back_from_main_closes_menu() {
+    fn back_from_main_does_nothing() {
         let mut menu = GameMenu::new(GameVersion::Doom1);
         menu.open();
         menu.back();
-        assert!(!menu.is_active());
+        assert!(menu.is_active());
+        assert_eq!(menu.page(), MenuPage::Main);
     }
 
     #[test]
@@ -1399,6 +1536,8 @@ mod tests {
         menu.select(); // -> Load
         menu.move_down();
         menu.move_down(); // slot 3 (index 2)
+        assert_eq!(menu.select(), None, "empty slot");
+        menu.set_save_names([const { Some(String::new()) }; SAVE_SLOTS]);
         let result = menu.select();
         assert_eq!(result, Some(MenuResult::LoadGame(2)));
     }
@@ -1411,7 +1550,9 @@ mod tests {
         menu.cursor = 3; // "Save Game"
         menu.select(); // -> Save
         menu.move_down(); // slot 2 (index 1)
-        let result = menu.select();
+        assert_eq!(menu.select(), None, "asks for a name first");
+        menu.save_name_key(SaveNameKey::Char('a'), 0);
+        let result = menu.save_name_key(SaveNameKey::Enter, 0);
         assert_eq!(result, Some(MenuResult::SaveGame(1)));
     }
 
@@ -1419,7 +1560,7 @@ mod tests {
     fn select_quit_returns_quit() {
         let mut menu = GameMenu::new(GameVersion::Doom1);
         menu.open();
-        menu.cursor = 4; // "Quit Game"
+        menu.cursor = 5; // "Quit Game"
         let result = menu.select();
         assert_eq!(result, Some(MenuResult::MessageShown));
         assert!(menu.message_needs_input());
@@ -1571,7 +1712,8 @@ mod tests {
         assert_eq!(items[1].label, "Options");
         assert_eq!(items[2].label, "Load Game");
         assert_eq!(items[3].label, "Save Game");
-        assert_eq!(items[4].label, "Quit Game");
+        assert_eq!(items[4].label, "Read This!");
+        assert_eq!(items[5].label, "Quit Game");
     }
 
     #[test]
@@ -1640,6 +1782,7 @@ mod tests {
         for slot in 0..6u8 {
             let mut menu = GameMenu::new(GameVersion::Doom1);
             menu.open();
+            menu.set_save_names([const { Some(String::new()) }; SAVE_SLOTS]);
             menu.cursor = 2; // "Load Game"
             menu.select(); // -> Load
             menu.cursor = slot as usize;
@@ -1657,7 +1800,9 @@ mod tests {
             menu.cursor = 3; // "Save Game"
             menu.select(); // -> Save
             menu.cursor = slot as usize;
-            let result = menu.select();
+            menu.select();
+            menu.save_name_key(SaveNameKey::Char('a'), 0);
+            let result = menu.save_name_key(SaveNameKey::Enter, 0);
             assert_eq!(result, Some(MenuResult::SaveGame(slot)));
         }
     }

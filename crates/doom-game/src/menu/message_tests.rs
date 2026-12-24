@@ -134,7 +134,7 @@ fn end_game_is_refused_without_a_game() {
     menu.select();
     assert_eq!(menu.items()[0].label, "End Game");
     menu.cursor = 0;
-    assert_eq!(menu.select(), Some(MenuResult::Refused));
+    assert_eq!(menu.select(), None);
     assert_eq!(menu.message(), None);
 }
 

@@ -2,9 +2,9 @@
 //! `d_englsh.h` / `dstrings.c`).
 //!
 //! A message box replaces the menu on screen until the player answers it.
-//! Boxes that ask a question (quit, Nightmare, end game) only take `y`,
-//! `n`, space or Escape; the rest go away on any key. Either way the menu
-//! closes afterwards, as in vanilla `M_Responder`.
+//! Boxes that ask a question (quit, Nightmare, end game, quicksave and
+//! quickload) only take `y`, `n`, space or Escape; the rest go away on any
+//! key. Either way the menu closes afterwards, as in vanilla `M_Responder`.
 
 use crate::prelude::*;
 
@@ -62,12 +62,6 @@ pub const QUIT_SOUNDS_DOOM2: [&str; 8] = [
 /// `I_WaitVBL(105)` sleeps 105/70 of a second.
 pub const QUIT_DELAY_TICS: u32 = 53;
 
-/// Sound played whenever a message box is dismissed (`sfx_swtchx`).
-pub const MESSAGE_DISMISS_SOUND: &str = "DSSWTCHX";
-
-/// Sound played when End Game is picked without a game (`sfx_oof`).
-pub const REFUSED_SOUND: &str = "DSOOF";
-
 /// `M_QuitDOOM`: the quit message for this tic, with the `DOSY` line.
 /// Vanilla runs both the message and the `"%s\n\n" DOSY` format through
 /// `DEH_String`, so a `DeHackEd` `Text` patch can replace either.
@@ -109,6 +103,16 @@ pub enum MessageRoutine {
     },
     /// `M_EndGameResponse`: back to the title screen.
     EndGame,
+    /// `M_QuickSaveResponse`: overwrite the quicksave slot.
+    QuickSave {
+        /// The quicksave slot (0-5).
+        slot: u8,
+    },
+    /// `M_QuickLoadResponse`: load the quicksave slot.
+    QuickLoad {
+        /// The quicksave slot (0-5).
+        slot: u8,
+    },
 }
 
 /// A message box on screen.

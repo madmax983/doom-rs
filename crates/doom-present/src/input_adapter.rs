@@ -9,7 +9,7 @@
 //!   use, `Shift` = run/strafe (via modifier sync), `Esc` = menu, weapon number
 //!   keys `1`-`7`.
 //! * Edge-triggered menu navigation: `Up`/`Down`/`Enter`.
-//! * `Tab` automap, `F5`/`F9` quick save/load, `.` wait, and console characters.
+//! * `Tab` automap, function keys (menu hotkeys), `.` wait, and console characters.
 //!
 //! The core [`winit_key_to_crossterm`] mapping is a pure function so it can be
 //! unit-tested without opening a window.
@@ -67,16 +67,14 @@ const fn named_key_to_crossterm(named: NamedKey) -> Option<KeyCode> {
 /// `KeyEventKind::Press` arm: edge-triggered signals first, then the held-key
 /// insertion via `key_down`.
 ///
-/// (`F2` renderer cycling and `q` quit are host-level terminal concerns and are
+/// (`F12` renderer cycling and `q` quit are host-level terminal concerns and are
 /// intentionally handled by the caller, not here.)
 pub fn apply_press(input: &mut doom_tui::InputState, code: KeyCode) {
     if code == KeyCode::Esc {
         input.push_escape();
     }
-    if code == KeyCode::F(5) {
-        input.push_f5();
-    } else if code == KeyCode::F(9) {
-        input.push_f9();
+    if let KeyCode::F(number) = code {
+        input.push_function_key(number);
     } else if code == KeyCode::Tab {
         input.push_tab();
     }
@@ -190,6 +188,15 @@ mod tests {
         assert_eq!(winit_key_to_crossterm(&Key::Named(NamedKey::Control)), None);
         assert_eq!(winit_key_to_crossterm(&Key::Named(NamedKey::Shift)), None);
         assert_eq!(winit_key_to_crossterm(&Key::Named(NamedKey::Alt)), None);
+    }
+
+    #[test]
+    fn function_key_press_reaches_the_tic_once() {
+        let mut input = doom_tui::InputState::new();
+        let f6 = winit_key_to_crossterm(&Key::Named(NamedKey::F6)).unwrap();
+        apply_press(&mut input, f6);
+        assert_eq!(input.to_tic_input().function_key, Some(6));
+        assert_eq!(input.to_tic_input().function_key, None);
     }
 
     #[test]

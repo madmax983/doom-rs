@@ -10,21 +10,21 @@ use doom_tui::{DoomApp, TicInput};
 use crate::tests::make_doom_game;
 use crate::{DoomGame, menu_message_key};
 
-fn key(ch: char) -> TicInput {
+pub fn key(ch: char) -> TicInput {
     TicInput {
         console_char: Some(ch),
         ..TicInput::default()
     }
 }
 
-fn escape() -> TicInput {
+pub fn escape() -> TicInput {
     TicInput {
         escape_pressed: true,
         ..TicInput::default()
     }
 }
 
-fn enter() -> TicInput {
+pub fn enter() -> TicInput {
     TicInput {
         menu_select: true,
         console_char: Some('\n'),
@@ -45,7 +45,7 @@ fn pick_main_item(game: &mut DoomGame, index: usize) {
 #[test]
 fn quit_asks_ignores_other_keys_then_exits_after_the_delay() {
     let mut game = make_doom_game();
-    pick_main_item(&mut game, 4);
+    pick_main_item(&mut game, 5);
     let text = game.menu.message().map(str::to_string).expect("quit box");
     assert!(text.ends_with("(press y to quit to dos.)"));
 
@@ -68,7 +68,7 @@ fn quit_asks_ignores_other_keys_then_exits_after_the_delay() {
 fn escape_or_n_backs_out_of_quit() {
     for answer in [escape(), key('n')] {
         let mut game = make_doom_game();
-        pick_main_item(&mut game, 4);
+        pick_main_item(&mut game, 5);
         game.tick(answer);
         assert!(game.menu.message().is_none());
         assert!(!game.menu.is_active(), "vanilla clears the menu");

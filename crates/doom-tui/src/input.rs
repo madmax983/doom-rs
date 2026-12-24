@@ -51,10 +51,9 @@ pub struct TicInput {
     /// Raw character keypress for console/cheat input (`None` if no printable
     /// key was pressed this tic, or if multiple keys arrived — first wins).
     pub console_char: Option<char>,
-    /// F5 was pressed this tic — quick save.
-    pub f5_save: bool,
-    /// F9 was pressed this tic — quick load.
-    pub f9_load: bool,
+    /// Function key pressed this tic (1 for F1), for the vanilla menu
+    /// hotkeys. First wins if several arrived.
+    pub function_key: Option<u8>,
     /// Tab was pressed this tic — toggle automap.
     pub tab_pressed: bool,
     /// Escape was pressed this tic — edge-triggered (open/close menu, etc.).
@@ -82,10 +81,8 @@ pub struct InputState {
     /// Pending raw character press to forward to the console/cheat system.
     /// Set by `push_console_char`; consumed (and cleared) by `to_tic_input`.
     pending_console_char: Option<char>,
-    /// F5 was pressed since the last tic — quick save trigger.
-    pending_f5: bool,
-    /// F9 was pressed since the last tic — quick load trigger.
-    pending_f9: bool,
+    /// Function key pressed since the last tic (1 for F1).
+    pending_function_key: Option<u8>,
     /// Tab was pressed since the last tic — automap toggle trigger.
     pending_tab: bool,
     /// Escape was pressed since the last tic — menu/console edge trigger.
@@ -193,14 +190,11 @@ impl InputState {
         }
     }
 
-    /// Signal that F5 (quick save) was pressed.
-    pub const fn push_f5(&mut self) {
-        self.pending_f5 = true;
-    }
-
-    /// Signal that F9 (quick load) was pressed.
-    pub const fn push_f9(&mut self) {
-        self.pending_f9 = true;
+    /// Signal that function key `number` (1 for F1) was pressed.
+    pub const fn push_function_key(&mut self, number: u8) {
+        if self.pending_function_key.is_none() {
+            self.pending_function_key = Some(number);
+        }
     }
 
     /// Signal that Tab (automap toggle) was pressed.
@@ -320,8 +314,7 @@ impl InputState {
         }
 
         // Consume pending F-key presses (cleared each tic).
-        t.f5_save = std::mem::take(&mut self.pending_f5);
-        t.f9_load = std::mem::take(&mut self.pending_f9);
+        t.function_key = self.pending_function_key.take();
 
         // Consume pending Tab press (cleared each tic).
         t.tab_pressed = std::mem::take(&mut self.pending_tab);
@@ -346,8 +339,7 @@ impl InputState {
         self.shift_held = false;
         self.control_held = false;
         self.pending_console_char = None;
-        self.pending_f5 = false;
-        self.pending_f9 = false;
+        self.pending_function_key = None;
         self.pending_tab = false;
         self.pending_escape = false;
         self.pending_menu_up = false;
@@ -506,24 +498,22 @@ mod tests {
     fn edge_triggered_ui_actions_exhaustively() {
         let mut s = InputState::new();
 
-        s.push_f5();
-        s.push_f9();
+        s.push_function_key(6);
+        s.push_function_key(9);
         s.push_escape();
         s.push_menu_up();
         s.push_menu_down();
         s.push_menu_select();
 
         let t = s.to_tic_input();
-        assert!(t.f5_save);
-        assert!(t.f9_load);
+        assert_eq!(t.function_key, Some(6), "first wins");
         assert!(t.escape_pressed);
         assert!(t.menu_up);
         assert!(t.menu_down);
         assert!(t.menu_select);
 
         let t2 = s.to_tic_input();
-        assert!(!t2.f5_save);
-        assert!(!t2.f9_load);
+        assert_eq!(t2.function_key, None);
         assert!(!t2.escape_pressed);
         assert!(!t2.menu_up);
         assert!(!t2.menu_down);
@@ -579,13 +569,13 @@ mod tests {
         let mut s = InputState::new();
         s.key_down(KeyCode::Char('w'));
         s.key_down(KeyCode::Modifier(ModifierKeyCode::LeftShift));
-        s.push_f5();
+        s.push_function_key(5);
         s.push_escape();
 
         s.clear();
         let t = s.to_tic_input();
         assert_eq!(t.forward_move, 0);
-        assert!(!t.f5_save);
+        assert_eq!(t.function_key, None);
         assert!(!t.escape_pressed);
 
         s.key_down(KeyCode::Char('a'));

@@ -141,6 +141,7 @@ pub enum LevelError {
 /// let level = Level::from_wad(&wad, "E1M1").unwrap();
 /// assert_eq!(level.name, "E1M1");
 /// ```
+#[derive(Clone, Debug)]
 pub struct Level {
     /// Map name (e.g. "E1M1").
     pub name: String,

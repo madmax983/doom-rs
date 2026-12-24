@@ -32,7 +32,7 @@ pub fn message_height(font: &WadFont, text: &str) -> i32 {
 
 /// `M_WriteText` for one line: upper-cased glyphs, unknown characters
 /// advance four pixels, and drawing stops at the right edge.
-fn write_line(fb: &mut Framebuffer, font: &WadFont, mut cx: i32, cy: i32, line: &str) {
+pub(crate) fn write_line(fb: &mut Framebuffer, font: &WadFont, mut cx: i32, cy: i32, line: &str) {
     for c in line.bytes() {
         let Some(glyph) = font.glyph_patch(c.to_ascii_uppercase()) else {
             cx += MISSING_GLYPH_ADVANCE;

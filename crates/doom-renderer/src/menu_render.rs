@@ -14,6 +14,10 @@ use doom_game::menu::{GameMenu, MenuAction, MenuPage, TitlePhase, TitleScreen};
 use doom_types::limits::{FB_SIZE, FB_WIDTH};
 use doom_wad::WadStack;
 
+use crate::finale::hu_text_width;
+use crate::menu_message::write_line;
+use crate::wad_font::WadFont;
+
 // ---------------------------------------------------------------------------
 // Color constants
 // ---------------------------------------------------------------------------
@@ -63,6 +67,7 @@ pub fn draw_menu(fb: &mut Framebuffer, menu: &GameMenu, font: &BitmapFont) {
         MenuPage::Save => "SAVE GAME",
         MenuPage::Options => "OPTIONS",
         MenuPage::Sound => "SOUND VOLUME",
+        MenuPage::ReadThis1 | MenuPage::ReadThis2 => "READ THIS!",
     };
     font.draw_string_centered(fb, 20, title, menu_colors::MENU_TEXT);
 
@@ -263,9 +268,40 @@ const MAIN_LAYOUT: MenuLayout = MenuLayout {
     title_x: 94,
     title_y: 2,
     items_x: 97,
-    item_patches: &["M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_QUITG"],
-    item_ys: &[64, 80, 96, 112, 128],
+    item_patches: &[
+        "M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_RDTHIS", "M_QUITG",
+    ],
+    item_ys: &[64, 80, 96, 112, 128, 144],
 };
+
+/// Doom II has no Read This! and starts 8 pixels lower (`M_Init`).
+const MAIN_LAYOUT_DOOM2: MenuLayout = MenuLayout {
+    title_patch: "M_DOOM",
+    title_x: 94,
+    title_y: 2,
+    items_x: 97,
+    item_patches: &["M_NGAME", "M_OPTION", "M_LOADG", "M_SAVEG", "M_QUITG"],
+    item_ys: &[72, 88, 104, 120, 136],
+};
+
+/// A help screen: a full-screen picture and one item with no patch, so only
+/// the skull shows.
+const fn help_layout(picture: &'static str, x: i32, ys: &'static [i32]) -> MenuLayout {
+    MenuLayout {
+        title_patch: picture,
+        title_x: 0,
+        title_y: 0,
+        items_x: x,
+        item_patches: &[],
+        item_ys: ys,
+    }
+}
+
+/// `ReadDef1` and `ReadDef2`. Vanilla shows `HELP2` first, then `HELP1`.
+const READ_THIS_1_LAYOUT: MenuLayout = help_layout("HELP2", 280, &[185]);
+const READ_THIS_2_LAYOUT: MenuLayout = help_layout("HELP1", 330, &[175]);
+/// `ReadDef1` as `M_Init` rewrites it for Doom II.
+const READ_THIS_DOOM2_LAYOUT: MenuLayout = help_layout("HELP", 330, &[165]);
 
 const EPISODE_LAYOUT: MenuLayout = MenuLayout {
     title_patch: "M_EPISOD",
@@ -314,7 +350,7 @@ const LOAD_LAYOUT: MenuLayout = MenuLayout {
     title_y: 28,
     items_x: 80,
     item_patches: &[],
-    item_ys: &[34, 50, 66, 82, 98, 114],
+    item_ys: &[54, 70, 86, 102, 118, 134],
 };
 
 const SAVE_LAYOUT: MenuLayout = MenuLayout {
@@ -323,11 +359,15 @@ const SAVE_LAYOUT: MenuLayout = MenuLayout {
     title_y: 28,
     items_x: 80,
     item_patches: &[],
-    item_ys: &[34, 50, 66, 82, 98, 114],
+    item_ys: &[54, 70, 86, 102, 118, 134],
 };
 
-const fn page_layout(page: MenuPage) -> &'static MenuLayout {
+const fn page_layout(page: MenuPage, doom2: bool) -> &'static MenuLayout {
     match page {
+        MenuPage::Main if doom2 => &MAIN_LAYOUT_DOOM2,
+        MenuPage::ReadThis1 if doom2 => &READ_THIS_DOOM2_LAYOUT,
+        MenuPage::ReadThis1 => &READ_THIS_1_LAYOUT,
+        MenuPage::ReadThis2 => &READ_THIS_2_LAYOUT,
         MenuPage::Main => &MAIN_LAYOUT,
         MenuPage::Episode => &EPISODE_LAYOUT,
         MenuPage::Skill => &SKILL_LAYOUT,
@@ -335,6 +375,49 @@ const fn page_layout(page: MenuPage) -> &'static MenuLayout {
         MenuPage::Sound => &SOUND_LAYOUT,
         MenuPage::Load => &LOAD_LAYOUT,
         MenuPage::Save => &SAVE_LAYOUT,
+    }
+}
+
+/// `M_DrawSaveLoadBorder`: the box around a save name.
+fn draw_save_border(fb: &mut Framebuffer, cache: &mut PatchCache, wad: &WadStack, x: i32, y: i32) {
+    /// Middle pieces, 8 pixels each.
+    const PIECES: i32 = 24;
+    let mut draw = |name: &str, x: i32| {
+        if let Some(patch) = cache.get(name, wad) {
+            fb.draw_patch_vanilla(x, y + 7, patch);
+        }
+    };
+    draw("M_LSLEFT", x - 8);
+    for i in 0..PIECES {
+        draw("M_LSCNTR", x + i * 8);
+    }
+    draw("M_LSRGHT", x + PIECES * 8);
+}
+
+/// `M_DrawLoad` / `M_DrawSave`: the slot names in the HU font, with a `_`
+/// after the one being typed. `font` stands in when the WAD has no HU font.
+fn draw_save_names(
+    fb: &mut Framebuffer,
+    menu: &GameMenu,
+    layout: &MenuLayout,
+    hu_font: Option<&WadFont>,
+    font: &BitmapFont,
+) {
+    for (slot, &y) in layout.item_ys.iter().enumerate() {
+        let mut name = menu.save_name(slot).to_string();
+        let naming = menu.naming_slot().map(usize::from) == Some(slot);
+        let Some(hu_font) = hu_font else {
+            if naming {
+                name.push('_');
+            }
+            font.draw_string(fb, layout.items_x, y, &name, menu_colors::MENU_TEXT);
+            continue;
+        };
+        write_line(fb, hu_font, layout.items_x, y, &name);
+        if naming {
+            let x = layout.items_x + hu_text_width(hu_font, &name);
+            write_line(fb, hu_font, x, y, "_");
+        }
     }
 }
 
@@ -347,6 +430,7 @@ pub fn draw_menu_wad(
     menu: &GameMenu,
     cache: &mut PatchCache,
     wad: &WadStack,
+    hu_font: Option<&WadFont>,
     font: &BitmapFont,
 ) {
     // A message box replaces the menu (drawn by `draw_menu_message`).
@@ -357,7 +441,7 @@ pub fn draw_menu_wad(
     // Vanilla Doom's M_Drawer does NOT darken the background — patches
     // are drawn directly on top of whatever is on screen.
 
-    let layout = page_layout(menu.page());
+    let layout = page_layout(menu.page(), menu.is_doom2());
 
     // Title patch.
     if let Some(patch) = cache.get(layout.title_patch, wad) {
@@ -370,19 +454,10 @@ pub fn draw_menu_wad(
     // Item patches (Load/Save use text slots instead).
     match menu.page() {
         MenuPage::Load | MenuPage::Save => {
-            // Draw save slot borders + text labels using bitmap font.
-            for (i, item) in items.iter().enumerate() {
-                if let Some(&y) = layout.item_ys.get(i) {
-                    let color = if i == menu.cursor() {
-                        menu_colors::MENU_HIGHLIGHT
-                    } else {
-                        menu_colors::MENU_TEXT
-                    };
-                    // Slot border (small rectangle).
-                    fb.fill_rect(layout.items_x as usize, y as usize, 160, 8, 0);
-                    font.draw_string(fb, layout.items_x, y, item.label, color);
-                }
+            for &y in layout.item_ys {
+                draw_save_border(fb, cache, wad, layout.items_x, y);
             }
+            draw_save_names(fb, menu, layout, hu_font, font);
         }
         _ => {
             for (i, _item) in items.iter().enumerate() {
@@ -970,5 +1045,102 @@ mod tests {
             Some(menu_colors::MENU_TEXT),
             "'O' of OPTIONS should be visible"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // draw_menu_wad: save slots and help screens
+    // -----------------------------------------------------------------------
+
+    use crate::finale::tests::{iwad, patch};
+    use doom_game::menu::{GameVersion, MenuHotkey, SAVE_SLOTS, SaveNameKey};
+
+    fn draw(menu: &GameMenu, lumps: &[(&str, Vec<u8>)]) -> Framebuffer {
+        let wad = iwad(lumps);
+        let mut cache = PatchCache::new();
+        let hu_font = WadFont::load(&mut cache, &wad);
+        let mut fb = Framebuffer::new();
+        draw_menu_wad(
+            &mut fb,
+            menu,
+            &mut cache,
+            &wad,
+            Some(&hu_font),
+            &make_font(),
+        );
+        fb
+    }
+
+    #[test]
+    fn save_page_draws_borders_names_and_the_typing_cursor() {
+        let lumps = [
+            ("M_LSLEFT", patch(8, 1, 10, 0, 0)),
+            ("M_LSCNTR", patch(8, 1, 11, 0, 0)),
+            ("M_LSRGHT", patch(8, 1, 12, 0, 0)),
+            ("STCFN065", patch(6, 5, 1, 0, 0)),
+            ("STCFN095", patch(6, 5, 2, 0, 0)),
+        ];
+        let mut menu = GameMenu::new(GameVersion::Doom1);
+        menu.set_game_status(true, true);
+        menu.hotkey(MenuHotkey::Save);
+        let mut names = [const { None }; SAVE_SLOTS];
+        names[1] = Some("A".to_string());
+        menu.set_save_names(names);
+        let fb = draw(&menu, &lumps);
+        // Slot 0 is at y = 54, its border 7 lower.
+        assert_eq!(fb.get_pixel(72, 61), Some(10));
+        assert_eq!(fb.get_pixel(80, 61), Some(11));
+        assert_eq!(fb.get_pixel(80 + 24 * 8 - 1, 61), Some(11));
+        assert_eq!(fb.get_pixel(80 + 24 * 8, 61), Some(12));
+        assert_eq!(fb.get_pixel(80, 70), Some(1), "slot 1's name");
+        assert_eq!(fb.get_pixel(86, 70), Some(0), "no cursor yet");
+
+        menu.move_down();
+        menu.select();
+        menu.save_name_key(SaveNameKey::Char('a'), 0);
+        let fb = draw(&menu, &lumps);
+        assert_eq!(fb.get_pixel(86, 70), Some(1));
+        assert_eq!(fb.get_pixel(92, 70), Some(2), "'_' after the name");
+    }
+
+    #[test]
+    fn help_pages_show_each_release_its_own_picture() {
+        let lumps = [
+            ("HELP", patch(4, 4, 30, 0, 0)),
+            ("HELP1", patch(4, 4, 31, 0, 0)),
+            ("HELP2", patch(4, 4, 32, 0, 0)),
+            ("M_SKULL1", patch(2, 2, 40, 0, 0)),
+        ];
+        let mut doom1 = GameMenu::new(GameVersion::Doom1);
+        doom1.hotkey(MenuHotkey::Help);
+        let fb = draw(&doom1, &lumps);
+        assert_eq!(fb.get_pixel(0, 0), Some(32));
+        assert_eq!(fb.get_pixel(280 - 32, 185 - 5), Some(40), "skull");
+        doom1.select();
+        let fb = draw(&doom1, &lumps);
+        assert_eq!(fb.get_pixel(0, 0), Some(31));
+        assert_eq!(fb.get_pixel(330 - 32, 175 - 5), Some(40));
+
+        let mut doom2 = GameMenu::new(GameVersion::Doom2);
+        doom2.hotkey(MenuHotkey::Help);
+        let fb = draw(&doom2, &lumps);
+        assert_eq!(fb.get_pixel(0, 0), Some(30));
+        assert_eq!(fb.get_pixel(330 - 32, 165 - 5), Some(40));
+    }
+
+    #[test]
+    fn main_menu_has_read_this_only_in_doom1() {
+        let lumps = [
+            ("M_RDTHIS", patch(4, 4, 20, 0, 0)),
+            ("M_QUITG", patch(4, 4, 21, 0, 0)),
+        ];
+        let mut menu = GameMenu::new(GameVersion::Doom1);
+        menu.open();
+        let fb = draw(&menu, &lumps);
+        assert_eq!(fb.get_pixel(97, 128), Some(20));
+        assert_eq!(fb.get_pixel(97, 144), Some(21));
+        let mut menu = GameMenu::new(GameVersion::Doom2);
+        menu.open();
+        let fb = draw(&menu, &lumps);
+        assert_eq!(fb.get_pixel(97, 136), Some(21));
     }
 }

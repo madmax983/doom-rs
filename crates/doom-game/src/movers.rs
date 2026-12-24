@@ -368,7 +368,7 @@ pub enum LightThinkerKind {
 /// (a port of `T_LightFlash` / `T_StrobeFlash` / `T_FireFlicker` / `T_Glow`).
 /// Field layout follows the vanilla `lightflash_t` / `strobe_t` / `glow_t`
 /// structs closely enough to reproduce the exact `P_Random` consumption.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectorLightEffect {
     /// Index into `level.sectors`.
     pub sector_index: usize,
