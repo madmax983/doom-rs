@@ -520,8 +520,8 @@ fn vile_check(
         t.momy = Fixed16_16::ZERO;
         t.height = Fixed16_16::from_raw(t.height.raw() << 2);
     }
-    let check = level
-        .is_none_or(|lv| crate::movement::p_check_position(&gs.mobjslab, thing, x, y, lv, false));
+    let check =
+        level.is_none_or(|lv| crate::movement::p_check_position(&gs.mobjslab, thing, x, y, lv));
     if let Some(t) = gs.mobjslab.get_mut(thing) {
         t.height = Fixed16_16::from_raw(t.height.raw() >> 2);
     }

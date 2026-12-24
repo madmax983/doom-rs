@@ -174,6 +174,13 @@ pub struct PlayerState {
     /// command with no movement. Transient: not saved, as every tic stores a
     /// fresh one before it is read.
     pub cmd: doom_types::TicCmd,
+    /// Vanilla `onground` (`p_user.c`): were the player's feet on its floor
+    /// (`mo->z <= mo->floorz`) when `P_MovePlayer` or `P_DeathThink` last
+    /// ran? A teleport's `reactiontime` skips `P_MovePlayer`, so for those
+    /// tics `P_CalcHeight` still reads the value from before the teleport.
+    /// Transient: a game loaded during the freeze sees `false`, the initial
+    /// value of vanilla's unsaved global, until `P_MovePlayer` next runs.
+    pub onground: bool,
 
     // --- Power-ups: remaining tics (0 = not active) ---
     /// Active duration remaining for each power-up type (e.g. Invulnerability, Invisibility).
@@ -253,6 +260,7 @@ impl PlayerState {
             extra_light: 0,
             use_down: false,
             cmd: doom_types::TicCmd::default(),
+            onground: false,
             powers: [0; NUM_POWERS],
             god_mode: false,
             noclip: false,

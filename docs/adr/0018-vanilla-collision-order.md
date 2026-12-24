@@ -113,6 +113,8 @@ sector 2 destination, as in vanilla.
 
 ## Known divergences
 
+The second and third were fixed in ADR 0021.
+
 - Sector movers still run after the actor pass, not at their own place in
   the thinker list. Only their spawns were moved.
 - Vanilla's `onground` is a global that keeps its last value while

@@ -120,6 +120,15 @@ one known difference (the telefragged zombieman's death animation timing).
 The shareware IWAD is the Debian/Ubuntu `doom-wad-shareware` package:
 `apt-get download doom-wad-shareware` and `dpkg-deb -x` it.
 
+### Movement edge-case map (`edge_map.py`)
+
+`python3 -I edge_map.py ../../test-wads/doom1.wad /tmp/edge` (needs `zdbsp`)
+writes `edge.wad` and `edge.lmp` the same way: a teleport taken in mid-air with
+a squatted view, a step and a low ceiling met at once, and an imp above stairs
+too steep for it. Run both engines as for the teleporter map. Every log and
+actor row matches; compare frames too (`CHOCO_SHOT_DIR`, `--capture-dir`), as
+the frozen view shows only there. See ADR 0021.
+
 ## Diffing
 
 `diff_csv.py <choco.csv> <doomrs.csv>` — first significant divergence (ignores
@@ -217,6 +226,7 @@ for the rest of the level: compare the `snd` lines of `CHOCO_FACE` first.
 - `build.sh`, `run.sh` — reproduction scripts.
 - `crusher_map.py` — crusher test map + demo builder (ADR 0013).
 - `teleport_map.py` — teleporter test map + demo builder (ADR 0016).
+- `edge_map.py` — movement edge-case test map + demo builder (ADR 0021).
 - `render_diff.sh`, `cmp_frames.py` — the renderer frame comparison.
 - `diff_csv.py`, `perfield.py` — analysis.
 - `README.md` — this file.

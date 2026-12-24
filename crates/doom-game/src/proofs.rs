@@ -1081,6 +1081,165 @@ proof fn lemma_teleport_freeze(n: nat)
     }
 }
 
+/// `player_t` as the view sees it around a teleport: `onground` and the
+/// remaining `reactiontime`.
+pub struct GroundState {
+    pub onground: bool,
+    pub reactiontime: nat,
+}
+
+/// Models `tic::tick_player`'s use of `onground` for one tic, where `feet`
+/// is this tic's `mo->z <= mo->floorz`: `P_MovePlayer` stores it unless
+/// `reactiontime` skips the call.
+pub open spec fn ground_step(s: GroundState, feet: bool) -> GroundState {
+    if s.reactiontime == 0 {
+        GroundState { onground: feet, reactiontime: 0 }
+    } else {
+        GroundState { onground: s.onground, reactiontime: (s.reactiontime - 1) as nat }
+    }
+}
+
+/// `ground_step` over a run of tics.
+pub open spec fn ground_run(s: GroundState, feet: Seq<bool>) -> GroundState
+    decreases feet.len(),
+{
+    if feet.len() == 0 {
+        s
+    } else {
+        ground_step(ground_run(s, feet.drop_last()), feet.last())
+    }
+}
+
+/// While frozen, `onground` keeps its value from before the teleport,
+/// wherever the feet are; the first tic after the freeze reads them again.
+proof fn lemma_onground_is_stale_while_frozen(s: GroundState, feet: Seq<bool>)
+    ensures
+        feet.len() <= s.reactiontime ==> ground_run(s, feet) == (GroundState {
+            onground: s.onground,
+            reactiontime: (s.reactiontime - feet.len()) as nat,
+        }),
+        feet.len() == s.reactiontime + 1 ==> ground_run(s, feet).onground == feet.last(),
+    decreases feet.len(),
+{
+    if feet.len() > 0 {
+        lemma_onground_is_stale_while_frozen(s, feet.drop_last());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// P_CheckPosition's combined opening (movement::check_position)
+// ---------------------------------------------------------------------------
+
+/// `tmfloorz`, `tmceilingz` and `tmdropoffz`; also one line's `P_LineOpening`
+/// (`openbottom`, `opentop`, `lowfloor`).
+pub struct Opening {
+    pub floorz: int,
+    pub ceilingz: int,
+    pub dropoffz: int,
+}
+
+pub open spec fn min_int(a: int, b: int) -> int { if a < b { a } else { b } }
+
+pub open spec fn max_int(a: int, b: int) -> int { if a > b { a } else { b } }
+
+/// `PIT_CheckLine`'s three comparisons for one two-sided line.
+pub open spec fn narrow(tm: Opening, line: Opening) -> Opening {
+    Opening {
+        floorz: max_int(tm.floorz, line.floorz),
+        ceilingz: min_int(tm.ceilingz, line.ceilingz),
+        dropoffz: min_int(tm.dropoffz, line.dropoffz),
+    }
+}
+
+/// The line pass over `lines`, from the sector under the centre.
+pub open spec fn combined(centre: Opening, lines: Seq<Opening>) -> Opening
+    decreases lines.len(),
+{
+    if lines.len() == 0 {
+        centre
+    } else {
+        narrow(combined(centre, lines.drop_last()), lines.last())
+    }
+}
+
+/// Models `CheckedPosition::admits` for a walker (none of `MF_NOCLIP`,
+/// `MF_TELEPORT`, `MF_DROPOFF`, `MF_FLOAT`) with its feet at `z`.
+pub open spec fn admits(tm: Opening, z: int, height: int) -> bool {
+    &&& tm.ceilingz - tm.floorz >= height
+    &&& tm.ceilingz - z >= height
+    &&& tm.floorz - z <= 24
+    &&& tm.floorz - tm.dropoffz <= 24
+}
+
+/// The combined opening lies within the centre's sector and every line's
+/// opening.
+proof fn lemma_combined_within_each(centre: Opening, lines: Seq<Opening>)
+    ensures
+        combined(centre, lines).floorz >= centre.floorz,
+        combined(centre, lines).ceilingz <= centre.ceilingz,
+        combined(centre, lines).dropoffz <= centre.dropoffz,
+        forall|i: int| 0 <= i < lines.len() ==> {
+            &&& combined(centre, lines).floorz >= (#[trigger] lines[i]).floorz
+            &&& combined(centre, lines).ceilingz <= lines[i].ceilingz
+            &&& combined(centre, lines).dropoffz <= lines[i].dropoffz
+        },
+    decreases lines.len(),
+{
+    if lines.len() > 0 {
+        let init = lines.drop_last();
+        lemma_combined_within_each(centre, init);
+        assert forall|i: int| 0 <= i < lines.len() implies {
+            &&& combined(centre, lines).floorz >= (#[trigger] lines[i]).floorz
+            &&& combined(centre, lines).ceilingz <= lines[i].ceilingz
+            &&& combined(centre, lines).dropoffz <= lines[i].dropoffz
+        } by {
+            if i < init.len() {
+                assert(init[i] == lines[i]);
+            }
+        }
+    }
+}
+
+/// Checking the combined opening is at least as strict as checking each line
+/// alone: a move it admits passes every line's own test.
+proof fn lemma_admitted_passes_each_line(centre: Opening, lines: Seq<Opening>, z: int, height: int)
+    requires
+        admits(combined(centre, lines), z, height),
+    ensures
+        forall|i: int| 0 <= i < lines.len() ==> admits(#[trigger] lines[i], z, height),
+{
+    lemma_combined_within_each(centre, lines);
+}
+
+/// It is strictly stricter: a 20-unit step and a 72-unit ceiling each admit
+/// a 56-unit actor, and together they do not.
+proof fn lemma_two_passable_lines_can_block()
+    ensures
+        ({
+            let centre = Opening { floorz: 0, ceilingz: 128, dropoffz: 0 };
+            let step = Opening { floorz: 20, ceilingz: 128, dropoffz: 0 };
+            let low = Opening { floorz: 0, ceilingz: 72, dropoffz: 0 };
+            &&& admits(narrow(centre, step), 0, 56)
+            &&& admits(narrow(centre, low), 0, 56)
+            &&& !admits(combined(centre, seq![step, low]), 0, 56)
+        }),
+{
+    let centre = Opening { floorz: 0, ceilingz: 128, dropoffz: 0 };
+    let step = Opening { floorz: 20, ceilingz: 128, dropoffz: 0 };
+    let low = Opening { floorz: 0, ceilingz: 72, dropoffz: 0 };
+    let lines = seq![step, low];
+    assert(lines.drop_last() =~= seq![step]);
+    assert(seq![step].drop_last() =~= Seq::<Opening>::empty());
+    reveal_with_fuel(combined, 3);
+}
+
+/// Without a blocker the order of two lines does not matter.
+proof fn lemma_narrow_commutes(tm: Opening, a: Opening, b: Opening)
+    ensures
+        narrow(narrow(tm, a), b) == narrow(narrow(tm, b), a),
+{
+}
+
 // ---------------------------------------------------------------------------
 // PIT_CheckThing item touches (pickups::check_thing_touches)
 // ---------------------------------------------------------------------------
