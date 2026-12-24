@@ -1,30 +1,64 @@
 use crate::prelude::*;
 use doom_types::Fixed16_16;
 
-/// An animated door or floor/ceiling mover.
+/// Vanilla `vldoor_e`: the kind of door.
 ///
-/// Added to `GameState::active_doors` when a door linedef is activated.
-/// Ticked each tic by `specials::tick_doors`.
-#[derive(Clone, Debug)]
+/// The `repr(u8)` values are saved in savegames: do not reorder.
+#[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DoorKind {
+    /// `vld_normal`: open, wait, close.
+    Normal,
+    /// `vld_close30ThenOpen`: close, wait 30 seconds, open.
+    Close30ThenOpen,
+    /// `vld_close`: close and stay closed.
+    Close,
+    /// `vld_open`: open and stay open.
+    Open,
+    /// `vld_raiseIn5Mins`: wait 5 minutes, then behave as `Normal`.
+    RaiseIn5Mins,
+    /// `vld_blazeRaise`: a fast `Normal`.
+    BlazeRaise,
+    /// `vld_blazeOpen`: a fast `Open`.
+    BlazeOpen,
+    /// `vld_blazeClose`: a fast `Close`.
+    BlazeClose,
+}
+
+/// Vanilla `vldoor_t::direction`.
+#[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DoorDirection {
+    /// `-1`: closing.
+    Down,
+    /// `0`: waiting at the top, or at the bottom for a close-30 door.
+    Waiting,
+    /// `1`: opening.
+    Up,
+    /// `2`: the first wait of a `RaiseIn5Mins` door.
+    InitialWait,
+}
+
+/// Vanilla `vldoor_t`: an active door (`p_doors.c`), run by
+/// [`crate::doors::t_vertical_door`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DoorMover {
+    /// Place in the thinker list (see [`crate::thinkers`]).
+    pub thinker: u32,
     /// Index into `level.sectors`.
-    pub sector: usize,
-    /// Target ceiling height (doors) or floor height (floors).
-    pub target_height: Fixed16_16,
-    /// Current ceiling/floor height (updated each tic — mirrors the sector value).
-    pub current_height: Fixed16_16,
-    /// Speed in map units per tic (positive = opening/rising, negative = closing/lowering).
+    pub sector_index: usize,
+    /// Vanilla `type`.
+    pub kind: DoorKind,
+    /// Vanilla `topheight`: the open ceiling height.
+    pub top_height: Fixed16_16,
+    /// Vanilla `speed`, never negative.
     pub speed: Fixed16_16,
-    /// `true` = this mover operates on ceiling height, `false` = floor height.
-    pub is_ceiling: bool,
-    /// Tics to wait at top/bottom before reversing (0 = no wait, no reverse).
-    pub wait_tics: i32,
-    /// Countdown until the door starts closing again (−1 = permanent open/close).
-    pub countdown: i32,
-    /// For close-wait-open doors: ceiling height to reopen to (0 = not applicable).
-    pub reopen_height: Fixed16_16,
-    /// For close-wait-open doors: tics remaining before reopening (−1 = not applicable).
-    pub reopen_countdown: i32,
+    /// Vanilla `direction`.
+    pub direction: DoorDirection,
+    /// Vanilla `topwait`: tics to wait at the top.
+    pub top_wait: i32,
+    /// Vanilla `topcountdown`: tics left in the current wait.
+    pub top_countdown: i32,
 }
 
 // ---------------------------------------------------------------------------
@@ -74,6 +108,8 @@ pub enum CeilingType {
 /// one step per tic by [`crate::ceiling::t_move_ceiling`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CeilingMover {
+    /// Place in the thinker list (see [`crate::thinkers`]).
+    pub thinker: u32,
     /// Index into `level.sectors`.
     pub sector_index: usize,
     /// Vanilla `type`: what the ceiling does at each end of its stroke.
@@ -99,160 +135,146 @@ pub struct CeilingMover {
     pub tag: u16,
 }
 
-/// Defines whether a floor mover applies crushing damage when moving.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What a plane does to a thing that no longer fits (vanilla's `crush`
+/// argument of `T_MovePlane`).
+///
+/// The `repr(u8)` values are saved in savegames: do not reorder.
+#[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
 pub enum CrushBehavior {
-    /// Floor damages actors it moves into.
-    Crush,
-    /// Floor stops or acts normally without causing damage.
+    /// `false`: the plane goes back.
     NoCrush,
+    /// `true`: the plane keeps moving and the thing takes damage.
+    Crush,
+    /// The value vanilla leaves uninitialised in the floors of a staircase:
+    /// neither `false` nor equal to `true`. The thing takes damage *and* the
+    /// plane goes back.
+    CrushAndRevert,
 }
 
-/// Represents the behavior target of a floor mover.
+/// Vanilla `floor_e`: the kind of moving floor.
 ///
-/// Used by map specials (like stairs, lifts, and generic moving floors) to
-/// define how the destination height is calculated relative to adjacent sectors.
+/// The `repr(u8)` values are saved in savegames: do not reorder.
 #[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum FloorType {
-    /// Lower floor to lowest adjacent floor.
-    LowerToLowest,
-    /// Lower floor to highest adjacent floor.
-    LowerToHighest,
-    /// Lower floor to nearest (next lowest) adjacent floor.
-    LowerToNearest,
-    /// Raise floor to highest adjacent floor (unused as standalone, but included).
-    RaiseToHighest,
-    /// Raise floor to next highest adjacent floor.
-    RaiseToNearest,
-    /// Raise floor by shortest lower texture height.
-    RaiseByTexture,
-    /// Raise floor to sector's own ceiling.
-    RaiseToCeiling,
-    /// Lower floor and change flat/type.
+    /// `lowerFloor`: down to the highest neighbouring floor.
+    LowerFloor,
+    /// `lowerFloorToLowest`: down to the lowest neighbouring floor.
+    LowerFloorToLowest,
+    /// `turboLower`: fast, down to 8 above the highest neighbouring floor.
+    TurboLower,
+    /// `raiseFloor`: up to the lowest neighbouring ceiling, or its own.
+    RaiseFloor,
+    /// `raiseFloorToNearest`: up to the next higher neighbouring floor.
+    RaiseFloorToNearest,
+    /// `raiseToTexture`: up by the shortest lower texture around it.
+    RaiseToTexture,
+    /// `lowerAndChange`: `LowerFloorToLowest`, then take the flat and special
+    /// of the neighbour at that height.
     LowerAndChange,
-    /// Raise floor and change flat/type.
-    RaiseAndChange,
-    /// Raise floor by exactly 24 units.
-    Raise24,
-    /// Raise floor by exactly 32 units.
-    Raise32,
-    /// Raise floor with crush damage.
-    RaiseCrush,
+    /// `raiseFloor24`: up by 24.
+    RaiseFloor24,
+    /// `raiseFloor24AndChange`: up by 24, taking the flat and special of the
+    /// line's front sector as it starts.
+    RaiseFloor24AndChange,
+    /// `raiseFloorCrush`: `RaiseFloor` less 8, crushing.
+    RaiseFloorCrush,
+    /// `raiseFloorTurbo`: a fast `RaiseFloorToNearest`.
+    RaiseFloorTurbo,
+    /// `donutRaise`: the ring of a donut, which changes flat and special when
+    /// it arrives.
+    DonutRaise,
+    /// `raiseFloor512`: up by 512.
+    RaiseFloor512,
 }
 
-/// A floor that moves to a target height, optionally waits, then returns.
-///
-/// Used for lifts (lower-wait-raise) and floor raisers/lowerers (one-shot).
-/// Added to `GameState::active_floors` when activated.
-/// Ticked each tic by `specials::tick_floors`.
-#[derive(Clone, Debug)]
+/// Vanilla `floormove_t`: a moving floor (`p_floor.c`), run by
+/// [`crate::floors::t_move_floor`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FloorMover {
+    /// Place in the thinker list (see [`crate::thinkers`]).
+    pub thinker: u32,
     /// Index into `level.sectors`.
     pub sector_index: usize,
-    /// Destination floor height.
-    pub target_height: Fixed16_16,
-    /// Movement speed in map units per tic (typically 1-4).
-    pub speed: Fixed16_16,
-    /// Current movement direction.
-    pub direction: MoveDirection,
-    /// Tics to wait at destination before returning.
-    /// `-1` = no wait (one-shot mover that removes itself at target).
-    /// `>0` = wait then reverse.
-    pub wait_tics: i32,
-    /// Height to return to after waiting (original floor height for lifts).
-    pub return_height: Fixed16_16,
-    /// Currently in the wait phase.
-    pub waiting: bool,
-    /// Tics remaining in the wait phase.
-    pub wait_remaining: i32,
-    /// Does this floor damage actors when raising into them?
-    pub crush: CrushBehavior,
-    /// Tag from the activating linedef.
-    pub tag: u16,
-    /// The type of floor motion (for savegame serialization and behavior differentiation).
+    /// Vanilla `type`.
     pub floor_type: FloorType,
+    /// Vanilla `crush`.
+    pub crush: CrushBehavior,
+    /// Vanilla `direction`.
+    pub direction: MoveDirection,
+    /// Vanilla `newspecial`: the special `LowerAndChange` and `DonutRaise`
+    /// give the sector on arrival.
+    pub new_special: u16,
+    /// Vanilla `texture`: the floor flat they give it.
+    pub texture: [u8; 8],
+    /// Vanilla `floordestheight`.
+    pub dest_height: Fixed16_16,
+    /// Vanilla `speed`.
+    pub speed: Fixed16_16,
 }
 
-// ---------------------------------------------------------------------------
-// Perpetual platform
-// ---------------------------------------------------------------------------
-
-/// Current movement status of a perpetual platform.
+/// Vanilla `plattype_e`: the kind of platform.
+///
+/// The `repr(u8)` values are saved in savegames: do not reorder.
 #[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub enum PlatformStatus {
-    /// Platform is moving upward.
+pub enum PlatType {
+    /// `perpetualRaise`: up and down until stopped.
+    PerpetualRaise,
+    /// `downWaitUpStay`: the lift.
+    DownWaitUpStay,
+    /// `raiseAndChange`: up by a given height, taking a new flat.
+    RaiseAndChange,
+    /// `raiseToNearestAndChange`: up to the next higher neighbouring floor,
+    /// taking a new flat and losing its special.
+    RaiseToNearestAndChange,
+    /// `blazeDWUS`: the fast lift.
+    BlazeDwus,
+}
+
+/// Vanilla `plat_e`: what a platform is doing.
+///
+/// The `repr(u8)` values are saved in savegames: do not reorder.
+#[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PlatStatus {
+    /// Moving up.
     Up,
-    /// Platform is moving downward.
+    /// Moving down.
     Down,
-    /// Platform is waiting at a stop before reversing.
+    /// Waiting at a stop.
     Waiting,
+    /// Stopped by `EV_StopPlat` until restarted.
+    InStasis,
 }
 
-/// A perpetual platform that oscillates between low and high heights.
-///
-/// Used for line types 53, 54, 87, 89.
-/// Added to `GameState::active_platforms` when activated.
-/// Ticked each tic by `specials::tick_platforms`.
-#[derive(Clone, Debug)]
-pub struct PerpetualPlatform {
+/// Vanilla `plat_t`: a platform (`p_plats.c`), run by
+/// [`crate::plats::t_plat_raise`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatMover {
+    /// Place in the thinker list (see [`crate::thinkers`]).
+    pub thinker: u32,
     /// Index into `level.sectors`.
     pub sector_index: usize,
-    /// Lowest floor height (lowest adjacent floor).
-    pub low_height: Fixed16_16,
-    /// Highest floor height (original sector floor height).
-    pub high_height: Fixed16_16,
-    /// Movement speed in map units per tic.
+    /// Vanilla `type`.
+    pub plat_type: PlatType,
+    /// Vanilla `speed`.
     pub speed: Fixed16_16,
-    /// Tics to wait at each stop before reversing.
-    pub wait_tics: i32,
-    /// Tics remaining in the current wait phase.
-    pub wait_remaining: i32,
-    /// Current movement status.
-    pub status: PlatformStatus,
-    /// Tag from the activating linedef.
+    /// Vanilla `low`: the lower stop.
+    pub low: Fixed16_16,
+    /// Vanilla `high`: the upper stop.
+    pub high: Fixed16_16,
+    /// Vanilla `wait`: tics to wait at each stop.
+    pub wait: i32,
+    /// Vanilla `count`: tics left in the current wait.
+    pub count: i32,
+    /// Vanilla `status`.
+    pub status: PlatStatus,
+    /// Vanilla `oldstatus`: the status to go back to after stasis.
+    pub old_status: PlatStatus,
+    /// Tag of the line that started it, matched by stop and restart lines.
     pub tag: u16,
-}
-
-// ---------------------------------------------------------------------------
-// Lift mover types
-// ---------------------------------------------------------------------------
-
-/// Current movement status of a lift.
-#[derive(strum_macros::FromRepr, Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum LiftStatus {
-    /// Lift floor is lowering toward `low_height`.
-    Lowering,
-    /// Lift is waiting at the bottom before raising.
-    Waiting,
-    /// Lift floor is raising back toward `high_height`.
-    Raising,
-    /// Lift has completed its cycle and should be removed.
-    Done,
-}
-
-/// A lift (platform) that lowers, waits, then raises back.
-///
-/// Added to `GameState::lifts` when a lift linedef is activated.
-/// Ticked each tic by `specials::tick_lifts`.
-#[derive(Clone, Debug)]
-pub struct LiftMover {
-    /// Index into `level.sectors`.
-    pub sector_index: usize,
-    /// Lowest adjacent floor height (destination when lowering).
-    pub low_height: Fixed16_16,
-    /// Original floor height before lowering (destination when raising).
-    pub high_height: Fixed16_16,
-    /// Movement speed in map units per tic.
-    pub speed: Fixed16_16,
-    /// Tics to wait at bottom before raising (typically 105 = 3 seconds).
-    pub wait_tics: i32,
-    /// Countdown remaining in the wait phase.
-    pub wait_remaining: i32,
-    /// Current movement status.
-    pub status: LiftStatus,
 }
 
 /// A flickering or blinking light special.
@@ -432,20 +454,21 @@ pub struct ConveyorBelt {
 // ---------------------------------------------------------------------------
 
 /// Active sector movers and environmental specials.
+///
+/// The doors, ceilings, floors and platforms run at their place in the
+/// thinker list (see [`crate::thinkers`]).
 #[derive(Clone, Debug, Default)]
 pub struct SectorMovers {
-    /// Active door/floor/ceiling movers (ticked by `specials::tick_doors`).
+    /// Active doors.
     pub active_doors: Vec<DoorMover>,
     /// Active light specials (ticked by `specials::tick_lights`).
     pub active_lights: Vec<LightSpecial>,
-    /// Active ceiling movers / crushers (ticked by `ceiling::tick_ceilings`).
+    /// Active ceilings and crushers.
     pub active_ceilings: Vec<CeilingMover>,
-    /// Active floor movers / lifts (ticked by `specials::tick_floors`).
+    /// Active floors.
     pub active_floors: Vec<FloorMover>,
-    /// Active perpetual platforms (ticked by `specials::tick_platforms`).
-    pub active_platforms: Vec<PerpetualPlatform>,
-    /// Active lifts (lower-wait-raise) (ticked by `specials::tick_lifts`).
-    pub lifts: Vec<LiftMover>,
+    /// Active platforms and lifts.
+    pub active_plats: Vec<PlatMover>,
     /// Extended sector light effects (ticked by `specials::tick_sector_lights`).
     pub sector_lights: Vec<SectorLightEffect>,
     /// Active scrolling wall textures (ticked by `specials::tick_scrollers`).
@@ -455,26 +478,18 @@ pub struct SectorMovers {
 }
 
 impl SectorMovers {
-    /// Vanilla `sec->specialdata != NULL`: whether a door, ceiling, floor,
-    /// lift or platform thinker owns `sector_index`.
+    /// Vanilla `sec->specialdata != NULL`: whether a door, ceiling, floor or
+    /// platform owns `sector_index`. No other mover starts there meanwhile.
     ///
-    /// A ceiling in stasis or a stopped perpetual platform still owns its
-    /// sector, as in vanilla.
+    /// A ceiling or platform in stasis still owns its sector, as in vanilla.
     #[must_use]
     pub fn sector_has_mover(&self, sector_index: usize) -> bool {
-        self.active_doors.iter().any(|d| d.sector == sector_index)
-            || self
-                .active_ceilings
-                .iter()
-                .any(|c| c.sector_index == sector_index)
-            || self
-                .active_floors
-                .iter()
-                .any(|f| f.sector_index == sector_index)
-            || self.lifts.iter().any(|l| l.sector_index == sector_index)
-            || self
-                .active_platforms
-                .iter()
-                .any(|p| p.sector_index == sector_index)
+        self.active_doors
+            .iter()
+            .map(|m| m.sector_index)
+            .chain(self.active_ceilings.iter().map(|m| m.sector_index))
+            .chain(self.active_floors.iter().map(|m| m.sector_index))
+            .chain(self.active_plats.iter().map(|m| m.sector_index))
+            .any(|owned| owned == sector_index)
     }
 }

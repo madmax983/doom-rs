@@ -23,7 +23,7 @@
 //! vanilla a 31st ceiling still moves but can never be stopped or removed.
 
 use crate::plane::{PlaneResult, Surface, t_move_plane};
-use crate::state::{CeilingMover, CeilingType, GameState, MoveDirection};
+use crate::state::{CeilingMover, CeilingType, CrushBehavior, GameState, MoveDirection};
 use doom_map::Level;
 use doom_types::sfx::SfxId;
 use doom_types::{FIXED_ONE, Fixed16_16};
@@ -53,43 +53,20 @@ pub const fn slows_when_crushing(kind: CeilingType) -> bool {
     )
 }
 
-/// Vanilla `P_FindHighestCeilingSurrounding`: the highest ceiling of the
-/// sectors next to `sector_index`, but never below 0 (vanilla starts its
-/// search at height 0).
-#[must_use]
-pub fn highest_ceiling_surrounding(level: &Level, sector_index: usize) -> Fixed16_16 {
-    let mut height = Fixed16_16::ZERO;
-    for line in &level.linedefs {
-        let side_sector = |side: u16| {
-            (side != doom_map::SIDEDEF_NONE)
-                .then(|| level.sidedefs.get(usize::from(side)))
-                .flatten()
-                .map(|sd| usize::from(sd.sector))
-        };
-        let (front, back) = (
-            side_sector(line.right_sidedef),
-            side_sector(line.left_sidedef),
-        );
-        let other = match (front, back) {
-            (Some(f), Some(b)) if f == sector_index => b,
-            (Some(f), Some(b)) if b == sector_index => f,
-            _ => continue,
-        };
-        if let Some(s) = level.sectors.get(other) {
-            height = height.max(s.ceil_height);
-        }
-    }
-    height
-}
-
 /// The mover vanilla `EV_DoCeiling` builds for `kind` on `sector_index`.
 ///
 /// # Panics
 ///
 /// Never: callers pass an index from `level.sectors`.
-fn new_ceiling(level: &Level, sector_index: usize, kind: CeilingType) -> CeilingMover {
+fn new_ceiling(
+    gs: &mut GameState,
+    level: &Level,
+    sector_index: usize,
+    kind: CeilingType,
+) -> CeilingMover {
     let sec = &level.sectors[sector_index];
     let mut c = CeilingMover {
+        thinker: gs.mobjslab.take_generation(),
         sector_index,
         ceiling_type: kind,
         top_height: sec.ceil_height,
@@ -109,7 +86,7 @@ fn new_ceiling(level: &Level, sector_index: usize, kind: CeilingType) -> Ceiling
         CeilingType::LowerAndCrush => {}
         CeilingType::LowerToFloor => c.bottom_height = sec.floor_height,
         CeilingType::RaiseToHighest => {
-            c.top_height = highest_ceiling_surrounding(level, sector_index);
+            c.top_height = crate::surrounding::highest_ceiling_surrounding(level, sector_index);
             c.direction = MoveDirection::Up;
         }
     }
@@ -132,7 +109,7 @@ pub fn ev_do_ceiling(gs: &mut GameState, level: &Level, tag: u16, kind: CeilingT
             continue;
         }
         started = true;
-        let ceiling = new_ceiling(level, sector_index, kind);
+        let ceiling = new_ceiling(gs, level, sector_index, kind);
         gs.movers.active_ceilings.push(ceiling);
     }
     started
@@ -228,10 +205,17 @@ pub fn t_move_ceiling(gs: &mut GameState, level: &mut Level, ceiling: &mut Ceili
     let kind = ceiling.ceiling_type;
     let silent = crate::mover_sound::ceiling_is_silent(kind);
     let up = ceiling.direction == MoveDirection::Up;
-    let (dest, crush) = if up {
-        (ceiling.top_height, false)
+    let (dest, crush) = if up || !ceiling.crush {
+        (
+            if up {
+                ceiling.top_height
+            } else {
+                ceiling.bottom_height
+            },
+            CrushBehavior::NoCrush,
+        )
     } else {
-        (ceiling.bottom_height, ceiling.crush)
+        (ceiling.bottom_height, CrushBehavior::Crush)
     };
     let res = t_move_plane(
         gs,
@@ -279,16 +263,6 @@ pub fn t_move_ceiling(gs: &mut GameState, level: &mut Level, ceiling: &mut Ceili
         _ => {}
     }
     true
-}
-
-/// Run [`t_move_ceiling`] on every active ceiling, in creation order, and
-/// drop the ones that finished.
-pub fn tick_ceilings(gs: &mut GameState, level: &mut Level) {
-    let mut ceilings = core::mem::take(&mut gs.movers.active_ceilings);
-    ceilings.retain_mut(|c| t_move_ceiling(gs, level, c));
-    // Keep anything started while the ceilings moved (after the old ones).
-    ceilings.append(&mut gs.movers.active_ceilings);
-    gs.movers.active_ceilings = ceilings;
 }
 
 #[cfg(test)]

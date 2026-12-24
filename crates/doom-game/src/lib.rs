@@ -24,8 +24,10 @@ pub mod ceiling;
 pub mod cheats;
 pub mod combat;
 pub mod dehacked;
+pub mod doors;
 pub mod face;
 pub mod finale;
+pub mod floors;
 pub mod geom;
 pub mod intermission;
 pub mod linedef_dispatch;
@@ -38,9 +40,11 @@ pub mod mover_sound;
 /// Mover structures and functions for things like doors, ceilings, and floors.
 pub mod movers;
 pub mod music;
+mod path;
 pub mod phase;
 pub mod pickups;
 pub mod plane;
+pub mod plats;
 pub mod player;
 pub mod player_view;
 mod prelude;
@@ -66,6 +70,7 @@ pub mod stats;
 pub mod strings;
 #[cfg(feature = "style_meter")]
 pub mod style;
+pub mod surrounding;
 pub mod switch;
 pub mod tables;
 pub mod teleport;
@@ -74,6 +79,7 @@ pub mod teleport;
 pub mod telemetry;
 #[cfg(test)]
 mod test_levels;
+pub mod thinkers;
 pub mod tic;
 pub mod trace;
 pub mod weapon_fire;
@@ -87,11 +93,13 @@ pub use director::*;
 
 pub use actions::{Action, dispatch_action, p_move, p_new_chase_dir};
 pub use automap::{AmKey, AmResponse, AutomapState};
-pub use ceiling::{ev_ceiling_crush_stop, ev_do_ceiling, tick_ceilings};
+pub use ceiling::{ev_ceiling_crush_stop, ev_do_ceiling};
 pub use cheats::{CheatEvent, CheatId, CheatState};
 pub use combat::{MELEERANGE, MISSILERANGE, damage_mobj, p_line_attack, p_radius_attack};
 pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
+pub use doors::{ev_do_door, ev_vertical_door, spawn_door_specials};
 pub use face::{FACE_PATCHES, FaceState};
+pub use floors::{StairType, ev_build_stairs, ev_do_donut, ev_do_floor};
 pub use intermission::{IntermissionStats, par_time};
 pub use linedef_dispatch::{
     LinedefEffect, TriggerType, check_cross_lines, classify_trigger, dispatch_linedef,
@@ -100,17 +108,18 @@ pub use linedef_dispatch::{
 pub use menu::{GameMenu, MenuAction, MenuItem, MenuPage, MenuResult, TitlePhase, TitleScreen};
 pub use mobj::{Mobj, MobjHandle, MobjSlab, StateNum, flags};
 pub use mobjinfo::{MOBJINFO, MobjInfo};
-pub use movement::{MAX_STEP_HEIGHT, p_slide_move, p_try_move};
+pub use movement::{MAX_STEP_HEIGHT, p_try_move};
 pub use movers::{
-    CeilingMover, CeilingType, ConveyorBelt, CrushBehavior, DoorMover, FloorMover, FloorType,
-    LiftMover, LiftStatus, LightEffectType, LightSpecial, LightThinkerKind, MoveDirection,
-    PerpetualPlatform, PlatformStatus, ScrollingWall, SectorLightEffect, SectorMovers,
+    CeilingMover, CeilingType, ConveyorBelt, CrushBehavior, DoorDirection, DoorKind, DoorMover,
+    FloorMover, FloorType, LightEffectType, LightSpecial, LightThinkerKind, MoveDirection,
+    PlatMover, PlatStatus, PlatType, ScrollingWall, SectorLightEffect, SectorMovers,
 };
 pub use phase::{GamePhase, GamePhaseController, MapId};
 pub use pickups::{
     doomed_type_to_kind, kind_to_doomed_type, p_check_pickups, p_touch_special_thing,
     p_touch_specials_at,
 };
+pub use plats::{ev_do_plat, ev_stop_plat};
 pub use player::PlayerState;
 pub use projectile::{ProjectileInfo, p_spawn_missile, p_spawn_player_missile, projectile_info};
 pub use random::{DoomRng, MRandom, RNG_TABLE};
@@ -134,12 +143,9 @@ pub use sound::{
 pub use sound_prop::{PickupClass, SectorId, SoundOrigin, SoundPropagation, SoundRequest};
 pub use spawn::{GameMode, Skill, spawn_level_things};
 pub use specials::{
-    StairType, USE_RANGE, activate_linedef, ev_build_stairs, ev_do_donut, ev_do_lift,
-    ev_perpetual_platform, highest_adjacent_ceiling, highest_adjacent_floor, init_conveyors,
-    init_scrolling_walls, init_sector_lights, lowest_adjacent_ceiling, lowest_adjacent_floor,
-    next_highest_floor, p_use_lines, player_sector_index, sector_linedefs, tick_conveyors,
-    tick_floors, tick_lifts, tick_platforms, tick_scrollers, tick_sector_damage,
-    tick_sector_lights, tick_sector_secrets, tick_sector_specials,
+    USE_RANGE, init_conveyors, init_scrolling_walls, init_sector_lights, p_use_lines,
+    player_sector_index, tick_conveyors, tick_scrollers, tick_sector_damage, tick_sector_lights,
+    tick_sector_secrets, tick_sector_specials,
 };
 pub use state::{Edition, ExitRequest, GameState, LockedDoorColor};
 pub use states::STATES;

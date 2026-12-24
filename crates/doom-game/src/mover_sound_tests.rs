@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::sound_prop::{SectorId, SoundOrigin};
-use crate::specials;
+use crate::state::{DoorKind, FloorType, PlatType};
+use crate::thinkers::tick_movers;
 use doom_types::Fixed16_16;
 
 const TAG: u16 = 7;
@@ -71,22 +72,8 @@ fn two_sector_level(outer: (i32, i32), mover: (i32, i32)) -> Level {
     }
 }
 
-/// Every mover thinker, in `tick_world` order.
-fn tick_movers(gs: &mut GameState, level: &mut Level) {
-    specials::tick_doors(gs, level);
-    crate::ceiling::tick_ceilings(gs, level);
-    specials::tick_floors(gs, level);
-    specials::tick_lifts(gs, level);
-    specials::tick_platforms(gs, level);
-}
-
 fn movers_active(gs: &GameState) -> bool {
-    let m = &gs.movers;
-    !(m.active_doors.is_empty()
-        && m.active_ceilings.is_empty()
-        && m.active_floors.is_empty()
-        && m.lifts.is_empty()
-        && m.active_platforms.is_empty())
+    crate::thinkers::mover_thinkers(&gs.movers).next().is_some()
 }
 
 /// Drain the queued sector sounds as `(level_time, sfx)`.
@@ -195,7 +182,7 @@ fn sector_sound_comes_from_the_sector_sound_origin() {
 fn lowering_floor_grinds_every_8_tics_then_stops() {
     let mut level = two_sector_level((0, 128), (64, 192));
     let mut gs = GameState::new("TEST");
-    specials::ev_floor_lower_to_lowest(&mut gs, &level, TAG, Fixed16_16::from_int(1));
+    crate::floors::ev_do_floor(&mut gs, &level, TAG, FloorType::LowerFloorToLowest);
     let (events, last) = run(&mut gs, &mut level, 200);
 
     assert_eq!(level.sectors[MOVER].floor_height, Fixed16_16::ZERO);
@@ -212,7 +199,7 @@ fn raising_floor_grinds_and_stops() {
     let mut level = two_sector_level((40, 128), (0, 128));
     let mut gs = GameState::new("TEST");
     gs.stats.level_time = 3;
-    specials::ev_floor_raise_to_nearest(&mut gs, &level, TAG, Fixed16_16::from_int(1));
+    crate::floors::ev_do_floor(&mut gs, &level, TAG, FloorType::RaiseFloorToNearest);
     let (events, last) = run(&mut gs, &mut level, 200);
 
     assert_eq!(level.sectors[MOVER].floor_height, Fixed16_16::from_int(40));
@@ -229,7 +216,7 @@ fn pstop_follows_stnmov_on_the_arrival_tic() {
     // first and pstop cuts it off.
     let mut level = two_sector_level((0, 128), (8, 128));
     let mut gs = GameState::new("TEST");
-    specials::ev_floor_lower_to_lowest(&mut gs, &level, TAG, Fixed16_16::from_int(1));
+    crate::floors::ev_do_floor(&mut gs, &level, TAG, FloorType::LowerFloorToLowest);
     let (events, last) = run(&mut gs, &mut level, 50);
     assert_eq!(last, 8);
     assert_eq!(
@@ -242,13 +229,7 @@ fn pstop_follows_stnmov_on_the_arrival_tic() {
 fn stairs_grind_like_floors() {
     let mut level = two_sector_level((0, 128), (0, 128));
     let mut gs = GameState::new("TEST");
-    specials::ev_build_stairs(
-        &mut gs,
-        &level,
-        MOVER,
-        specials::StairType::Build8,
-        crate::state::CrushBehavior::NoCrush,
-    );
+    crate::floors::ev_build_stairs(&mut gs, &level, TAG, crate::floors::StairType::Build8);
     let (events, last) = run(&mut gs, &mut level, 50);
     assert_eq!(level.sectors[MOVER].floor_height, Fixed16_16::from_int(8));
     let expected: Vec<u32> = (0..=last).filter(|t| t % 8 == 0).collect();
@@ -336,10 +317,14 @@ fn line_141_starts_the_silent_crusher() {
 fn lift_plays_pstart_and_pstop_each_leg_and_never_grinds() {
     let mut level = two_sector_level((0, 128), (64, 192));
     let mut gs = GameState::new("TEST");
-    assert_eq!(
-        specials::ev_do_lift(&mut gs, &level, TAG, Fixed16_16::from_int(4), 105),
-        1
-    );
+    level.linedefs[0].tag = TAG;
+    assert!(crate::plats::ev_do_plat(
+        &mut gs,
+        &mut level,
+        0,
+        PlatType::DownWaitUpStay,
+        0
+    ));
     let (events, _) = run(&mut gs, &mut level, 400);
 
     let sfx: Vec<SfxId> = events.iter().map(|&(_, s)| s).collect();
@@ -355,7 +340,8 @@ fn lift_plays_pstart_and_pstop_each_leg_and_never_grinds() {
 fn perpetual_platform_restarts_with_pstart_after_each_wait() {
     let mut level = two_sector_level((0, 128), (32, 160));
     let mut gs = GameState::new("TEST");
-    specials::ev_perpetual_platform(&mut gs, &level, TAG, Fixed16_16::from_int(8));
+    level.linedefs[0].tag = TAG;
+    crate::plats::ev_do_plat(&mut gs, &mut level, 0, PlatType::PerpetualRaise, 0);
     let (events, _) = run(&mut gs, &mut level, 300);
 
     let sfx: Vec<SfxId> = events.iter().map(|&(_, s)| s).collect();
@@ -404,16 +390,10 @@ fn raise_and_change_platform_grinds_from_the_start() {
 // Doors (T_VerticalDoor)
 // ---------------------------------------------------------------------------
 
-fn door_cycle(speed: crate::linedef_dispatch::DoorSpeed) -> Vec<SfxId> {
+fn door_cycle(kind: DoorKind) -> Vec<SfxId> {
     let mut level = two_sector_level((0, 128), (0, 0));
     let mut gs = GameState::new("TEST");
-    crate::linedef_dispatch::ev_do_door_by_tag(
-        &mut gs,
-        &level,
-        TAG,
-        crate::linedef_dispatch::DoorBehavior::OpenWaitClose,
-        speed,
-    );
+    crate::doors::ev_do_door(&mut gs, &level, TAG, kind);
     let (events, _) = run(&mut gs, &mut level, 600);
     assert_eq!(level.sectors[MOVER].ceil_height, Fixed16_16::ZERO);
     events.into_iter().map(|(_, s)| s).collect()
@@ -422,7 +402,7 @@ fn door_cycle(speed: crate::linedef_dispatch::DoorSpeed) -> Vec<SfxId> {
 #[test]
 fn normal_door_opens_and_closes_without_grinding() {
     assert_eq!(
-        door_cycle(crate::linedef_dispatch::DoorSpeed::Normal),
+        door_cycle(DoorKind::Normal),
         vec![SfxId::DOROPN, SfxId::DORCLS]
     );
 }
@@ -430,7 +410,7 @@ fn normal_door_opens_and_closes_without_grinding() {
 #[test]
 fn blazing_door_slams_shut_with_a_second_bdcls() {
     assert_eq!(
-        door_cycle(crate::linedef_dispatch::DoorSpeed::Blazing),
+        door_cycle(DoorKind::BlazeRaise),
         vec![SfxId::BDOPN, SfxId::BDCLS, SfxId::BDCLS]
     );
 }
@@ -440,13 +420,7 @@ fn tagged_door_that_is_already_open_starts_silently() {
     // Open height is the lowest neighbouring ceiling - 4 = 124.
     let level = two_sector_level((0, 128), (0, 124));
     let mut gs = GameState::new("TEST");
-    crate::linedef_dispatch::ev_do_door_by_tag(
-        &mut gs,
-        &level,
-        TAG,
-        crate::linedef_dispatch::DoorBehavior::OpenStay,
-        crate::linedef_dispatch::DoorSpeed::Normal,
-    );
+    crate::doors::ev_do_door(&mut gs, &level, TAG, DoorKind::Open);
     assert_eq!(gs.movers.active_doors.len(), 1);
     assert_eq!(gs.sound.sound_queue, Vec::new());
 }

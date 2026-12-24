@@ -473,6 +473,18 @@ mod tests {
         gs.mobjslab.get_mut(monster).expect("monster").target = missile;
         gs.player = PlayerState::pistol_start(player);
         gs.skill = crate::Skill::Hard;
+        gs.thinker_setup_boundary = missile.generation;
+        // A door that started last runs last after the load too.
+        gs.movers.active_doors.push(crate::state::DoorMover {
+            thinker: gs.mobjslab.take_generation(),
+            sector_index: 0,
+            kind: crate::state::DoorKind::Normal,
+            top_height: Fixed16_16::from_int(68),
+            speed: Fixed16_16::from_int(2),
+            direction: crate::state::DoorDirection::Up,
+            top_wait: 150,
+            top_countdown: 0,
+        });
 
         let blob = save_game(&gs, b"E1M1\0\0\0\0", 3, "t");
         let save = load_game(&blob).expect("load");
@@ -495,6 +507,15 @@ mod tests {
                 .all(|mo| mo.target == crate::mobj::MobjHandle::NULL)
         );
         assert_eq!(loaded.sound.sound_targets.len(), 1);
+        assert_eq!(
+            loaded.movers.active_doors[0].thinker,
+            missile.generation + 1
+        );
+        assert_eq!(loaded.thinker_setup_boundary, missile.generation);
+        assert_eq!(
+            loaded.mobjslab.next_generation(),
+            gs.mobjslab.next_generation()
+        );
         assert_eq!(loaded.skill, crate::Skill::Hard);
     }
 

@@ -41,7 +41,8 @@ use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
 use doom_game::dehacked::DehPatch;
 use doom_game::{
     AmKey, AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen,
-    init_conveyors, init_scrolling_walls, init_sector_lights, spawn_level_things,
+    init_conveyors, init_scrolling_walls, init_sector_lights, spawn_door_specials,
+    spawn_level_things,
 };
 use doom_map::Level;
 use doom_renderer::view::{PlayerSprite, Scene, ThingSprite, ViewRenderer, Viewer};
@@ -342,6 +343,13 @@ struct Args {
     /// instrumented oracle's `$CHOCO_ACTORS_CSV` dump. Off (zero-cost) unless set.
     #[arg(long)]
     verify_actors: Option<std::path::PathBuf>,
+
+    /// Path to write a sector dump CSV (`tic,sector,floor,ceiling,floorflat,special`):
+    /// one row per sector that changed on a tic, every sector on the first
+    /// (used with --verify-demo). Byte-diffable against the instrumented
+    /// oracle's `$CHOCO_SECTORS_CSV` dump.
+    #[arg(long)]
+    verify_sectors: Option<std::path::PathBuf>,
 }
 
 // ---------------------------------------------------------------------------
@@ -559,7 +567,7 @@ impl DoomGame {
     #[allow(clippy::too_many_arguments)]
     fn new_with_compat(
         mut gs: GameState,
-        level: Level,
+        mut level: Level,
         audio: Option<AudioSystem>,
         music_library: std::collections::HashMap<doom_wad::lump::LumpName, std::sync::Arc<[u8]>>,
         flat_cache: Option<FlatCache>,
@@ -577,7 +585,8 @@ impl DoomGame {
         init_conveyors(&mut gs, &level);
 
         // Initialize dynamic sector lighting (blinking, strobe, fireflicker).
-        init_sector_lights(&mut gs, &level);
+        init_sector_lights(&mut gs, &mut level);
+        spawn_door_specials(&mut gs, &mut level);
         // Freeze the setup/gameplay actor-generation boundary (vanilla thinker
         // order for the sector-light pass; see `GameState::tick_world`).
         gs.freeze_thinker_setup_boundary();
@@ -1004,7 +1013,8 @@ impl DoomGame {
                 );
                 init_scrolling_walls(&mut self.gs, &self.level);
                 init_conveyors(&mut self.gs, &self.level);
-                init_sector_lights(&mut self.gs, &self.level);
+                init_sector_lights(&mut self.gs, &mut self.level);
+                spawn_door_specials(&mut self.gs, &mut self.level);
                 self.gs.freeze_thinker_setup_boundary();
                 self.prev_health = self.gs.player.health();
                 self.phase_controller
@@ -1231,7 +1241,7 @@ impl DoomGame {
         }
 
         let map_name = map_id.map_name();
-        let level = match Level::from_wad_stack(&self.wad_stack, &map_name) {
+        let mut level = match Level::from_wad_stack(&self.wad_stack, &map_name) {
             Ok(level) => level,
             Err(e) => {
                 self.console
@@ -1283,7 +1293,8 @@ impl DoomGame {
 
         init_scrolling_walls(&mut gs, &level);
         init_conveyors(&mut gs, &level);
-        init_sector_lights(&mut gs, &level);
+        init_sector_lights(&mut gs, &mut level);
+        spawn_door_specials(&mut gs, &mut level);
         gs.freeze_thinker_setup_boundary();
 
         self.gs = gs;
@@ -2755,6 +2766,63 @@ struct VerifyRun {
     /// Optional full-actor-state dump CSV, populated only when `--verify-actors`
     /// requested it for this run.
     actors_csv: Option<String>,
+    /// Optional sector dump CSV, populated only when `--verify-sectors`
+    /// requested it for this run.
+    sectors_csv: Option<String>,
+}
+
+/// Header line for the sector dump, shared byte-for-byte with the instrumented
+/// oracle's `$CHOCO_SECTORS_CSV` output.
+const VERIFY_SECTORS_HEADER: &str = "tic,sector,floor,ceiling,floorflat,special";
+
+/// The sector dump of a replay: what each sector looked like when it was last
+/// written.
+struct SectorDump {
+    csv: String,
+    last: Vec<doom_map::Sector>,
+}
+
+impl SectorDump {
+    fn new() -> Self {
+        Self {
+            csv: format!("{VERIFY_SECTORS_HEADER}\n"),
+            last: Vec::new(),
+        }
+    }
+
+    /// Append a row for every sector whose heights, floor flat or special
+    /// changed since the last call; the first call writes them all.
+    fn tic(&mut self, tic: usize, level: &Level) {
+        use std::fmt::Write as _;
+        for (i, now) in level.sectors.iter().enumerate() {
+            let same = self.last.get(i).is_some_and(|old| {
+                (
+                    old.floor_height,
+                    old.ceil_height,
+                    old.floor_flat,
+                    old.special,
+                ) == (
+                    now.floor_height,
+                    now.ceil_height,
+                    now.floor_flat,
+                    now.special,
+                )
+            });
+            if same {
+                continue;
+            }
+            let end = now.floor_flat.iter().position(|&b| b == 0).unwrap_or(8);
+            let _ = writeln!(
+                self.csv,
+                "{tic},{i},{},{},{},{}",
+                now.floor_height.raw(),
+                now.ceil_height.raw(),
+                String::from_utf8_lossy(&now.floor_flat[..end]).to_ascii_uppercase(),
+                now.special,
+            );
+        }
+        self.last.clone_from(&level.sectors);
+    }
 }
 
 /// Header line for the full-actor-state dump, shared byte-for-byte with the
@@ -2817,6 +2885,7 @@ fn verify_replay_once(
     demo_bytes: &[u8],
     rng_trace: bool,
     actor_dump: bool,
+    sector_dump: bool,
     game_mode: iwad::GameMode,
 ) -> Result<VerifyRun> {
     if rng_trace {
@@ -2842,7 +2911,8 @@ fn verify_replay_once(
     // normal playthrough as closely as possible.
     init_scrolling_walls(&mut gs, &level);
     init_conveyors(&mut gs, &level);
-    init_sector_lights(&mut gs, &level);
+    init_sector_lights(&mut gs, &mut level);
+    spawn_door_specials(&mut gs, &mut level);
 
     // Freeze the setup/gameplay actor-generation boundary now that all map
     // things and sector specials exist. `tick_world` uses it to run the
@@ -2865,6 +2935,8 @@ fn verify_replay_once(
     } else {
         None
     };
+
+    let mut sectors = sector_dump.then(SectorDump::new);
 
     let mut i: usize = 0;
     let reason = loop {
@@ -2905,6 +2977,9 @@ fn verify_replay_once(
         // oracle's `leveltime - 1`.
         if let Some(ref mut acsv) = actors_csv {
             dump_actors_for_tic(acsv, i, &gs);
+        }
+        if let Some(ref mut dump) = sectors {
+            dump.tic(i, &level);
         }
 
         i += 1;
@@ -2969,6 +3044,7 @@ fn verify_replay_once(
             None
         },
         actors_csv,
+        sectors_csv: sectors.map(|dump| dump.csv),
     })
 }
 
@@ -3025,6 +3101,7 @@ fn run_verify_demo(
         // Only trace/dump the first run to avoid overhead on the rest.
         let trace = args.verify_rng_trace.is_some() && run_idx == 0;
         let actor_dump = args.verify_actors.is_some() && run_idx == 0;
+        let sector_dump = args.verify_sectors.is_some() && run_idx == 0;
         results.push(verify_replay_once(
             wad_stack,
             &warp_str,
@@ -3032,6 +3109,7 @@ fn run_verify_demo(
             &demo_bytes,
             trace,
             actor_dump,
+            sector_dump,
             game_mode,
         )?);
     }
@@ -3051,6 +3129,18 @@ fn run_verify_demo(
                 format!("Could not write actor dump to '{}'", actors_path.display())
             })?;
             println!("actor dump        : {}", actors_path.display());
+        }
+    }
+
+    if let Some(ref sectors_path) = args.verify_sectors {
+        if let Some(csv) = results[0].sectors_csv.as_ref() {
+            std::fs::write(sectors_path, csv.as_bytes()).with_context(|| {
+                format!(
+                    "Could not write sector dump to '{}'",
+                    sectors_path.display()
+                )
+            })?;
+            println!("sector dump       : {}", sectors_path.display());
         }
     }
 
@@ -4783,6 +4873,27 @@ mod tests {
             .as_nanos();
         path.push(format!("doom-rs-cfg-{name}-{nanos}.cfg"));
         path
+    }
+
+    /// The first tic lists every sector; later ones only what changed.
+    #[test]
+    fn sector_dump_lists_changes_only() {
+        let mut level = make_test_level();
+        assert!(!level.sectors.is_empty());
+        let mut dump = SectorDump::new();
+        dump.tic(0, &level);
+        assert_eq!(dump.csv.lines().count(), 1 + level.sectors.len());
+        dump.tic(1, &level);
+        assert_eq!(dump.csv.lines().count(), 1 + level.sectors.len());
+        level.sectors[0].floor_height = Fixed16_16::from_int(-8);
+        level.sectors[0].floor_flat = *b"nukage1\0";
+        level.sectors[0].special = 7;
+        dump.tic(2, &level);
+        let ceiling = level.sectors[0].ceil_height.raw();
+        assert_eq!(
+            dump.csv.lines().last(),
+            Some(format!("2,0,-524288,{ceiling},NUKAGE1,7").as_str())
+        );
     }
 
     #[test]

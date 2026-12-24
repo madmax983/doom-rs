@@ -21,7 +21,7 @@ use crate::actions::{
 use crate::geom::{fine_cosine, fine_sine, fixed_mul, p_aprox_distance, r_point_to_angle2};
 use crate::mobj::{MobjHandle, StateNum, flags};
 use crate::sound_prop::start_sound;
-use crate::state::GameState;
+use crate::state::{DoorKind, FloorType, GameState};
 use crate::states::ids;
 use doom_types::sfx::SfxId;
 
@@ -37,8 +37,6 @@ const SKULLSPEED: i32 = 20 * FRACUNIT;
 const MAXRADIUS: i32 = 32 * FRACUNIT;
 /// `MAPBLOCKSHIFT = FRACBITS + 7` (128-unit blockmap cells).
 const MAPBLOCKSHIFT: i32 = 16 + 7;
-/// `EV_DoFloor` floor speed (`FLOORSPEED = FRACUNIT`).
-const FLOORSPEED: Fixed16_16 = Fixed16_16(FRACUNIT);
 /// Vanilla `xspeed[]`/`yspeed[]` (`p_enemy.c`), indexed by `dirtype_t`.
 const XSPEED: [i32; 8] = [FRACUNIT, 47000, 0, -47000, -FRACUNIT, -47000, 0, 47000];
 /// See [`XSPEED`].
@@ -520,8 +518,8 @@ fn vile_check(
         t.momy = Fixed16_16::ZERO;
         t.height = Fixed16_16::from_raw(t.height.raw() << 2);
     }
-    let check = level
-        .is_none_or(|lv| crate::movement::p_check_position(&gs.mobjslab, thing, x, y, lv, false));
+    let check =
+        level.is_none_or(|lv| crate::movement::p_check_position(&gs.mobjslab, thing, x, y, lv));
     if let Some(t) = gs.mobjslab.get_mut(thing) {
         t.height = Fixed16_16::from_raw(t.height.raw() >> 2);
     }
@@ -857,19 +855,13 @@ pub(crate) fn a_boss_death(gs: &mut GameState, handle: MobjHandle, level: Option
     }
     match (effect, level) {
         (BossDeathEffect::LowerFloor666, Some(lv)) => {
-            crate::specials::ev_floor_lower_to_lowest(gs, lv, 666, FLOORSPEED);
+            crate::floors::ev_do_floor(gs, lv, 666, FloorType::LowerFloorToLowest);
         }
         (BossDeathEffect::RaiseFloor667, Some(lv)) => {
-            crate::specials::ev_floor_raise_by_texture(gs, lv, 667, FLOORSPEED);
+            crate::floors::ev_do_floor(gs, lv, 667, FloorType::RaiseToTexture);
         }
         (BossDeathEffect::BlazeOpenDoor666, Some(lv)) => {
-            crate::linedef_dispatch::ev_do_door_by_tag(
-                gs,
-                lv,
-                666,
-                crate::linedef_dispatch::DoorBehavior::OpenStay,
-                crate::linedef_dispatch::DoorSpeed::Blazing,
-            );
+            crate::doors::ev_do_door(gs, lv, 666, DoorKind::BlazeOpen);
         }
         (BossDeathEffect::ExitLevel, _) => {
             gs.exit_request = Some(crate::state::ExitRequest::Normal);
@@ -888,13 +880,7 @@ pub(crate) fn a_keen_die(gs: &mut GameState, handle: MobjHandle, level: Option<&
         return;
     }
     if let Some(lv) = level {
-        crate::linedef_dispatch::ev_do_door_by_tag(
-            gs,
-            lv,
-            666,
-            crate::linedef_dispatch::DoorBehavior::OpenStay,
-            crate::linedef_dispatch::DoorSpeed::Normal,
-        );
+        crate::doors::ev_do_door(gs, lv, 666, DoorKind::Open);
     }
 }
 

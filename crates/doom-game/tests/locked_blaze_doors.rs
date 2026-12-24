@@ -15,6 +15,7 @@
 //! line opens at blazing speed (`VDOORSPEED*4`) and stays open, with the
 //! blazing-door sound.
 
+use doom_game::doors::manual_door_kind;
 use doom_game::linedef_dispatch::{
     LinedefEffect, TriggerType, classify_trigger, dispatch_linedef, linedef_effect,
 };
@@ -22,7 +23,7 @@ use doom_game::mobj::{Mobj, MobjHandle};
 use doom_game::player::{
     KEY_BLUE_CARD, KEY_BLUE_SKULL, KEY_RED_CARD, KEY_RED_SKULL, KEY_YELLOW_CARD, KEY_YELLOW_SKULL,
 };
-use doom_game::state::GameState;
+use doom_game::state::{DoorKind, GameState};
 use doom_game::{LockedDoorColor, SoundRequest};
 use doom_types::mobj_kind::MobjKind;
 use doom_types::sfx::SfxId;
@@ -176,17 +177,30 @@ fn triggers_match_vanilla() {
 
 #[test]
 fn blaze_lines_are_blazing_and_manual_locked_doors_are_not() {
-    use LinedefEffect::*;
-    assert_eq!(linedef_effect(99), Some(DoorLockedBlueBlazeOpen));
-    assert_eq!(linedef_effect(133), Some(DoorLockedBlueBlazeOpen));
-    assert_eq!(linedef_effect(134), Some(DoorLockedRedBlazeOpen));
-    assert_eq!(linedef_effect(135), Some(DoorLockedRedBlazeOpen));
-    assert_eq!(linedef_effect(136), Some(DoorLockedYellowBlazeOpen));
-    assert_eq!(linedef_effect(137), Some(DoorLockedYellowBlazeOpen));
-    // D1 manual locked doors open at normal speed.
-    assert_eq!(linedef_effect(32), Some(DoorLockedBlueOpen));
-    assert_eq!(linedef_effect(33), Some(DoorLockedRedOpen));
-    assert_eq!(linedef_effect(34), Some(DoorLockedYellowOpen));
+    use LockedDoorColor::{Blue, Red, Yellow};
+    for (special, color) in [
+        (99, Blue),
+        (133, Blue),
+        (134, Red),
+        (135, Red),
+        (136, Yellow),
+        (137, Yellow),
+    ] {
+        assert_eq!(
+            linedef_effect(special),
+            Some(LinedefEffect::LockedDoor(color)),
+            "line {special}"
+        );
+    }
+    // The manual locked doors open at normal speed.
+    for (special, color) in [(32, Blue), (33, Red), (34, Yellow)] {
+        assert_eq!(
+            linedef_effect(special),
+            Some(LinedefEffect::ManualDoor(Some(color))),
+            "line {special}"
+        );
+        assert_eq!(manual_door_kind(special), Some(DoorKind::Open));
+    }
 }
 
 #[test]
@@ -237,19 +251,19 @@ fn card_or_skull_opens_the_tagged_door_fast_and_it_stays_open() {
 
             let door = &gs.movers.active_doors[..];
             assert_eq!(door.len(), 1, "line {}", case.special);
-            assert_eq!(door[0].sector, 1, "the tagged sector opens");
+            assert_eq!(door[0].sector_index, 1, "the tagged sector opens");
             assert_eq!(door[0].speed, Fixed16_16::from_int(8), "VDOORSPEED*4");
-            assert_eq!(door[0].wait_tics, -1, "blazeOpen stays open");
+            assert_eq!(door[0].kind, DoorKind::BlazeOpen, "it stays open");
             let sfx: Vec<SfxId> = gs.sound.sound_queue.iter().map(SoundRequest::sfx).collect();
             assert_eq!(sfx, vec![SfxId::BDOPN], "line {}", case.special);
 
             // The door opens to the lowest neighbouring ceiling - 4 and the
             // mover finishes there.
             for _ in 0..40 {
-                doom_game::specials::tick_doors(&mut gs, &mut level);
+                doom_game::thinkers::tick_movers(&mut gs, &mut level);
             }
             assert_eq!(level.sectors[1].ceil_height, Fixed16_16::from_int(124));
-            assert!(gs.movers.active_doors.is_empty());
+            assert_eq!(gs.movers.active_doors, Vec::new());
         }
     }
 }

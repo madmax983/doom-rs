@@ -8,10 +8,9 @@
 //! # Unified thinker/ticker loop
 //!
 //! `tick_world` is the master per-tic function that processes all game objects:
-//! 1. `tick_all_mobjs` — run every actor's `P_MobjThinker`, the player's included
-//! 2. Sector movers (doors, ceilings, floors, lifts, platforms)
-//! 3. Light effects, scrollers, conveyors
-//! 4. Projectile movement
+//! 1. The thinker list, in creation order: every actor's `P_MobjThinker`, the
+//!    player's included, and every door, ceiling, floor and platform (ADR 0020)
+//! 2. Light effects, scrollers, conveyors
 //!
 //! `p_set_mobj_state` is the canonical state transition function: it sets the
 //! new state, loads tics from the STATES table, and fires the entry action.
@@ -266,100 +265,121 @@ pub(crate) fn actors_by_generation(slab: &crate::mobj::MobjSlab) -> Vec<MobjHand
     handles
 }
 
-/// Run one tic of every map object's thinker, in vanilla creation order.
+/// Run one tic of every thinker, in vanilla creation order: the map objects
+/// and, with a level, the sector movers between them.
 ///
 /// The player's mobj is one of them: `P_RunThinkers` moves it (and counts
 /// its frames down) at its place in the list, after `P_PlayerThink` has set
 /// its momentum. Actors that reach `S_NULL` are removed from the slab.
 pub fn tick_all_mobjs(gs: &mut GameState, mut level: Option<&mut Level>) {
-    // Process every actor that existed at the start of the tic, then the
-    // this-tic-spawned missiles, all in creation (generation) order.
+    // Process every thinker that existed at the start of the tic, then the
+    // ones created during it.
     let initial_generation = gs.mobjslab.next_generation();
-    tick_existing_mobjs_in_gen_range(
-        gs,
-        level.as_deref_mut(),
-        0,
-        initial_generation,
-        initial_generation,
-    );
-    tick_same_tic_missiles(gs, level, initial_generation);
+    run_thinkers_in_range(gs, level.as_deref_mut(), 0, initial_generation);
+    run_new_thinkers(gs, level, initial_generation);
 }
 
-/// Tick every actor that existed at tic start (`generation < initial_generation`)
-/// whose `generation` falls in `[gen_lo, gen_hi)`, in ascending generation order.
-///
-/// Splitting the tic-start actors by generation lets `tick_world` interleave the
-/// sector-light pass at the vanilla thinker-list position (after setup monsters,
-/// before gameplay-spawned actors). `[0, initial_generation)` ticks them all.
-fn tick_existing_mobjs_in_gen_range(
-    gs: &mut GameState,
-    mut level: Option<&mut Level>,
-    gen_lo: u32,
-    gen_hi: u32,
-    initial_generation: u32,
-) {
-    let is_nightmare = gs.skill == crate::spawn::Skill::Nightmare;
+/// One entry of the thinker list.
+#[derive(Clone, Copy)]
+enum Thinker {
+    /// `P_MobjThinker`.
+    Mobj(MobjHandle),
+    /// `T_VerticalDoor`, `T_MoveCeiling`, `T_MoveFloor` or `T_PlatRaise`.
+    Mover(u32),
+}
 
-    // Snapshot the tic-start actors and tick them in creation (generation)
-    // order to match vanilla thinker order (see `actors_by_generation`).
-    let tick_order: Vec<MobjHandle> = actors_by_generation(&gs.mobjslab)
-        .into_iter()
-        // Only actors that existed at tic start. The player's mobj is one of
-        // them: it moves here, at its place in the list, after every player
-        // has thought (`P_PlayerThink` runs before `P_RunThinkers`).
-        .filter(|h| {
-            h.generation < initial_generation && h.generation >= gen_lo && h.generation < gen_hi
-        })
-        .collect();
-
-    for handle in tick_order {
-        // Skip freed mobjs (may have been removed by an earlier iteration).
-        if gs.mobjslab.get(handle).is_none() {
-            continue;
-        }
-
-        // --- Nightmare respawn check ---
-        // On Nightmare, dead monsters (MF_COUNTKILL corpses) use movecount
-        // as a respawn timer.  After 420 tics (12 seconds) the corpse is
-        // replaced by a fresh monster at the original spawn point.
-        if is_nightmare {
-            let is_dead_monster = gs.mobjslab.get(handle).is_some_and(|mo| {
-                mo.health <= 0 && mo.flags & flags::MF_COUNTKILL != 0 && mo.spawn_type != 0
-            });
-
-            if is_dead_monster {
-                // p_nightmare_respawn handles timer increment and respawn.
-                // If it returns true, the corpse has been freed — skip to next.
-                if crate::spawn::p_nightmare_respawn(gs, level.as_deref(), handle) {
-                    continue;
-                }
-            }
-        }
-
-        let result = tick_mobj(gs, handle, level.as_deref_mut());
-        if matches!(result, TickMobjResult::Remove) {
-            gs.mobjslab.free(handle);
+impl Thinker {
+    /// Its place in the list: the creation counter value it took.
+    const fn generation(self) -> u32 {
+        match self {
+            Self::Mobj(handle) => handle.generation,
+            Self::Mover(thinker) => thinker,
         }
     }
 }
 
-fn tick_same_tic_missiles(
+/// Run the thinkers whose creation number is in `[gen_lo, gen_hi)`, in
+/// creation order (see [`actors_by_generation`]).
+///
+/// Splitting the list lets `tick_world` put the sector-light pass at its
+/// vanilla place: after everything the level setup created, before everything
+/// created during play. `gen_hi` must not exceed the number at the start of
+/// the tic or of the current [`run_new_thinkers`] round.
+fn run_thinkers_in_range(
     gs: &mut GameState,
     mut level: Option<&mut Level>,
-    initial_generation: u32,
+    gen_lo: u32,
+    gen_hi: u32,
 ) {
-    // --- Same-tic spawn step (vanilla P_RunThinkers ordering) ---
-    // Vanilla appends a newly spawned thinker to the END of the list, and
-    // `P_RunThinkers` walks the list until it reaches the end, so everything
-    // spawned DURING the thinker pass also thinks on the SAME tic: a missile a
-    // monster launches takes its first `P_XYMovement` step at once, and a
-    // puff or blood splat from a monster's hitscan rises and counts down its
-    // first tic straight away. The pass above only visited actors that
-    // existed at tic start (`generation < initial_generation`); visit the rest
-    // now, in generation (creation) order, and keep going while those spawn
-    // more (vanilla reaches them too). Spawns made by `P_PlayerThink` (puffs,
-    // missiles, a dying monster's drop) happen before `initial_generation` is
-    // taken, so they already thought above.
+    let mut order: Vec<Thinker> = (0..gs.mobjslab.slot_count())
+        .filter_map(|i| gs.mobjslab.handle_at(i))
+        .map(Thinker::Mobj)
+        .collect();
+    if level.is_some() {
+        order.extend(crate::thinkers::mover_thinkers(&gs.movers).map(Thinker::Mover));
+    }
+    order.retain(|t| (gen_lo..gen_hi).contains(&t.generation()));
+    // Generations are globally unique, so the ordering is total and stable.
+    order.sort_unstable_by_key(|t| t.generation());
+
+    for thinker in order {
+        match thinker {
+            Thinker::Mobj(handle) => run_mobj_thinker(gs, level.as_deref_mut(), handle),
+            Thinker::Mover(mover) => {
+                if let Some(lv) = level.as_deref_mut() {
+                    // The mover re-clips what stands in its sector, so an item
+                    // dropped just now needs its spawn floor first.
+                    crate::spawn::resolve_pending_spawns(gs, lv);
+                    crate::thinkers::run_mover(gs, lv, mover);
+                }
+            }
+        }
+    }
+}
+
+/// Run one actor's thinker, then fire the walkover lines it crossed (vanilla
+/// `P_TryMove` calls `P_CrossSpecialLine` during the move).
+fn run_mobj_thinker(gs: &mut GameState, mut level: Option<&mut Level>, handle: MobjHandle) {
+    // Skip freed mobjs (may have been removed by an earlier thinker).
+    let Some(mo) = gs.mobjslab.get(handle) else {
+        return;
+    };
+
+    // --- Nightmare respawn check ---
+    // On Nightmare, dead monsters (MF_COUNTKILL corpses) use movecount
+    // as a respawn timer.  After 420 tics (12 seconds) the corpse is
+    // replaced by a fresh monster at the original spawn point.
+    let respawns = gs.skill == crate::spawn::Skill::Nightmare
+        && mo.health <= 0
+        && mo.flags & flags::MF_COUNTKILL != 0
+        && mo.spawn_type != 0;
+    // p_nightmare_respawn handles timer increment and respawn.
+    // If it returns true, the corpse has been freed.
+    if respawns && crate::spawn::p_nightmare_respawn(gs, level.as_deref(), handle) {
+        return;
+    }
+
+    let result = tick_mobj(gs, handle, level.as_deref_mut());
+    if matches!(result, TickMobjResult::Remove) {
+        gs.mobjslab.free(handle);
+    }
+    if let Some(lv) = level {
+        crate::linedef_dispatch::dispatch_pending_monster_crossings(gs, lv);
+    }
+}
+
+/// Run every thinker created since the counter was at `initial_generation`.
+///
+/// Vanilla appends a new thinker to the END of the list, and `P_RunThinkers`
+/// walks the list until it reaches the end, so everything created DURING the
+/// thinker pass also thinks on the SAME tic: a missile a monster launches takes
+/// its first `P_XYMovement` step at once, a puff or blood splat rises and
+/// counts down its first tic straight away, and a lift a monster walked onto
+/// makes its first move. Keep going while those create more (vanilla reaches
+/// them too). What `P_PlayerThink` created (puffs, missiles, a dying monster's
+/// drop, a door) came before `initial_generation` was taken, so it already
+/// thought.
+fn run_new_thinkers(gs: &mut GameState, mut level: Option<&mut Level>, initial_generation: u32) {
     let mut lo = initial_generation;
     loop {
         let hi = gs.mobjslab.next_generation();
@@ -369,19 +389,7 @@ fn tick_same_tic_missiles(
         // Spawns made without a level (item drops from `P_DamageMobj`)
         // need their spawn floor before they first think.
         resolve_pending_spawns(gs, level.as_deref());
-        let order: Vec<MobjHandle> = actors_by_generation(&gs.mobjslab)
-            .into_iter()
-            .filter(|h| h.generation >= lo && h.generation < hi)
-            .collect();
-        for handle in order {
-            if gs.mobjslab.get(handle).is_none() {
-                continue;
-            }
-            let result = tick_mobj(gs, handle, level.as_deref_mut());
-            if matches!(result, TickMobjResult::Remove) {
-                gs.mobjslab.free(handle);
-            }
-        }
+        run_thinkers_in_range(gs, level.as_deref_mut(), lo, hi);
         lo = hi;
     }
 }
@@ -395,17 +403,15 @@ fn tick_same_tic_missiles(
 /// Processes all game objects in the correct order, matching Doom's
 /// `P_Ticker` / `P_RunThinkers`:
 ///
-/// 1. `tick_all_mobjs` — process all actor state machines
-/// 2. `tick_doors` — door movement
-/// 3. `tick_ceilings` — crusher/ceiling movement
-/// 4. `tick_floors` — floor movement
-/// 5. `tick_lifts` — lift movement
-/// 6. `tick_platforms` — perpetual platforms
-/// 7. `tick_lights` + `tick_sector_lights` — sector light effects
-/// 8. `tick_scrollers` — scrolling wall textures
-/// 9. `tick_conveyors` — conveyor belt forces
-/// 10. (Missiles are advanced per-actor inside `tick_all_mobjs`, step 1.)
-/// 11. Increment `gs.stats.level_time`
+/// 1. The thinkers created by the level setup: actors, then the doors of
+///    sector specials 10 and 14
+/// 2. `tick_lights` + `tick_sector_lights` — sector light effects, also
+///    created by the setup
+/// 3. The thinkers created during play, actors and sector movers mixed in
+///    creation order, including those created this tic
+/// 4. `tick_scrollers` — scrolling wall textures
+/// 5. `tick_conveyors` — conveyor belt forces
+/// 6. Increment `gs.stats.level_time`
 ///
 /// This does NOT process player input — call `tick_player` before this.
 pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
@@ -415,101 +421,48 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
     let initial_generation = gs.mobjslab.next_generation();
 
     // Vanilla's single thinker list runs in creation order:
-    //   [setup map things]  [setup sector specials]  [gameplay spawns]
+    //   [setup map things]  [setup sector specials]  [created during play]
     // Sector-light thinkers (which draw P_Random) were created during
-    // P_SpawnSpecials — after every map monster but before any actor spawned
+    // P_SpawnSpecials — after every map monster but before anything created
     // during play. When the setup boundary has been frozen we reproduce that
-    // ordering: tick setup monsters, then the sector-light pass, then
-    // gameplay-spawned actors. Otherwise fall back to the legacy "all mobjs,
-    // then lights" order (unit tests and callers that never freeze it).
+    // ordering. Otherwise fall back to the legacy "all thinkers, then lights"
+    // order (unit tests and callers that never freeze it).
     let boundary = gs.thinker_setup_boundary;
-    if boundary == u32::MAX {
-        // 1. Advance all actor state machines.
-        tick_all_mobjs(gs, level.as_deref_mut());
-
-        resolve_pending_spawns(gs, level.as_deref());
-
-        // 1d. Walkover specials monsters crossed during the actor pass.
-        if let Some(lv) = level.as_deref_mut() {
-            crate::linedef_dispatch::dispatch_pending_monster_crossings(gs, lv);
-        }
-
-        // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
-        let before_movers = gs.mobjslab.next_generation();
-        if let Some(lv) = level.as_deref_mut() {
-            crate::specials::tick_doors(gs, lv);
-            crate::ceiling::tick_ceilings(gs, lv);
-            crate::specials::tick_floors(gs, lv);
-            crate::specials::tick_lifts(gs, lv);
-            crate::specials::tick_platforms(gs, lv);
-
-            // 7. Light effects.
-            crate::specials::tick_lights(gs, lv);
-            crate::specials::tick_sector_lights(gs, lv);
-        }
-        // What the movers spawned thinks on the same tic (see below).
-        tick_same_tic_missiles(gs, level.as_deref_mut(), before_movers);
-    } else {
-        // 1a. Setup-era actors (created by P_SetupLevel).
-        tick_existing_mobjs_in_gen_range(gs, level.as_deref_mut(), 0, boundary, initial_generation);
-
-        // 1b. Setup-time sector-light thinkers tick here, at their vanilla
-        //     thinker-list position (before any gameplay-spawned actor).
-        if let Some(lv) = level.as_deref_mut() {
-            crate::specials::tick_lights(gs, lv);
-            crate::specials::tick_sector_lights(gs, lv);
-        }
-
-        // 1c. Gameplay-era actors (missiles, etc.) and this-tic-spawned
-        //     missiles, all after the setup-time lights.
-        tick_existing_mobjs_in_gen_range(
+    let frozen = boundary != u32::MAX;
+    if frozen {
+        run_thinkers_in_range(
             gs,
             level.as_deref_mut(),
-            boundary,
-            initial_generation,
-            initial_generation,
+            0,
+            boundary.min(initial_generation),
         );
-        tick_same_tic_missiles(gs, level.as_deref_mut(), initial_generation);
-        resolve_pending_spawns(gs, level.as_deref());
-
-        // 1d. Walkover specials monsters crossed during the actor pass (vanilla
-        //     `P_CrossSpecialLine`), dispatched before the sector movers so an
-        //     activated lift steps on the same tic.
-        if let Some(lv) = level.as_deref_mut() {
-            crate::linedef_dispatch::dispatch_pending_monster_crossings(gs, lv);
-        }
-
-        // 2-6. Sector movers (doors, ceilings, floors, lifts, platforms).
-        //      RNG-neutral; kept after the actor passes as before.
-        let before_movers = gs.mobjslab.next_generation();
-        if let Some(lv) = level.as_deref_mut() {
-            crate::specials::tick_doors(gs, lv);
-            crate::ceiling::tick_ceilings(gs, lv);
-            crate::specials::tick_floors(gs, lv);
-            crate::specials::tick_lifts(gs, lv);
-            crate::specials::tick_platforms(gs, lv);
-        }
-        // What the movers spawned (blood sprayed by a crusher, a crushed
-        // monster's drop) is appended to the thinker list after them, so
-        // vanilla's `P_RunThinkers` reaches it on the same tic.
-        tick_same_tic_missiles(gs, level.as_deref_mut(), before_movers);
+        tick_light_thinkers(gs, level.as_deref_mut());
+        run_thinkers_in_range(gs, level.as_deref_mut(), boundary, initial_generation);
+        run_new_thinkers(gs, level.as_deref_mut(), initial_generation);
+    } else {
+        tick_all_mobjs(gs, level.as_deref_mut());
+        tick_light_thinkers(gs, level.as_deref_mut());
     }
 
-    // 8. Scrolling walls (no level mutation needed).
+    // Scrolling walls (no level mutation needed).
     crate::specials::tick_scrollers(gs);
 
-    // 9. Conveyor belts: push actors standing in conveyor sectors.
+    // Conveyor belts: push actors standing in conveyor sectors.
     crate::specials::tick_conveyors(gs, level.as_deref());
 
-    // 10. Missiles are advanced inside `tick_all_mobjs` (vanilla `P_MobjThinker`
-    //     runs `P_XYMovement`/`P_ZMovement` per missile in thinker order), so
-    //     there is no longer a separate projectile-stepping pass here.
-
-    // Items dropped by things the movers crushed this tic.
+    // Items dropped by the last things to die this tic.
     resolve_pending_spawns(gs, level.as_deref());
 
-    // 11. Increment level time.
+    // Increment level time.
     gs.stats.level_time = gs.stats.level_time.wrapping_add(1);
+}
+
+/// The sector-light thinkers, when there is a level to light.
+fn tick_light_thinkers(gs: &mut GameState, level: Option<&mut Level>) {
+    if let Some(lv) = level {
+        crate::specials::tick_lights(gs, lv);
+        crate::specials::tick_sector_lights(gs, lv);
+    }
 }
 
 /// [`crate::spawn::resolve_pending_spawns`] when there is a level; without
@@ -579,14 +532,13 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
             false
         }
     });
-    // Vanilla's `onground` global is set by `P_MovePlayer` from the cached
-    // `floorz`; nothing moves the player between there and `P_CalcHeight`.
-    let onground = player_onground(gs, level.as_deref());
     if can_move {
-        p_move_player(gs, cmd, onground);
+        // `P_MovePlayer` sets `onground`; a frozen player keeps the old one.
+        gs.player.onground = player_onground(gs, level.as_deref());
+        p_move_player(gs, cmd);
     }
     let ceilingz = player_ceilingz(gs, level.as_deref());
-    crate::player_view::calc_height(gs, onground, ceilingz);
+    crate::player_view::calc_height(gs, ceilingz);
 
     if let Some(lv) = level.as_deref_mut() {
         crate::specials::p_player_in_special_sector(gs, lv);
@@ -762,8 +714,9 @@ impl GameState {
 /// the facing (and strafe) direction while on the ground, and start the run
 /// animation. Only momentum changes here; the player's mobj integrates it
 /// when the thinker loop reaches it (`p_xy_movement_player`).
-fn p_move_player(gs: &mut GameState, cmd: TicCmd, onground: bool) {
+fn p_move_player(gs: &mut GameState, cmd: TicCmd) {
     let handle = gs.player.handle;
+    let onground = gs.player.onground;
     let Some(mo) = gs.mobjslab.get_mut(handle) else {
         return;
     };
@@ -1036,9 +989,9 @@ fn p_death_think(gs: &mut GameState, level: Option<&Level>) {
     // the floor, then `P_CalcHeight` places the eye.
     gs.player.viewheight = crate::player_view::sink_dead_viewheight(gs.player.viewheight);
     gs.player.deltaviewheight = Fixed16_16::ZERO;
-    let onground = player_onground(gs, level);
+    gs.player.onground = player_onground(gs, level);
     let ceilingz = player_ceilingz(gs, level);
-    crate::player_view::calc_height(gs, onground, ceilingz);
+    crate::player_view::calc_height(gs, ceilingz);
 
     let attacker = gs.player.attacker;
     if attacker != MobjHandle::NULL && attacker != handle {
@@ -1391,7 +1344,7 @@ fn p_xy_movement_mobj(gs: &mut GameState, handle: MobjHandle, level: Option<&Lev
                     // tag-3 lift, so the player falling onto it lands on the
                     // already-descended floor rather than 5 tics early). Recorded
                     // here and dispatched by `dispatch_pending_monster_crossings`
-                    // after the actor pass, before the sector movers — same tic.
+                    // right after this actor has thought.
                     crate::linedef_dispatch::queue_monster_crossings(
                         gs, lv, handle, old_x, old_y, ptryx, ptryy,
                     );

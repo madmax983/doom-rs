@@ -24,7 +24,7 @@
 
 use crate::mobj::{MobjHandle, flags};
 use crate::prelude::*;
-use crate::state::GameState;
+use crate::state::{CrushBehavior, GameState};
 use doom_map::{Level, SIDEDEF_NONE};
 use doom_types::Fixed16_16;
 use doom_types::mobj_kind::MobjKind;
@@ -272,7 +272,8 @@ fn set_plane_height(level: &mut Level, sector: usize, surface: Surface, height: 
 ///   `//return crushed;` quirk).
 /// - A step that does not fit puts the plane back and returns
 ///   [`PlaneResult::Crushed`]. A crushing mover (`crush`) moving into the
-///   blocker (floor up, ceiling down) keeps the new height instead. A rising
+///   blocker (floor up, ceiling down) keeps the new height instead;
+///   [`CrushBehavior::CrushAndRevert`] damages it and still goes back. A rising
 ///   ceiling never fails (vanilla's check is `#if 0`).
 ///
 /// An out-of-range `sector` returns `PastDest` so the caller drops its mover.
@@ -282,13 +283,15 @@ pub fn t_move_plane(
     sector: usize,
     speed: Fixed16_16,
     dest: Fixed16_16,
-    crush: bool,
+    crush: CrushBehavior,
     surface: Surface,
     up: bool,
 ) -> PlaneResult {
     if sector >= level.sectors.len() {
         return PlaneResult::PastDest;
     }
+    // Vanilla passes `crush` on as a truth value, but tests `crush == true`.
+    let crunch = crush != CrushBehavior::NoCrush;
     let entries = capture(gs, level, sector);
     let lastpos = plane_height(level, sector, surface);
 
@@ -299,16 +302,16 @@ pub fn t_move_plane(
     };
     if past {
         set_plane_height(level, sector, surface, dest);
-        if p_change_sector(gs, level, &entries, crush) {
+        if p_change_sector(gs, level, &entries, crunch) {
             set_plane_height(level, sector, surface, lastpos);
-            p_change_sector(gs, level, &entries, crush);
+            p_change_sector(gs, level, &entries, crunch);
         }
         return PlaneResult::PastDest;
     }
 
     let next = if up { lastpos + speed } else { lastpos - speed };
     set_plane_height(level, sector, surface, next);
-    let nofit = p_change_sector(gs, level, &entries, crush);
+    let nofit = p_change_sector(gs, level, &entries, crunch);
     // Moving away from the things (floor down, ceiling up) never crushes
     // them, so `crush` keeps the plane only when moving into them.
     let into_things = matches!(
@@ -318,10 +321,10 @@ pub fn t_move_plane(
     match (surface, up) {
         (Surface::Ceiling, true) => PlaneResult::Ok,
         _ if !nofit => PlaneResult::Ok,
-        _ if crush && into_things => PlaneResult::Crushed,
+        _ if crush == CrushBehavior::Crush && into_things => PlaneResult::Crushed,
         _ => {
             set_plane_height(level, sector, surface, lastpos);
-            p_change_sector(gs, level, &entries, crush);
+            p_change_sector(gs, level, &entries, crunch);
             PlaneResult::Crushed
         }
     }

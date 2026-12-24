@@ -58,6 +58,14 @@
 //! - `movement::p_slide_move_vanilla` after a teleport fired by one of its
 //!   tries: the zeroed momentum makes the rest of the slide (`P_HitSlideLine`
 //!   included) a zero move, so the actor stays on the destination.
+//! - `tic::run_thinkers_in_range`: actors and movers numbered by one counter
+//!   and sorted by it are exactly vanilla's thinker list; every `EV_*`
+//!   function leaves at most one mover per sector.
+//! - `doors` (vanilla `p_doors.c`): a player's use always turns a moving
+//!   raise door round, a monster's never closes one, and a sector special 14
+//!   door opens on tic 10,500.
+//! - `floors::t_move_floor`: a floor that changes its flat keeps the old one
+//!   until exactly the tic it arrives.
 //!
 //! The concrete 256 byte values of `RNG_TABLE` live in `random.rs` and are
 //! pinned byte-for-byte by the `rng_table_matches_vanilla_anchor_values` unit
@@ -1081,6 +1089,165 @@ proof fn lemma_teleport_freeze(n: nat)
     }
 }
 
+/// `player_t` as the view sees it around a teleport: `onground` and the
+/// remaining `reactiontime`.
+pub struct GroundState {
+    pub onground: bool,
+    pub reactiontime: nat,
+}
+
+/// Models `tic::tick_player`'s use of `onground` for one tic, where `feet`
+/// is this tic's `mo->z <= mo->floorz`: `P_MovePlayer` stores it unless
+/// `reactiontime` skips the call.
+pub open spec fn ground_step(s: GroundState, feet: bool) -> GroundState {
+    if s.reactiontime == 0 {
+        GroundState { onground: feet, reactiontime: 0 }
+    } else {
+        GroundState { onground: s.onground, reactiontime: (s.reactiontime - 1) as nat }
+    }
+}
+
+/// `ground_step` over a run of tics.
+pub open spec fn ground_run(s: GroundState, feet: Seq<bool>) -> GroundState
+    decreases feet.len(),
+{
+    if feet.len() == 0 {
+        s
+    } else {
+        ground_step(ground_run(s, feet.drop_last()), feet.last())
+    }
+}
+
+/// While frozen, `onground` keeps its value from before the teleport,
+/// wherever the feet are; the first tic after the freeze reads them again.
+proof fn lemma_onground_is_stale_while_frozen(s: GroundState, feet: Seq<bool>)
+    ensures
+        feet.len() <= s.reactiontime ==> ground_run(s, feet) == (GroundState {
+            onground: s.onground,
+            reactiontime: (s.reactiontime - feet.len()) as nat,
+        }),
+        feet.len() == s.reactiontime + 1 ==> ground_run(s, feet).onground == feet.last(),
+    decreases feet.len(),
+{
+    if feet.len() > 0 {
+        lemma_onground_is_stale_while_frozen(s, feet.drop_last());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// P_CheckPosition's combined opening (movement::check_position)
+// ---------------------------------------------------------------------------
+
+/// `tmfloorz`, `tmceilingz` and `tmdropoffz`; also one line's `P_LineOpening`
+/// (`openbottom`, `opentop`, `lowfloor`).
+pub struct Opening {
+    pub floorz: int,
+    pub ceilingz: int,
+    pub dropoffz: int,
+}
+
+pub open spec fn min_int(a: int, b: int) -> int { if a < b { a } else { b } }
+
+pub open spec fn max_int(a: int, b: int) -> int { if a > b { a } else { b } }
+
+/// `PIT_CheckLine`'s three comparisons for one two-sided line.
+pub open spec fn narrow(tm: Opening, line: Opening) -> Opening {
+    Opening {
+        floorz: max_int(tm.floorz, line.floorz),
+        ceilingz: min_int(tm.ceilingz, line.ceilingz),
+        dropoffz: min_int(tm.dropoffz, line.dropoffz),
+    }
+}
+
+/// The line pass over `lines`, from the sector under the centre.
+pub open spec fn combined(centre: Opening, lines: Seq<Opening>) -> Opening
+    decreases lines.len(),
+{
+    if lines.len() == 0 {
+        centre
+    } else {
+        narrow(combined(centre, lines.drop_last()), lines.last())
+    }
+}
+
+/// Models `CheckedPosition::admits` for a walker (none of `MF_NOCLIP`,
+/// `MF_TELEPORT`, `MF_DROPOFF`, `MF_FLOAT`) with its feet at `z`.
+pub open spec fn admits(tm: Opening, z: int, height: int) -> bool {
+    &&& tm.ceilingz - tm.floorz >= height
+    &&& tm.ceilingz - z >= height
+    &&& tm.floorz - z <= 24
+    &&& tm.floorz - tm.dropoffz <= 24
+}
+
+/// The combined opening lies within the centre's sector and every line's
+/// opening.
+proof fn lemma_combined_within_each(centre: Opening, lines: Seq<Opening>)
+    ensures
+        combined(centre, lines).floorz >= centre.floorz,
+        combined(centre, lines).ceilingz <= centre.ceilingz,
+        combined(centre, lines).dropoffz <= centre.dropoffz,
+        forall|i: int| 0 <= i < lines.len() ==> {
+            &&& combined(centre, lines).floorz >= (#[trigger] lines[i]).floorz
+            &&& combined(centre, lines).ceilingz <= lines[i].ceilingz
+            &&& combined(centre, lines).dropoffz <= lines[i].dropoffz
+        },
+    decreases lines.len(),
+{
+    if lines.len() > 0 {
+        let init = lines.drop_last();
+        lemma_combined_within_each(centre, init);
+        assert forall|i: int| 0 <= i < lines.len() implies {
+            &&& combined(centre, lines).floorz >= (#[trigger] lines[i]).floorz
+            &&& combined(centre, lines).ceilingz <= lines[i].ceilingz
+            &&& combined(centre, lines).dropoffz <= lines[i].dropoffz
+        } by {
+            if i < init.len() {
+                assert(init[i] == lines[i]);
+            }
+        }
+    }
+}
+
+/// Checking the combined opening is at least as strict as checking each line
+/// alone: a move it admits passes every line's own test.
+proof fn lemma_admitted_passes_each_line(centre: Opening, lines: Seq<Opening>, z: int, height: int)
+    requires
+        admits(combined(centre, lines), z, height),
+    ensures
+        forall|i: int| 0 <= i < lines.len() ==> admits(#[trigger] lines[i], z, height),
+{
+    lemma_combined_within_each(centre, lines);
+}
+
+/// It is strictly stricter: a 20-unit step and a 72-unit ceiling each admit
+/// a 56-unit actor, and together they do not.
+proof fn lemma_two_passable_lines_can_block()
+    ensures
+        ({
+            let centre = Opening { floorz: 0, ceilingz: 128, dropoffz: 0 };
+            let step = Opening { floorz: 20, ceilingz: 128, dropoffz: 0 };
+            let low = Opening { floorz: 0, ceilingz: 72, dropoffz: 0 };
+            &&& admits(narrow(centre, step), 0, 56)
+            &&& admits(narrow(centre, low), 0, 56)
+            &&& !admits(combined(centre, seq![step, low]), 0, 56)
+        }),
+{
+    let centre = Opening { floorz: 0, ceilingz: 128, dropoffz: 0 };
+    let step = Opening { floorz: 20, ceilingz: 128, dropoffz: 0 };
+    let low = Opening { floorz: 0, ceilingz: 72, dropoffz: 0 };
+    let lines = seq![step, low];
+    assert(lines.drop_last() =~= seq![step]);
+    assert(seq![step].drop_last() =~= Seq::<Opening>::empty());
+    reveal_with_fuel(combined, 3);
+}
+
+/// Without a blocker the order of two lines does not matter.
+proof fn lemma_narrow_commutes(tm: Opening, a: Opening, b: Opening)
+    ensures
+        narrow(narrow(tm, a), b) == narrow(narrow(tm, b), a),
+{
+}
+
 // ---------------------------------------------------------------------------
 // PIT_CheckThing item touches (pickups::check_thing_touches)
 // ---------------------------------------------------------------------------
@@ -1584,7 +1751,7 @@ proof fn lemma_newest_first_unique(a: Seq<int>, b: Seq<int>)
 }
 
 // ---------------------------------------------------------------------------
-// Door wait at the top (specials::DOOR_WAIT, vanilla VDOORWAIT)
+// Door wait at the top (doors::VDOORWAIT)
 // ---------------------------------------------------------------------------
 
 /// Vanilla `VDOORWAIT`.
@@ -1671,6 +1838,199 @@ proof fn lemma_first_save_after_f6_picks(q: int, saves: Seq<int>)
         quick_after_saves(quick_after_f6(q), saves) == saves[0],
 {
     lemma_picked_slot_is_stable(saves[0], saves.subrange(1, saves.len() as int));
+}
+
+// ---------------------------------------------------------------------------
+// The thinker list (tic::run_thinkers_in_range, thinkers.rs; ADR 0020)
+// ---------------------------------------------------------------------------
+
+/// The thinker list as creation numbers: `P_AddThinker` appends, so it runs
+/// strictly from the oldest thinker to the newest.
+pub open spec fn oldest_first(s: Seq<int>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < s.len() ==> s[i] < s[j]
+}
+
+/// `P_AddThinker`: a thinker that takes the next number goes last, whether it
+/// is an actor or a mover, and the list stays oldest first.
+proof fn lemma_add_thinker_keeps_order(s: Seq<int>, next: int)
+    requires
+        oldest_first(s),
+        forall|i: int| 0 <= i < s.len() ==> s[i] < next,
+    ensures
+        oldest_first(s.push(next)),
+        forall|i: int| 0 <= i < s.push(next).len() ==> s.push(next)[i] < next + 1,
+{
+}
+
+/// `P_RemoveThinker`: removing a thinker keeps the others in order.
+proof fn lemma_remove_thinker_keeps_order(s: Seq<int>, k: int)
+    requires
+        oldest_first(s),
+        0 <= k < s.len(),
+    ensures
+        oldest_first(s.remove(k)),
+{
+    let t = s.remove(k);
+    assert forall|i: int, j: int| 0 <= i < j < t.len() implies t[i] < t[j] by {
+        let si = if i < k { i } else { i + 1 };
+        let sj = if j < k { j } else { j + 1 };
+        assert(t[i] == s[si] && t[j] == s[sj]);
+    }
+}
+
+/// Two oldest-first lists with the same thinkers are the same list. So the
+/// actors and the four mover lists, merged and sorted by number, are exactly
+/// vanilla's thinker list.
+proof fn lemma_thinker_order_unique(a: Seq<int>, b: Seq<int>)
+    requires
+        oldest_first(a),
+        oldest_first(b),
+        a.len() == b.len(),
+        forall|x: int| a.contains(x) <==> b.contains(x),
+    ensures
+        a == b,
+{
+    let na = a.map_values(|x: int| -x);
+    let nb = b.map_values(|x: int| -x);
+    assert forall|x: int| na.contains(x) <==> nb.contains(x) by {
+        if na.contains(x) {
+            let k = choose|k: int| 0 <= k < na.len() && na[k] == x;
+            assert(a[k] == -x);
+            assert(b.contains(-x));
+            let m = choose|m: int| 0 <= m < b.len() && b[m] == -x;
+            assert(nb[m] == x);
+        }
+        if nb.contains(x) {
+            let k = choose|k: int| 0 <= k < nb.len() && nb[k] == x;
+            assert(b[k] == -x);
+            assert(a.contains(-x));
+            let m = choose|m: int| 0 <= m < a.len() && a[m] == -x;
+            assert(na[m] == x);
+        }
+    }
+    lemma_newest_first_unique(na, nb);
+    assert forall|i: int| 0 <= i < a.len() implies a[i] == b[i] by {
+        assert(na[i] == nb[i]);
+    }
+    assert(a =~= b);
+}
+
+// ---------------------------------------------------------------------------
+// sector->specialdata: one mover per sector (SectorMovers::sector_has_mover)
+// ---------------------------------------------------------------------------
+
+/// Starting a mover on sector `s` when the sectors in `owned` have one: the
+/// `if (sec->specialdata) continue;` of every tagged `EV_*` function.
+pub open spec fn start_mover(owned: Seq<int>, s: int) -> Seq<int> {
+    if owned.contains(s) { owned } else { owned.push(s) }
+}
+
+/// No sector ever gets a second mover, and the sector has one afterwards.
+proof fn lemma_one_mover_per_sector(owned: Seq<int>, s: int)
+    requires
+        owned.no_duplicates(),
+    ensures
+        start_mover(owned, s).no_duplicates(),
+        start_mover(owned, s).contains(s),
+{
+    if !owned.contains(s) {
+        let t = owned.push(s);
+        assert(t[owned.len() as int] == s);
+        assert forall|i: int, j: int| 0 <= i < t.len() && 0 <= j < t.len() && i != j implies t[i]
+            != t[j] by {
+            if i < owned.len() {
+                assert(owned.contains(owned[i]));
+            }
+            if j < owned.len() {
+                assert(owned.contains(owned[j]));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// doors.rs: using a moving raise door (EV_VerticalDoor), and special 14
+// ---------------------------------------------------------------------------
+
+/// `vldoor_t::direction`: -1 down, 0 waiting, 1 up, 2 initial wait.
+pub open spec fn use_door(direction: int, is_player: bool) -> int {
+    if direction == -1 {
+        1
+    } else if is_player {
+        -1
+    } else {
+        direction
+    }
+}
+
+/// A player's use always turns the door round: open, opening and waiting
+/// doors close, a closing door opens, and a second use undoes the first.
+/// A monster's use never closes a door.
+proof fn lemma_using_a_door(direction: int)
+    requires
+        -1 <= direction <= 2,
+    ensures
+        use_door(direction, true) != direction,
+        direction >= 0 ==> use_door(direction, true) == -1,
+        use_door(use_door(direction, true), true) == -use_door(direction, true),
+        use_door(direction, false) >= 0,
+{
+}
+
+/// A sector special 14 door stays shut for five minutes to the tic: its
+/// countdown of `5 * 60 * 35` first reaches 0 on tic 10,500.
+proof fn lemma_special_14_opens_after_five_minutes(n: nat)
+    requires
+        1 <= n <= 10500,
+    ensures
+        (5 * 60 * 35 - n == 0) <==> (n == 10500),
+        5 * 60 * 35 - n >= 0,
+{
+}
+
+// ---------------------------------------------------------------------------
+// floors.rs: lowerAndChange and donutRaise change the floor on arrival
+// ---------------------------------------------------------------------------
+
+/// The flat of a floor moving `h -> dest` after `n` tics: `T_MoveFloor` sets
+/// the new one only when `T_MovePlane` returns `pastdest`.
+pub open spec fn flat_after(h: int, speed: int, dest: int, old: int, new: int, n: nat) -> int
+    decreases n,
+{
+    if n == 0 {
+        old
+    } else if plane_step_down(h, speed, dest).1 {
+        new
+    } else {
+        flat_after(plane_step_down(h, speed, dest).0, speed, dest, old, new, (n - 1) as nat)
+    }
+}
+
+/// The floor keeps its old flat on every tic before the one that arrives,
+/// and has the new one from then on.
+proof fn lemma_flat_changes_on_arrival(h: int, speed: int, dest: int, old: int, new: int, n: nat)
+    requires
+        speed > 0,
+        h >= dest,
+    ensures
+        n < steps_to_pastdest(h, speed, dest) ==> flat_after(h, speed, dest, old, new, n) == old,
+        n >= steps_to_pastdest(h, speed, dest) ==> flat_after(h, speed, dest, old, new, n) == new,
+    decreases n,
+{
+    lemma_steps_positive(h, speed, dest);
+    if n > 0 && h - speed >= dest {
+        lemma_flat_changes_on_arrival(h - speed, speed, dest, old, new, (n - 1) as nat);
+    }
+}
+
+proof fn lemma_steps_positive(h: int, speed: int, dest: int)
+    ensures
+        steps_to_pastdest(h, speed, dest) >= 1,
+    decreases h - dest + 1,
+{
+    if speed > 0 && h >= dest && h - speed >= dest {
+        lemma_steps_positive(h - speed, speed, dest);
+    }
 }
 
 // ---------------------------------------------------------------------------

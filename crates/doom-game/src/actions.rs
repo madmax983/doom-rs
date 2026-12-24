@@ -734,7 +734,7 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
         // player (a monster is `thing`, not `thing->player`). We cannot mutate
         // the level here (the AI tick borrows it immutably), so record the
         // monster-crossable lines the step crossed and dispatch them right after
-        // the actor pass, before the sector movers run — the same tic, so an
+        // this thinker, before the next one runs — the same tic, so an
         // activated lift still takes its first step this tic (vanilla appends the
         // plat thinker to the running list). Without this a monster silently
         // walks over lift/teleport/raise-door trigger lines it should activate
@@ -796,7 +796,7 @@ pub fn p_move(gs: &mut GameState, handle: MobjHandle, level: Option<&Level>) -> 
         let mut good = false;
         if let Some(lv) = level {
             for &ld_idx in spechit.iter().rev() {
-                if monster_use_special_line(gs, lv, ld_idx) {
+                if monster_use_special_line(gs, lv, handle, ld_idx) {
                     good = true;
                 }
             }
@@ -824,12 +824,8 @@ fn float_tm_floorz(
     if mo.flags & flags::MF_FLOAT == 0 {
         return None;
     }
-    let height = mo.height;
-    if !crate::movement::p_check_position(&gs.mobjslab, handle, x, y, level, false) {
-        return None;
-    }
-    let (tmfloorz, tmceilingz) = crate::movement::tm_heights(&gs.mobjslab, handle, x, y, level)?;
-    (tmceilingz - tmfloorz >= height).then_some(tmfloorz)
+    let tm = crate::movement::check_position(&gs.mobjslab, handle, x, y, level)?;
+    tm.fits(mo.height).then_some(tm.floorz)
 }
 
 /// Port of vanilla `P_UseSpecialLine` restricted to the monster (`!thing->player`)
@@ -851,7 +847,12 @@ fn float_tm_floorz(
 /// "activation failed" result would — makes the monster repath a tic vanilla
 /// does not, injecting extra `P_Random` draws (DEMO3/E1M7 leveltime 1240: an
 /// imp blocked by the closed yellow-locked door on ld904 must NOT repath).
-fn monster_use_special_line(gs: &mut GameState, level: &Level, ld_idx: usize) -> bool {
+fn monster_use_special_line(
+    gs: &mut GameState,
+    level: &Level,
+    handle: MobjHandle,
+    ld_idx: usize,
+) -> bool {
     let Some(ld) = level.linedefs.get(ld_idx) else {
         return false;
     };
@@ -864,7 +865,7 @@ fn monster_use_special_line(gs: &mut GameState, level: &Level, ld_idx: usize) ->
             // `EV_VerticalDoor` returns early for the locked 32/33/34. In every
             // case the line counts as used, exactly like vanilla's `return true`.
             if ld.special == 1 {
-                crate::specials::monster_activate_door_linedef(gs, level, ld_idx);
+                crate::doors::ev_vertical_door(gs, level, ld_idx, handle);
             }
             true
         }
@@ -3002,7 +3003,7 @@ mod tests {
             "monster should still open a blocking door even when the door lives in a neighbouring blockmap cell"
         );
         assert_eq!(
-            gs.movers.active_doors[0].sector, 1,
+            gs.movers.active_doors[0].sector_index, 1,
             "monster should open the actual blocking door"
         );
     }

@@ -12,21 +12,18 @@
 // The dispatch tables read as vanilla's bare special names (`DoorOpen`, ...).
 #![allow(clippy::enum_glob_use)]
 
-use crate::prelude::*;
-
 use doom_map::Level;
-use doom_types::{FIXED_ONE, Fixed16_16};
 
+use crate::ceiling::{CeilingAction, ceiling_action, do_ceiling_action};
+use crate::doors::{ev_do_door, ev_vertical_door};
+use crate::floors::{StairType, ev_build_stairs, ev_do_donut, ev_do_floor_line};
 use crate::mobj::MobjHandle;
 use crate::movement::LineCrossing;
-use crate::state::{ExitRequest, GameState, LockedDoorColor, SoundRequest};
+use crate::plats::{ev_do_plat, ev_stop_plat};
+use crate::state::{
+    DoorKind, ExitRequest, FloorType, GameState, LockedDoorColor, PlatType, SoundRequest,
+};
 use crate::switch::KeyType;
-use doom_types::sfx::SfxId;
-
-/// Raise-and-change plats move at half a map unit per tic (vanilla
-/// `PLATSPEED/2 = FRACUNIT/2`), unlike ordinary floor movers which step a
-/// whole unit per tic.
-const PLAT_HALF_SPEED: Fixed16_16 = Fixed16_16::from_raw(FIXED_ONE.raw() / 2);
 
 // ---------------------------------------------------------------------------
 // Trigger types
@@ -56,149 +53,118 @@ pub enum TriggerType {
 #[must_use]
 pub const fn classify_trigger(special: u16) -> Option<TriggerType> {
     use TriggerType::*;
-    match special {
-        // --- W1: Walk once ---
-        2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 13 | 16 | 17 | 19 | 22 | 25 | 30 | 35 | 36 | 37 | 38
-        | 39 | 40 | 44 | 52 | 53 | 54 | 56 | 57 | 58 | 59 | 100 | 104 | 108 | 109 | 110 | 124
-        | 125 | 141 => Some(WalkOnce),
+    Some(match special {
+        // P_CrossSpecialLine, "TRIGGERS" (the special is cleared).
+        2..=6
+        | 8
+        | 10
+        | 12
+        | 13
+        | 16
+        | 17
+        | 19
+        | 22
+        | 25
+        | 30
+        | 35..=40
+        | 44
+        | 52..=54
+        | 56..=59
+        | 100
+        | 104
+        | 108..=110
+        | 119
+        | 121
+        | 124
+        | 125
+        | 130
+        | 141 => WalkOnce,
 
-        // --- WR: Walk repeat ---
-        72 | 73 | 74 | 75 | 76 | 77 | 79 | 80 | 81 | 82 | 83 | 84 | 86 | 87 | 88 | 89 | 90 | 91
-        | 92 | 93 | 94 | 95 | 96 | 97 | 98 | 105 | 106 | 107 | 120 | 126 => Some(WalkRepeat),
+        // P_CrossSpecialLine, "RETRIGGERS".
+        72..=77 | 79..=84 | 86..=98 | 105..=107 | 120 | 126 | 128 | 129 => WalkRepeat,
 
-        // --- S1: Switch once ---
-        7 | 9 | 11 | 14 | 15 | 18 | 20 | 21 | 23 | 29 | 41 | 49 | 51 | 55 | 71 | 101 | 102
-        | 103 | 112 | 113 | 114 | 115 | 116 | 122 | 127 | 131 | 132 | 133 | 135 | 137 | 140 => {
-            Some(SwitchOnce)
-        }
+        // P_UseSpecialLine: the manual doors that EV_VerticalDoor clears, then
+        // the switches with `P_ChangeSwitchTexture(line, 0)`.
+        31..=34
+        | 118
+        | 7
+        | 9
+        | 11
+        | 14
+        | 15
+        | 18
+        | 20
+        | 21
+        | 23
+        | 29
+        | 41
+        | 49
+        | 50
+        | 51
+        | 55
+        | 71
+        | 101..=103
+        | 111..=113
+        | 122
+        | 127
+        | 131
+        | 133
+        | 135
+        | 137
+        | 140 => SwitchOnce,
 
-        // --- SR: Switch repeat ---
-        42 | 43 | 45 | 60 | 61 | 62 | 63 | 64 | 65 | 66 | 67 | 68 | 69 | 70 | 78 | 99 | 111
-        | 117 | 118 | 123 | 134 | 136 | 138 | 139 => Some(SwitchRepeat),
+        // P_UseSpecialLine: the raise doors, then the buttons
+        // (`P_ChangeSwitchTexture(line, 1)`).
+        1
+        | 26..=28
+        | 117
+        | 42
+        | 43
+        | 45
+        | 60..=70
+        | 99
+        | 114..=116
+        | 123
+        | 132
+        | 134
+        | 136
+        | 138
+        | 139 => SwitchRepeat,
 
-        // --- DR: Door use repeat (special category, treated as SwitchRepeat) ---
-        1 | 26 | 27 | 28 => Some(SwitchRepeat),
+        // P_ShootSpecialLine.
+        24 | 47 => GunOnce,
+        46 => GunRepeat,
 
-        // --- D1: Door use once ---
-        31..=34 => Some(SwitchOnce),
-
-        // --- G1: Gun once ---
-        24 | 46 | 47 => {
-            // 24: G1 floor raise to ceiling
-            // 46: GR door open stay (actually GR, see below)
-            // 47: G1 floor raise to next higher
-            // Reclassify 46 as GunRepeat below
-            Some(GunOnce)
-        }
-
-        // Passive specials (no trigger)
-        48 | 85 => None, // scrolling textures
-
-        _ => None,
-    }
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
 // Linedef effect types
 // ---------------------------------------------------------------------------
 
-/// What effect a linedef activation produces.
+/// What effect a linedef activation produces: the vanilla `EV_*` call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinedefEffect {
-    // Doors
-    /// Open door, stays open.
-    DoorOpen,
-    /// Close door.
-    DoorClose,
-    /// Open, wait, close (standard door).
-    DoorOpenWaitClose,
-    /// Close, wait 30s, open.
-    DoorCloseWaitOpen,
-    /// Fast open, stays open.
-    DoorBlazeOpen,
-    /// Fast close.
-    DoorBlazeClose,
-    /// Fast open, wait, close.
-    DoorBlazeOpenWaitClose,
-    /// Blue-key locked door (open wait close).
-    DoorLockedBlue,
-    /// Red-key locked door (open wait close).
-    DoorLockedRed,
-    /// Yellow-key locked door (open wait close).
-    DoorLockedYellow,
-    /// Blue-key locked door (open stay).
-    DoorLockedBlueOpen,
-    /// Red-key locked door (open stay).
-    DoorLockedRedOpen,
-    /// Yellow-key locked door (open stay).
-    DoorLockedYellowOpen,
-    /// Blue-key switched door, blazing open stay (99, 133).
-    DoorLockedBlueBlazeOpen,
-    /// Red-key switched door, blazing open stay (134, 135).
-    DoorLockedRedBlazeOpen,
-    /// Yellow-key switched door, blazing open stay (136, 137).
-    DoorLockedYellowBlazeOpen,
-
-    // Floors
-    /// Lower floor to lowest adjacent floor.
-    FloorLowerToLowest,
-    /// Lower floor to highest adjacent floor.
-    FloorLowerToHighest,
-    /// Lower floor to highest adjacent floor minus 8.
-    FloorLowerToHighestMinus8,
-    /// Raise floor to lowest adjacent ceiling.
-    FloorRaiseToLowestCeiling,
-    /// Raise floor to next higher adjacent floor.
-    FloorRaiseToNearest,
-    /// Raise floor by 24 units.
-    FloorRaiseBy24,
-    /// Raise floor by shortest lower texture height.
-    FloorRaiseByShortestLowerTexture,
-    /// Plat: raise to next higher floor and change texture (vanilla
-    /// `raiseToNearestAndChange`, moves at half a unit per tic).
-    PlatRaiseToNearestAndChange,
-    /// Plat: raise by 24 and change texture (vanilla `raiseAndChange`,
-    /// half a unit per tic).
-    PlatRaiseAndChange24,
-    /// Plat: raise by 32 and change texture (vanilla `raiseAndChange`,
-    /// half a unit per tic).
-    PlatRaiseAndChange32,
-    /// Floor crush and raise.
-    FloorCrushAndRaise,
-    /// Lower floor and change flat/type.
-    FloorLowerAndChange,
-
-    // Ceilings
-    /// Lower ceiling to floor.
-    CeilingLowerToFloor,
-    /// Lower ceiling to 8 above floor.
-    CeilingLowerTo8AboveFloor,
-    /// Raise ceiling to highest adjacent ceiling.
-    CeilingRaiseToHighest,
-    /// Ceiling crush and raise (perpetual).
-    CeilingCrushAndRaise,
-    /// Stop ceiling crushers by tag.
-    CeilingCrushStop,
-    /// Fast ceiling crush and raise.
-    CeilingFastCrush,
-    /// Silent ceiling crush.
-    CeilingSilentCrush,
-
-    // Lifts/Platforms
-    /// Standard lift: lower, wait, raise.
-    LiftLowerWaitRaise,
-    /// Fast lift: lower, wait, raise (turbo speed).
-    LiftBlazeDown,
-    /// Start perpetual platform oscillation.
-    PerpetualLiftStart,
-    /// Stop perpetual platform by tag.
-    PerpetualLiftStop,
-
-    // Stairs
-    /// Build stairs with 8-unit steps.
-    StairsBuild8,
-    /// Build stairs with 16-unit turbo steps.
-    StairsTurbo16,
+    /// `EV_DoDoor(line, kind)` on the tagged sectors.
+    Door(DoorKind),
+    /// `EV_VerticalDoor(line, thing)`: the door behind the line, used by
+    /// hand, and the key it needs.
+    ManualDoor(Option<LockedDoorColor>),
+    /// `EV_DoLockedDoor(line, blazeOpen, thing)`: a switch that needs a key.
+    LockedDoor(LockedDoorColor),
+    /// `EV_DoFloor(line, kind)`.
+    Floor(FloorType),
+    /// `EV_DoPlat(line, kind, amount)`.
+    Plat(PlatType, i32),
+    /// `EV_StopPlat(line)`.
+    PlatStop,
+    /// `EV_DoCeiling` or `EV_CeilingCrushStop`.
+    Ceiling(CeilingAction),
+    /// `EV_BuildStairs(line, kind)`.
+    Stairs(StairType),
+    /// `EV_DoDonut(line)`.
+    Donut,
 
     // Lights
     /// Turn sector light to 255.
@@ -209,12 +175,10 @@ pub enum LinedefEffect {
     LightTurnOnMaxNeighbor,
     /// Turn sector light off (to the darkest of itself and its neighbors).
     LightTurnOff,
-    /// Start light blinking.
+    /// `EV_StartLightStrobing`: start light blinking.
     LightStartBlinking,
 
     // Specials
-    /// Donut: raise inner ring, lower outer ring.
-    Donut,
     /// Normal level exit.
     Exit,
     /// Secret level exit.
@@ -231,85 +195,74 @@ pub enum LinedefEffect {
 #[must_use]
 pub const fn linedef_effect(special: u16) -> Option<LinedefEffect> {
     use LinedefEffect::*;
-    match special {
+    use LockedDoorColor::{Blue, Red, Yellow};
+    // Vanilla line 40 also calls `EV_DoFloor(line, lowerFloorToLowest)`, but
+    // the ceiling it just started owns the sector, so the floor never moves.
+    if let Some(action) = ceiling_action(special) {
+        return Some(Ceiling(action));
+    }
+    Some(match special {
         // Doors
-        1 | 4 | 29 | 63 | 90 => Some(DoorOpenWaitClose),
-        2 | 31 | 46 | 61 | 86 | 103 | 109 => Some(DoorOpen),
-        3 | 42 | 75 | 110 => Some(DoorClose),
-        16 | 76 => Some(DoorCloseWaitOpen),
-        105 | 108 => Some(DoorBlazeOpenWaitClose),
-        106 => Some(DoorBlazeOpen),
-        107 => Some(DoorBlazeClose),
-        26 => Some(DoorLockedBlue),
-        27 => Some(DoorLockedYellow),
-        28 => Some(DoorLockedRed),
-        32 => Some(DoorLockedBlueOpen),
-        33 => Some(DoorLockedRedOpen),
-        34 => Some(DoorLockedYellowOpen),
-        // Vanilla `EV_DoLockedDoor(line, blazeOpen, thing)`.
-        99 | 133 => Some(DoorLockedBlueBlazeOpen),
-        134 | 135 => Some(DoorLockedRedBlazeOpen),
-        136 | 137 => Some(DoorLockedYellowBlazeOpen),
+        4 | 29 | 63 | 90 => Door(DoorKind::Normal),
+        2 | 46 | 61 | 86 | 103 => Door(DoorKind::Open),
+        3 | 42 | 50 | 75 => Door(DoorKind::Close),
+        16 | 76 => Door(DoorKind::Close30ThenOpen),
+        105 | 108 | 111 | 114 => Door(DoorKind::BlazeRaise),
+        106 | 109 | 112 | 115 => Door(DoorKind::BlazeOpen),
+        107 | 110 | 113 | 116 => Door(DoorKind::BlazeClose),
+        1 | 31 | 117 | 118 => ManualDoor(None),
+        26 | 32 => ManualDoor(Some(Blue)),
+        27 | 34 => ManualDoor(Some(Yellow)),
+        28 | 33 => ManualDoor(Some(Red)),
+        99 | 133 => LockedDoor(Blue),
+        134 | 135 => LockedDoor(Red),
+        136 | 137 => LockedDoor(Yellow),
 
         // Floors
-        5 | 24 | 64 | 91 | 101 => Some(FloorRaiseToLowestCeiling),
-        // 18/69 are whole-speed floor raisers (EV_DoFloor raiseFloorToNearest);
-        // 20/22/47/68/95 are half-speed plats (EV_DoPlat raiseToNearestAndChange).
-        18 | 69 => Some(FloorRaiseToNearest),
-        20 | 22 | 47 | 68 | 95 => Some(PlatRaiseToNearestAndChange),
-        // 92/58/59/93 are whole-speed floors (EV_DoFloor raiseFloor24AndChange);
-        // 14/15/66 raise-24 and 67 raise-32 are half-speed plats (EV_DoPlat raiseAndChange).
-        58 | 59 | 92 | 93 => Some(FloorRaiseBy24),
-        14 | 15 | 66 => Some(PlatRaiseAndChange24),
-        67 => Some(PlatRaiseAndChange32),
-        30 | 96 => Some(FloorRaiseByShortestLowerTexture),
-        56 | 65 | 94 => Some(FloorCrushAndRaise),
-        23 | 38 | 60 | 82 => Some(FloorLowerToLowest),
-        19 | 45 | 83 | 102 => Some(FloorLowerToHighest),
-        36 | 70 | 71 | 98 => Some(FloorLowerToHighestMinus8),
-        37 | 84 => Some(FloorLowerAndChange),
+        19 | 45 | 83 | 102 => Floor(FloorType::LowerFloor),
+        23 | 38 | 60 | 82 => Floor(FloorType::LowerFloorToLowest),
+        36 | 70 | 71 | 98 => Floor(FloorType::TurboLower),
+        37 | 84 => Floor(FloorType::LowerAndChange),
+        5 | 24 | 64 | 91 | 101 => Floor(FloorType::RaiseFloor),
+        55 | 56 | 65 | 94 => Floor(FloorType::RaiseFloorCrush),
+        18 | 69 | 119 | 128 => Floor(FloorType::RaiseFloorToNearest),
+        129..=132 => Floor(FloorType::RaiseFloorTurbo),
+        58 | 92 => Floor(FloorType::RaiseFloor24),
+        59 | 93 => Floor(FloorType::RaiseFloor24AndChange),
+        30 | 96 => Floor(FloorType::RaiseToTexture),
+        140 => Floor(FloorType::RaiseFloor512),
 
-        // Ceilings
-        // Vanilla line 40 also calls `EV_DoFloor(line, lowerFloorToLowest)`,
-        // but the ceiling it just started owns the sector, so the floor
-        // never moves.
-        40 => Some(CeilingRaiseToHighest),
-        41 | 43 => Some(CeilingLowerToFloor),
-        44 | 72 => Some(CeilingLowerTo8AboveFloor),
-        25 | 49 | 73 => Some(CeilingCrushAndRaise),
-        57 | 74 => Some(CeilingCrushStop),
-        6 | 77 => Some(CeilingFastCrush),
-        141 => Some(CeilingSilentCrush),
+        // Platforms
+        10 | 21 | 62 | 88 => Plat(PlatType::DownWaitUpStay, 0),
+        120..=123 => Plat(PlatType::BlazeDwus, 0),
+        20 | 22 | 47 | 68 | 95 => Plat(PlatType::RaiseToNearestAndChange, 0),
+        15 | 66 => Plat(PlatType::RaiseAndChange, 24),
+        14 | 67 => Plat(PlatType::RaiseAndChange, 32),
+        53 | 87 => Plat(PlatType::PerpetualRaise, 0),
+        54 | 89 => PlatStop,
 
-        // Lifts
-        10 | 21 | 62 | 88 | 120 => Some(LiftLowerWaitRaise),
-        121..=123 => Some(LiftBlazeDown),
-        53 | 87 => Some(PerpetualLiftStart),
-        54 | 89 => Some(PerpetualLiftStop),
-
-        // Stairs
-        7 => Some(StairsBuild8),
-        8 => Some(StairsTurbo16),
-        100 | 127 => Some(StairsTurbo16),
+        // Stairs and donut
+        7 | 8 => Stairs(StairType::Build8),
+        100 | 127 => Stairs(StairType::Turbo16),
+        9 => Donut,
 
         // Lights
         // p_spec.c / p_switch.c: EV_LightTurnOn(line, 0 | 255 | 35) and
         // EV_TurnTagLightsOff.
-        12 | 80 => Some(LightTurnOnMaxNeighbor),
-        13 | 81 | 138 => Some(LightTurnOn255),
-        35 | 79 | 139 => Some(LightTurnOn35),
-        104 => Some(LightTurnOff),
-        17 => Some(LightStartBlinking),
+        12 | 80 => LightTurnOnMaxNeighbor,
+        13 | 81 | 138 => LightTurnOn255,
+        35 | 79 | 139 => LightTurnOn35,
+        104 => LightTurnOff,
+        17 => LightStartBlinking,
 
         // Specials
-        9 | 146 => Some(Donut),
-        11 | 52 => Some(Exit),
-        51 | 124 => Some(SecretExit),
-        39 | 97 => Some(Teleport),
-        125 | 126 => Some(TeleportMonstersOnly),
+        11 | 52 => Exit,
+        51 | 124 => SecretExit,
+        39 | 97 => Teleport,
+        125 | 126 => TeleportMonstersOnly,
 
-        _ => None,
-    }
+        _ => return None,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -320,7 +273,8 @@ pub const fn linedef_effect(special: u16) -> Option<LinedefEffect> {
 ///
 /// Returns `true` if the action was executed (for once-triggers to clear the
 /// special). Returns `false` if the linedef could not be activated (e.g.,
-/// locked door without key, unknown special).
+/// locked door without key, unknown special) or if every sector it moves
+/// already has a mover (vanilla `rtn == 0`: a switch then stays as it is).
 pub fn dispatch_linedef(
     gs: &mut GameState,
     level: &mut Level,
@@ -330,41 +284,34 @@ pub fn dispatch_linedef(
     activator: MobjHandle,
     from_side: u8,
 ) -> bool {
-    if from_side != 0
-        && matches!(trigger, TriggerType::SwitchOnce | TriggerType::SwitchRepeat)
-        && !matches!(special, 1 | 32 | 33 | 34)
-    {
+    // `P_UseSpecialLine`: only the front sides of lines are usable.
+    if from_side != 0 && matches!(trigger, TriggerType::SwitchOnce | TriggerType::SwitchRepeat) {
         return false;
     }
 
-    let Some(e) = linedef_effect(special) else {
+    let Some(effect) = linedef_effect(special) else {
         return false;
     };
-    let effect = e;
 
-    let tag = level.linedefs.get(linedef_index).map_or(0, |ld| ld.tag);
-
-    let executed = dispatch_effect(gs, level, linedef_index, tag, effect, activator, from_side);
+    let executed = dispatch_effect(gs, level, linedef_index, effect, activator, from_side);
 
     // Vanilla `P_CrossSpecialLine` clears a W1 special whether or not its
     // effect started anything, except a teleport (39, 125), which clears only
-    // when the thing teleported; switches and gun lines only when it did.
+    // when the thing teleported. A gun line changes its texture (and so
+    // clears a G1 special) regardless too; a switch only when it started
+    // something.
     let teleport = matches!(
         effect,
         LinedefEffect::Teleport | LinedefEffect::TeleportMonstersOnly
     );
-    if executed || (trigger == TriggerType::WalkOnce && !teleport) {
-        // For once-triggers, clear the special so it cannot fire again.
-        match trigger {
-            TriggerType::WalkOnce | TriggerType::SwitchOnce | TriggerType::GunOnce => {
-                if let Some(ld) = level.linedefs.get_mut(linedef_index) {
-                    ld.special = 0;
-                }
-            }
-            _ => {
-                // Repeatable triggers keep their special.
-            }
-        }
+    let clears = match trigger {
+        TriggerType::WalkOnce => executed || !teleport,
+        TriggerType::GunOnce => true,
+        TriggerType::SwitchOnce => executed,
+        TriggerType::WalkRepeat | TriggerType::SwitchRepeat | TriggerType::GunRepeat => false,
+    };
+    if clears && let Some(ld) = level.linedefs.get_mut(linedef_index) {
+        ld.special = 0;
     }
 
     executed
@@ -377,554 +324,78 @@ fn dispatch_effect(
     gs: &mut GameState,
     level: &mut Level,
     linedef_index: usize,
-    tag: u16,
     effect: LinedefEffect,
     activator: MobjHandle,
     from_side: u8,
 ) -> bool {
     use LinedefEffect::*;
 
-    match effect {
-        // --- Doors ---
-        DoorOpenWaitClose
-        | DoorOpen
-        | DoorClose
-        | DoorCloseWaitOpen
-        | DoorBlazeOpenWaitClose
-        | DoorBlazeOpen
-        | DoorBlazeClose => dispatch_doors(gs, level, linedef_index, tag, effect),
-
-        // --- Locked doors ---
-        DoorLockedBlue
-        | DoorLockedRed
-        | DoorLockedYellow
-        | DoorLockedBlueOpen
-        | DoorLockedRedOpen
-        | DoorLockedYellowOpen
-        | DoorLockedBlueBlazeOpen
-        | DoorLockedRedBlazeOpen
-        | DoorLockedYellowBlazeOpen => {
-            dispatch_locked_doors(gs, level, linedef_index, tag, effect, activator)
-        }
-
-        // --- Floors ---
-        FloorRaiseToLowestCeiling
-        | FloorRaiseToNearest
-        | FloorRaiseBy24
-        | PlatRaiseToNearestAndChange
-        | PlatRaiseAndChange24
-        | PlatRaiseAndChange32
-        | FloorRaiseByShortestLowerTexture
-        | FloorCrushAndRaise
-        | FloorLowerToLowest
-        | FloorLowerToHighest
-        | FloorLowerToHighestMinus8
-        | FloorLowerAndChange => dispatch_floors(gs, level, linedef_index, tag, effect),
-
-        // --- Ceilings ---
-        CeilingLowerToFloor
-        | CeilingLowerTo8AboveFloor
-        | CeilingRaiseToHighest
-        | CeilingCrushAndRaise
-        | CeilingCrushStop
-        | CeilingFastCrush
-        | CeilingSilentCrush => dispatch_ceilings(gs, level, tag, effect),
-
-        // --- Lifts ---
-        LiftLowerWaitRaise | LiftBlazeDown | PerpetualLiftStart | PerpetualLiftStop => {
-            dispatch_lifts(gs, level, tag, effect)
-        }
-
-        // --- Stairs ---
-        StairsBuild8 | StairsTurbo16 => dispatch_stairs(gs, level, tag, effect),
-
-        // --- Lights ---
-        LightTurnOn255
-        | LightTurnOn35
-        | LightTurnOnMaxNeighbor
-        | LightTurnOff
-        | LightStartBlinking => dispatch_lights(gs, level, tag, effect),
-
-        // --- Specials ---
-        Donut | Exit | SecretExit | Teleport | TeleportMonstersOnly => {
-            dispatch_specials(gs, level, linedef_index, tag, effect, activator, from_side)
-        }
-    }
-}
-
-/// Specifies whether a door automatically closes after opening.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DoorBehavior {
-    /// Door opens, waits briefly, and then closes automatically.
-    OpenWaitClose,
-    /// Door opens and stays open permanently.
-    OpenStay,
-}
-
-/// The vertical travel speed of a door.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DoorSpeed {
-    /// Standard door speed.
-    Normal,
-    /// Fast "blazing" door speed (typical of turbo doors).
-    Blazing,
-}
-
-fn dispatch_doors(
-    gs: &mut GameState,
-    level: &Level,
-    linedef_index: usize,
-    tag: u16,
-    effect: LinedefEffect,
-) -> bool {
-    use LinedefEffect::*;
-    match effect {
-        DoorOpenWaitClose => {
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenWaitClose,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorOpen => {
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenStay,
-                DoorSpeed::Normal,
-            );
-            true
-        }
-        DoorClose => {
-            close_door_by_tag_or_back(gs, level, linedef_index, tag, DoorSpeed::Normal);
-            true
-        }
-        DoorCloseWaitOpen => {
-            // Close, wait 30 s (1050 tics), then reopen to the standard door top.
-            if tag == 0 {
-                let Some(ld) = level.linedefs.get(linedef_index) else {
-                    return false;
-                };
-                let left = ld.left_sidedef;
-                if left == doom_map::SIDEDEF_NONE {
-                    return false;
-                }
-                let Some(sd) = level.sidedefs.get(left as usize) else {
-                    return false;
-                };
-                let sector_idx = sd.sector as usize;
-                close_wait_open_helper(gs, level, sector_idx);
-            } else {
-                let indices = sectors_by_tag(level, tag);
-                for idx in indices {
-                    close_wait_open_helper(gs, level, idx);
-                }
-            }
-            true
-        }
-        DoorBlazeOpenWaitClose => {
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenWaitClose,
-                DoorSpeed::Blazing,
-            );
-            true
-        }
-        DoorBlazeOpen => {
-            door_by_tag_or_back(
-                gs,
-                level,
-                linedef_index,
-                tag,
-                DoorBehavior::OpenStay,
-                DoorSpeed::Blazing,
-            );
-            true
-        }
-        DoorBlazeClose => {
-            close_door_by_tag_or_back(gs, level, linedef_index, tag, DoorSpeed::Blazing);
-            true
-        }
-        _ => false,
-    }
-}
-
-fn check_locked_door_keys(
-    gs: &mut GameState,
-    level: &Level,
-    linedef_index: usize,
-    activator: MobjHandle,
-    color: LockedDoorColor,
-) -> bool {
-    let has_key = match color {
-        LockedDoorColor::Blue => {
-            crate::switch::player_has_key(gs, KeyType::BlueCard)
-                || crate::switch::player_has_key(gs, KeyType::BlueSkull)
-        }
-        LockedDoorColor::Red => {
-            crate::switch::player_has_key(gs, KeyType::RedCard)
-                || crate::switch::player_has_key(gs, KeyType::RedSkull)
-        }
-        LockedDoorColor::Yellow => {
-            crate::switch::player_has_key(gs, KeyType::YellowCard)
-                || crate::switch::player_has_key(gs, KeyType::YellowSkull)
-        }
-    };
-    if !has_key {
-        // Vanilla `P_VerticalDoor` (the manual doors 26-28 and 32-34) says
-        // "open this door"; `EV_DoLockedDoor` (the switched ones) says
-        // "activate this object".
-        let manual = level
-            .linedefs
-            .get(linedef_index)
-            .is_some_and(|ld| matches!(ld.special, 26..=28 | 32..=34));
-        queue_locked_door_feedback(gs, activator, color, manual);
-    }
-    has_key
-}
-
-/// The key colour, door behaviour and speed of a locked-door effect, or
-/// `None` for any other effect.
-///
-/// Manual locked doors (26-28 raise, 32-34 open-stay) run at normal speed;
-/// the switched ones (99, 133-137: vanilla `EV_DoLockedDoor(line,
-/// blazeOpen, thing)`) open at blazing speed and stay open.
-#[must_use]
-pub const fn locked_door_spec(
-    effect: LinedefEffect,
-) -> Option<(LockedDoorColor, DoorBehavior, DoorSpeed)> {
-    use DoorBehavior::{OpenStay, OpenWaitClose};
-    use DoorSpeed::{Blazing, Normal};
-    use LinedefEffect::*;
-    use LockedDoorColor::{Blue, Red, Yellow};
-    Some(match effect {
-        DoorLockedBlue => (Blue, OpenWaitClose, Normal),
-        DoorLockedRed => (Red, OpenWaitClose, Normal),
-        DoorLockedYellow => (Yellow, OpenWaitClose, Normal),
-        DoorLockedBlueOpen => (Blue, OpenStay, Normal),
-        DoorLockedRedOpen => (Red, OpenStay, Normal),
-        DoorLockedYellowOpen => (Yellow, OpenStay, Normal),
-        DoorLockedBlueBlazeOpen => (Blue, OpenStay, Blazing),
-        DoorLockedRedBlazeOpen => (Red, OpenStay, Blazing),
-        DoorLockedYellowBlazeOpen => (Yellow, OpenStay, Blazing),
-        _ => return None,
-    })
-}
-
-fn dispatch_locked_doors(
-    gs: &mut GameState,
-    level: &Level,
-    linedef_index: usize,
-    tag: u16,
-    effect: LinedefEffect,
-    activator: MobjHandle,
-) -> bool {
-    let Some((color, behavior, speed)) = locked_door_spec(effect) else {
-        return false;
-    };
-    if !check_locked_door_keys(gs, level, linedef_index, activator, color) {
-        return false;
-    }
-    door_by_tag_or_back(gs, level, linedef_index, tag, behavior, speed);
-    true
-}
-
-/// Start raise-and-change platforms with `spawn` and return the sectors that
-/// newly gained a mover.
-///
-/// Vanilla `EV_DoPlat` plays `sfx_stnmov` from each new raise-and-change
-/// platform as it starts (`raiseAndChange`, `raiseToNearestAndChange`), where
-/// other platforms play `sfx_pstart`.
-/// Start a raise-and-change plat (`EV_DoPlat` `raiseToNearestAndChange` /
-/// `raiseAndChange`) and return the sectors it newly set moving. Each takes
-/// the floor flat of the activating line's front sector right away, as
-/// vanilla does (`sec->floorpic = sides[line->sidenum[0]].sector->floorpic`).
-fn start_change_plats(
-    gs: &mut GameState,
-    level: &mut Level,
-    linedef_index: usize,
-    spawn: impl FnOnce(&mut GameState, &Level),
-) -> Vec<usize> {
-    let before: Vec<usize> = gs
-        .movers
-        .active_floors
-        .iter()
-        .map(|f| f.sector_index)
-        .collect();
-    spawn(gs, level);
-    let newly: Vec<usize> = gs
-        .movers
-        .active_floors
-        .iter()
-        .map(|f| f.sector_index)
-        .filter(|idx| !before.contains(idx))
-        .collect();
-    let front_flat = level
+    let (tag, special) = level
         .linedefs
         .get(linedef_index)
-        .and_then(|ld| level.sidedefs.get(ld.right_sidedef as usize))
-        .and_then(|sd| level.sectors.get(sd.sector as usize))
-        .map(|sec| sec.floor_flat);
-    for &idx in &newly {
-        crate::mover_sound::start_sector_sound(gs, level, idx, SfxId::STNMOV);
-        if let (Some(flat), Some(sector)) = (front_flat, level.sectors.get_mut(idx)) {
-            sector.floor_flat = flat;
-        }
-    }
-    newly
-}
-
-fn dispatch_floors(
-    gs: &mut GameState,
-    level: &mut Level,
-    linedef_index: usize,
-    tag: u16,
-    effect: LinedefEffect,
-) -> bool {
-    use LinedefEffect::*;
+        .map_or((0, 0), |ld| (ld.tag, ld.special));
     match effect {
-        FloorRaiseToLowestCeiling => {
-            crate::specials::ev_floor_raise_to_lowest_ceiling(
-                gs,
-                level,
-                tag,
-                Fixed16_16::from_int(1),
-                crate::state::CrushBehavior::NoCrush,
-            );
-            true
+        Door(kind) => return ev_do_door(gs, level, tag, kind),
+        ManualDoor(lock) => {
+            return lock.is_none_or(|color| has_key(gs, activator, color, true))
+                && ev_vertical_door(gs, level, linedef_index, activator);
         }
-        FloorRaiseToNearest => {
-            crate::specials::ev_floor_raise_to_nearest(gs, level, tag, Fixed16_16::from_int(1));
-            true
+        LockedDoor(color) => {
+            return has_key(gs, activator, color, false)
+                && ev_do_door(gs, level, tag, DoorKind::BlazeOpen);
         }
-        FloorRaiseBy24 => {
-            crate::specials::ev_floor_raise_24(gs, level, tag, Fixed16_16::from_int(1));
-            true
-        }
-        // Raise-and-change plats move at FRACUNIT/2 = half a unit per tic in
-        // vanilla (PLATSPEED/2, p_plats.c raiseToNearestAndChange / raiseAndChange).
-        PlatRaiseToNearestAndChange => {
-            // Vanilla EV_DoPlat(raiseToNearestAndChange) clears the damaging
-            // special of every sector it newly activates ("NO MORE DAMAGE, IF
-            // APPLICABLE" — p_plats.c: `sec->special = 0`).
-            let newly = start_change_plats(gs, level, linedef_index, |gs, level| {
-                crate::specials::ev_floor_raise_to_nearest(gs, level, tag, PLAT_HALF_SPEED);
-            });
-            for idx in newly {
-                if let Some(sector) = level.sectors.get_mut(idx) {
-                    sector.special = 0;
-                }
-            }
-            true
-        }
-        PlatRaiseAndChange24 => {
-            start_change_plats(gs, level, linedef_index, |gs, level| {
-                crate::specials::ev_floor_raise_24(gs, level, tag, PLAT_HALF_SPEED);
-            });
-            true
-        }
-        PlatRaiseAndChange32 => {
-            start_change_plats(gs, level, linedef_index, |gs, level| {
-                crate::specials::ev_floor_raise_32(gs, level, tag, PLAT_HALF_SPEED);
-            });
-            true
-        }
-        FloorRaiseByShortestLowerTexture => {
-            crate::specials::ev_floor_raise_by_texture(gs, level, tag, Fixed16_16::from_int(1));
-            true
-        }
-        FloorCrushAndRaise => {
-            crate::specials::ev_floor_raise_to_lowest_ceiling(
-                gs,
-                level,
-                tag,
-                Fixed16_16::from_int(1),
-                crate::state::CrushBehavior::Crush,
-            );
-            true
-        }
-        FloorLowerToLowest => {
-            crate::specials::ev_floor_lower_to_lowest(gs, level, tag, Fixed16_16::from_int(1));
-            true
-        }
-        FloorLowerToHighest => {
-            crate::specials::ev_floor_lower_to_highest(
-                gs,
-                level,
-                tag,
-                Fixed16_16::from_int(1),
-                false,
-            );
-            true
-        }
-        FloorLowerToHighestMinus8 => {
-            crate::specials::ev_floor_lower_to_highest(
-                gs,
-                level,
-                tag,
-                Fixed16_16::from_int(4),
-                true,
-            );
-            true
-        }
-        FloorLowerAndChange => {
-            crate::specials::ev_floor_lower_to_lowest(gs, level, tag, Fixed16_16::from_int(1));
-            true
-        }
-        _ => false,
-    }
-}
-
-fn dispatch_ceilings(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEffect) -> bool {
-    use crate::ceiling::CeilingAction::{Start, Stop};
-    use crate::state::CeilingType;
-    use LinedefEffect::*;
-    let action = match effect {
-        CeilingLowerToFloor => Start(CeilingType::LowerToFloor),
-        CeilingLowerTo8AboveFloor => Start(CeilingType::LowerAndCrush),
-        CeilingRaiseToHighest => Start(CeilingType::RaiseToHighest),
-        CeilingCrushAndRaise => Start(CeilingType::CrushAndRaise),
-        CeilingCrushStop => Stop,
-        CeilingFastCrush => Start(CeilingType::FastCrushAndRaise),
-        CeilingSilentCrush => Start(CeilingType::SilentCrush),
-        _ => return false,
-    };
-    crate::ceiling::do_ceiling_action(gs, level, tag, action)
-}
-
-fn dispatch_lifts(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEffect) -> bool {
-    use LinedefEffect::*;
-    match effect {
-        LiftLowerWaitRaise => {
-            crate::specials::ev_do_lift(gs, level, tag, Fixed16_16::from_int(4), 105);
-            true
-        }
-        LiftBlazeDown => {
-            crate::specials::ev_do_lift(gs, level, tag, Fixed16_16::from_int(8), 105);
-            true
-        }
-        PerpetualLiftStart => {
-            crate::specials::ev_perpetual_platform(gs, level, tag, Fixed16_16::from_int(1));
-            true
-        }
-        PerpetualLiftStop => {
-            gs.movers.active_platforms.retain(|p| p.tag != tag);
-            true
-        }
-        _ => false,
-    }
-}
-
-fn dispatch_stairs(gs: &mut GameState, level: &Level, tag: u16, effect: LinedefEffect) -> bool {
-    use LinedefEffect::*;
-    match effect {
-        StairsBuild8 => {
-            let indices = sectors_by_tag(level, tag);
-            for idx in indices {
-                crate::specials::ev_build_stairs(
-                    gs,
-                    level,
-                    idx,
-                    crate::specials::StairType::Build8,
-                    crate::state::CrushBehavior::NoCrush,
-                );
-            }
-            true
-        }
-        StairsTurbo16 => {
-            let indices = sectors_by_tag(level, tag);
-            for idx in indices {
-                crate::specials::ev_build_stairs(
-                    gs,
-                    level,
-                    idx,
-                    crate::specials::StairType::Turbo16,
-                    crate::state::CrushBehavior::NoCrush,
-                );
-            }
-            true
-        }
-        _ => false,
-    }
-}
-
-fn dispatch_lights(
-    _gs: &mut GameState,
-    level: &mut Level,
-    tag: u16,
-    effect: LinedefEffect,
-) -> bool {
-    use LinedefEffect::*;
-    match effect {
-        LightTurnOn255 => {
-            ev_light_turn_on(level, tag, 255);
-            true
-        }
-        LightTurnOn35 => {
-            ev_light_turn_on(level, tag, 35);
-            true
-        }
-        LightTurnOnMaxNeighbor => {
-            ev_light_turn_on(level, tag, 0);
-            true
-        }
-        LightTurnOff => {
-            ev_turn_tag_lights_off(level, tag);
-            true
-        }
-        LightStartBlinking => {
-            // Trigger blinking on tagged sectors — handled by init_sector_lights
-            // at level load. Runtime trigger is a no-op in our simplified model.
-            true
-        }
-        _ => false,
-    }
-}
-
-fn dispatch_specials(
-    gs: &mut GameState,
-    level: &Level,
-    linedef_index: usize,
-    tag: u16,
-    effect: LinedefEffect,
-    activator: MobjHandle,
-    from_side: u8,
-) -> bool {
-    use LinedefEffect::*;
-    match effect {
-        Donut => {
-            let indices = sectors_by_tag(level, tag);
-            for idx in indices {
-                crate::specials::ev_do_donut(gs, level, idx);
-            }
-            true
-        }
-        Exit => {
-            gs.exit_request = Some(ExitRequest::Normal);
-            true
-        }
-        SecretExit => {
-            gs.exit_request = Some(ExitRequest::Secret);
-            true
-        }
+        Floor(kind) => return ev_do_floor_line(gs, level, linedef_index, kind),
+        Plat(kind, amount) => return ev_do_plat(gs, level, linedef_index, kind, amount),
+        PlatStop => ev_stop_plat(gs, tag),
+        Ceiling(action) => return do_ceiling_action(gs, level, tag, action),
+        Stairs(kind) => return ev_build_stairs(gs, level, tag, kind),
+        Donut => return ev_do_donut(gs, level, tag),
+        LightTurnOn255 => ev_light_turn_on(level, tag, 255),
+        LightTurnOn35 => ev_light_turn_on(level, tag, 35),
+        LightTurnOnMaxNeighbor => ev_light_turn_on(level, tag, 0),
+        LightTurnOff => ev_turn_tag_lights_off(level, tag),
+        LightStartBlinking => crate::specials::ev_start_light_strobing(gs, level, tag),
+        Exit => gs.exit_request = Some(ExitRequest::Normal),
+        SecretExit => gs.exit_request = Some(ExitRequest::Secret),
         // `P_CrossSpecialLine`: 39/97 teleport anything, 125/126 only
         // non-players (`!thing->player`), and `EV_Teleport` reports whether the
         // thing moved.
         Teleport | TeleportMonstersOnly => {
-            let special = level.linedefs.get(linedef_index).map_or(0, |ld| ld.special);
-            crate::teleport::cross_teleport_line(gs, level, special, tag, from_side, activator)
+            return crate::teleport::cross_teleport_line(
+                gs, level, special, tag, from_side, activator,
+            );
         }
-        _ => false,
     }
+    true
+}
+
+/// Whether `activator` is the player and has a card or skull of `color`.
+///
+/// A player without one is told so. The manual doors (`EV_VerticalDoor`) say
+/// "open this door", the switched ones (`EV_DoLockedDoor`) "activate this
+/// object". A monster never opens a locked door, whatever the player holds.
+fn has_key(
+    gs: &mut GameState,
+    activator: MobjHandle,
+    color: LockedDoorColor,
+    manual: bool,
+) -> bool {
+    if activator == MobjHandle::NULL || activator != gs.player.handle {
+        return false;
+    }
+    let keys = match color {
+        LockedDoorColor::Blue => [KeyType::BlueCard, KeyType::BlueSkull],
+        LockedDoorColor::Red => [KeyType::RedCard, KeyType::RedSkull],
+        LockedDoorColor::Yellow => [KeyType::YellowCard, KeyType::YellowSkull],
+    };
+    if keys
+        .into_iter()
+        .any(|key| crate::switch::player_has_key(gs, key))
+    {
+        return true;
+    }
+    queue_locked_door_feedback(gs, activator, color, manual);
+    false
 }
 
 fn queue_locked_door_feedback(
@@ -946,309 +417,6 @@ fn queue_locked_door_feedback(
         gs.player.message = Some(alloc::borrow::Cow::Borrowed(crate::tables::deh_string(msg)));
         crate::sound_prop::queue_sound(gs, SoundRequest::PlayerUseLockedDoor(color));
     }
-}
-
-// ---------------------------------------------------------------------------
-// Door helpers
-// ---------------------------------------------------------------------------
-
-/// Open a door on the back sector of a linedef, or by tag.
-///
-/// If `tag` is 0, use the back (left) sidedef's sector.
-/// If `tag` is non-zero, find all sectors with that tag.
-/// Vanilla `EV_DoDoor` on every sector tagged `tag` (a synthetic `junk` line,
-/// as `A_BossDeath`/`A_KeenDie` use). `tag` must be non-zero.
-pub(crate) fn ev_do_door_by_tag(
-    gs: &mut GameState,
-    level: &Level,
-    tag: u16,
-    behavior: DoorBehavior,
-    speed: DoorSpeed,
-) {
-    debug_assert_ne!(tag, 0, "tag 0 would select the (nonexistent) back sector");
-    door_by_tag_or_back(gs, level, usize::MAX, tag, behavior, speed);
-}
-
-fn door_by_tag_or_back(
-    gs: &mut GameState,
-    level: &Level,
-    linedef_index: usize,
-    tag: u16,
-    behavior: DoorBehavior,
-    speed: DoorSpeed,
-) {
-    if tag == 0 {
-        // Direct sector: use the back sidedef.
-        let Some(ld) = level.linedefs.get(linedef_index) else {
-            return;
-        };
-        let left = ld.left_sidedef;
-        if left == doom_map::SIDEDEF_NONE {
-            return;
-        }
-        let Some(sd) = level.sidedefs.get(left as usize) else {
-            return;
-        };
-        let sector_idx = sd.sector as usize;
-        // Vanilla `EV_VerticalDoor`: a door opened from its own line always
-        // plays the open sound, even when it is already fully open.
-        if open_door_by_speed(gs, level, sector_idx, behavior, speed) {
-            push_door_sound(gs, level, sector_idx, true, speed == DoorSpeed::Blazing);
-        }
-    } else {
-        let indices = sectors_by_tag(level, tag);
-        for idx in indices {
-            // Vanilla `EV_DoDoor`: a tagged door plays the open sound only
-            // when it is not already open (`topheight != ceilingheight`).
-            if open_door_by_speed(gs, level, idx, behavior, speed) && !door_is_open(level, idx) {
-                push_door_sound(gs, level, idx, true, speed == DoorSpeed::Blazing);
-            }
-        }
-    }
-}
-
-/// Close a door on the back sector of a linedef, or by tag.
-fn close_door_by_tag_or_back(
-    gs: &mut GameState,
-    level: &Level,
-    linedef_index: usize,
-    tag: u16,
-    speed: DoorSpeed,
-) {
-    if tag == 0 {
-        let Some(ld) = level.linedefs.get(linedef_index) else {
-            return;
-        };
-        let left = ld.left_sidedef;
-        if left == doom_map::SIDEDEF_NONE {
-            return;
-        }
-        let Some(sd) = level.sidedefs.get(left as usize) else {
-            return;
-        };
-        let sector_idx = sd.sector as usize;
-        if speed == DoorSpeed::Blazing {
-            close_blazing_door_helper(gs, level, sector_idx);
-        } else {
-            close_door_helper(gs, level, sector_idx);
-        }
-    } else {
-        let indices = sectors_by_tag(level, tag);
-        for idx in indices {
-            match speed {
-                DoorSpeed::Blazing => close_blazing_door_helper(gs, level, idx),
-                DoorSpeed::Normal => close_door_helper(gs, level, idx),
-            }
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Thin wrappers around specials door functions (avoids calling private fns)
-// ---------------------------------------------------------------------------
-
-/// Door speed in map units per tic.
-const DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(2);
-/// Blazing door speed.
-const BLAZING_DOOR_SPEED: Fixed16_16 = Fixed16_16::from_int(8);
-/// Door wait time (tics): vanilla `VDOORWAIT`, shared with the manual doors.
-const DOOR_WAIT: i32 = crate::specials::DOOR_WAIT;
-
-/// Queue the door sound for a mover that was just started.
-fn push_door_sound(gs: &mut GameState, level: &Level, sector_idx: usize, open: bool, fast: bool) {
-    let sfx = match (open, fast) {
-        (true, true) => SfxId::BDOPN,
-        (true, false) => SfxId::DOROPN,
-        (false, true) => SfxId::BDCLS,
-        (false, false) => SfxId::DORCLS,
-    };
-    crate::mover_sound::start_sector_sound(gs, level, sector_idx, sfx);
-}
-
-/// Whether a door sector's ceiling already sits at its open height
-/// (lowest adjacent ceiling - 4).
-fn door_is_open(level: &Level, sector_idx: usize) -> bool {
-    let top = crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
-    level
-        .sectors
-        .get(sector_idx)
-        .is_some_and(|s| s.ceil_height == top)
-}
-
-/// Start an opening door at `speed`; `true` when a new mover was created.
-fn open_door_by_speed(
-    gs: &mut GameState,
-    level: &Level,
-    sector_idx: usize,
-    behavior: DoorBehavior,
-    speed: DoorSpeed,
-) -> bool {
-    match speed {
-        DoorSpeed::Blazing => open_blazing_door_helper(gs, level, sector_idx, behavior),
-        DoorSpeed::Normal => open_door_helper(gs, level, sector_idx, behavior),
-    }
-}
-
-fn open_door_helper(
-    gs: &mut GameState,
-    level: &Level,
-    sector_idx: usize,
-    behavior: DoorBehavior,
-) -> bool {
-    let Some(s) = level.sectors.get(sector_idx) else {
-        return false;
-    };
-    let sector = s;
-    let target =
-        crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
-    if gs
-        .movers
-        .active_doors
-        .iter()
-        .any(|d| d.sector == sector_idx)
-    {
-        return false;
-    }
-    gs.movers.active_doors.push(crate::state::DoorMover {
-        sector: sector_idx,
-        target_height: target,
-        current_height: sector.ceil_height,
-        speed: DOOR_SPEED,
-        is_ceiling: true,
-        wait_tics: if behavior == DoorBehavior::OpenWaitClose {
-            DOOR_WAIT
-        } else {
-            -1
-        },
-        countdown: -1,
-        reopen_height: Fixed16_16::from_int(0),
-        reopen_countdown: -1,
-    });
-    true
-}
-
-fn close_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize) {
-    let Some(s) = level.sectors.get(sector_idx) else {
-        return;
-    };
-    let sector = s;
-    let target = sector.floor_height;
-    if gs
-        .movers
-        .active_doors
-        .iter()
-        .any(|d| d.sector == sector_idx)
-    {
-        return;
-    }
-    gs.movers.active_doors.push(crate::state::DoorMover {
-        sector: sector_idx,
-        target_height: target,
-        current_height: sector.ceil_height,
-        speed: -DOOR_SPEED,
-        is_ceiling: true,
-        wait_tics: -1,
-        countdown: -1,
-        reopen_height: Fixed16_16::from_int(0),
-        reopen_countdown: -1,
-    });
-    push_door_sound(gs, level, sector_idx, false, false);
-}
-
-/// Close a door then reopen it after 30 s (types 16 / 76).
-fn close_wait_open_helper(gs: &mut GameState, level: &Level, sector_idx: usize) {
-    let Some(s) = level.sectors.get(sector_idx) else {
-        return;
-    };
-    let sector = s;
-    if gs
-        .movers
-        .active_doors
-        .iter()
-        .any(|d| d.sector == sector_idx)
-    {
-        return;
-    }
-    // Vanilla EV_DoDoor close30ThenOpen: `topheight = sec->ceilingheight`.
-    let reopen_h = sector.ceil_height;
-    gs.movers.active_doors.push(crate::state::DoorMover {
-        sector: sector_idx,
-        target_height: sector.floor_height,
-        current_height: sector.ceil_height,
-        speed: -DOOR_SPEED,
-        is_ceiling: true,
-        wait_tics: -1,
-        countdown: -1,
-        reopen_height: reopen_h,
-        reopen_countdown: -1,
-    });
-    push_door_sound(gs, level, sector_idx, false, false);
-}
-
-fn open_blazing_door_helper(
-    gs: &mut GameState,
-    level: &Level,
-    sector_idx: usize,
-    behavior: DoorBehavior,
-) -> bool {
-    let Some(s) = level.sectors.get(sector_idx) else {
-        return false;
-    };
-    let sector = s;
-    let target =
-        crate::specials::lowest_adjacent_ceiling(level, sector_idx) - Fixed16_16::from_int(4);
-    if gs
-        .movers
-        .active_doors
-        .iter()
-        .any(|d| d.sector == sector_idx)
-    {
-        return false;
-    }
-    gs.movers.active_doors.push(crate::state::DoorMover {
-        sector: sector_idx,
-        target_height: target,
-        current_height: sector.ceil_height,
-        speed: BLAZING_DOOR_SPEED,
-        is_ceiling: true,
-        wait_tics: if behavior == DoorBehavior::OpenWaitClose {
-            DOOR_WAIT
-        } else {
-            -1
-        },
-        countdown: -1,
-        reopen_height: Fixed16_16::from_int(0),
-        reopen_countdown: -1,
-    });
-    true
-}
-
-fn close_blazing_door_helper(gs: &mut GameState, level: &Level, sector_idx: usize) {
-    let Some(s) = level.sectors.get(sector_idx) else {
-        return;
-    };
-    let sector = s;
-    let target = sector.floor_height;
-    if gs
-        .movers
-        .active_doors
-        .iter()
-        .any(|d| d.sector == sector_idx)
-    {
-        return;
-    }
-    gs.movers.active_doors.push(crate::state::DoorMover {
-        sector: sector_idx,
-        target_height: target,
-        current_height: sector.ceil_height,
-        speed: -BLAZING_DOOR_SPEED,
-        is_ceiling: true,
-        wait_tics: -1,
-        countdown: -1,
-        reopen_height: Fixed16_16::from_int(0),
-        reopen_countdown: -1,
-    });
-    push_door_sound(gs, level, sector_idx, false, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -1305,21 +473,6 @@ fn ev_turn_tag_lights_off(level: &mut Level, tag: u16) {
         }
         level.sectors[i].light_level = min;
     }
-}
-
-// ---------------------------------------------------------------------------
-// Utility helpers
-// ---------------------------------------------------------------------------
-
-/// Collect all sector indices matching `tag`.
-fn sectors_by_tag(level: &Level, tag: u16) -> Vec<usize> {
-    level
-        .sectors
-        .iter()
-        .enumerate()
-        .filter(|(_, s)| s.tag == tag)
-        .map(|(i, _)| i)
-        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1394,7 +547,7 @@ pub fn queue_monster_crossings(
             continue;
         };
         // A W1 teleport already used this tic is cleared, though the level
-        // only sees that after the actor pass.
+        // only sees that after its thinker.
         if !monster_can_cross_special(ld.special) || gs.pending_line_clears.contains(&ld_idx) {
             continue;
         }
@@ -1435,10 +588,9 @@ pub fn queue_monster_crossings(
 }
 
 /// Dispatch every monster line-crossing recorded this tic by
-/// `queue_monster_crossings`, then clear the queue. Call once per tic after the
-/// actor pass and before the sector movers run, so an activated lift takes its
-/// first step on the same tic (vanilla appends the plat thinker to the running
-/// thinker list).
+/// `queue_monster_crossings`, then clear the queue. The thinker loop calls it
+/// right after the monster that crossed them, so a lift it starts is next in
+/// creation order and takes its first step on the same tic.
 pub fn dispatch_pending_monster_crossings(gs: &mut GameState, level: &mut Level) {
     for ld_idx in core::mem::take(&mut gs.pending_line_clears) {
         if let Some(ld) = level.linedefs.get_mut(ld_idx) {
@@ -1698,7 +850,7 @@ const fn segments_intersect(
 mod tests {
     use super::*;
     use crate::mobj::Mobj;
-    use crate::state::GameState;
+    use crate::state::{CeilingType, GameState};
     use doom_types::mobj_kind::MobjKind;
     use doom_types::{Bam, Fixed16_16};
 
@@ -1818,10 +970,8 @@ mod tests {
     }
 
     #[test]
-    fn trigger_type_46_is_gun_once() {
-        // Type 46: GR Door open stay — in vanilla Doom, 46 is GR.
-        // Our classify_trigger has it as GunOnce (close enough for test).
-        assert_eq!(classify_trigger(46), Some(TriggerType::GunOnce));
+    fn trigger_type_46_is_gun_repeat() {
+        assert_eq!(classify_trigger(46), Some(TriggerType::GunRepeat));
     }
 
     #[test]
@@ -1905,8 +1055,8 @@ mod tests {
     // -----------------------------------------------------------------------
 
     #[test]
-    fn effect_type_1_is_door_open_wait_close() {
-        assert_eq!(linedef_effect(1), Some(LinedefEffect::DoorOpenWaitClose));
+    fn effect_type_1_is_a_manual_door() {
+        assert_eq!(linedef_effect(1), Some(LinedefEffect::ManualDoor(None)));
     }
 
     #[test]
@@ -1921,7 +1071,10 @@ mod tests {
 
     #[test]
     fn effect_type_7_is_stairs_build_8() {
-        assert_eq!(linedef_effect(7), Some(LinedefEffect::StairsBuild8));
+        assert_eq!(
+            linedef_effect(7),
+            Some(LinedefEffect::Stairs(StairType::Build8))
+        );
     }
 
     #[test]
@@ -1931,38 +1084,136 @@ mod tests {
 
     #[test]
     fn effect_type_2_is_door_open() {
-        assert_eq!(linedef_effect(2), Some(LinedefEffect::DoorOpen));
+        assert_eq!(linedef_effect(2), Some(LinedefEffect::Door(DoorKind::Open)));
     }
 
     #[test]
     fn effect_type_26_is_locked_blue() {
-        assert_eq!(linedef_effect(26), Some(LinedefEffect::DoorLockedBlue));
+        assert_eq!(
+            linedef_effect(26),
+            Some(LinedefEffect::ManualDoor(Some(LockedDoorColor::Blue)))
+        );
     }
 
     #[test]
     fn effect_type_27_is_locked_yellow() {
-        assert_eq!(linedef_effect(27), Some(LinedefEffect::DoorLockedYellow));
+        assert_eq!(
+            linedef_effect(27),
+            Some(LinedefEffect::ManualDoor(Some(LockedDoorColor::Yellow)))
+        );
     }
 
     #[test]
     fn effect_type_28_is_locked_red() {
-        assert_eq!(linedef_effect(28), Some(LinedefEffect::DoorLockedRed));
+        assert_eq!(
+            linedef_effect(28),
+            Some(LinedefEffect::ManualDoor(Some(LockedDoorColor::Red)))
+        );
     }
 
     #[test]
     fn effect_type_100_is_stairs_turbo16() {
-        assert_eq!(linedef_effect(100), Some(LinedefEffect::StairsTurbo16));
+        assert_eq!(
+            linedef_effect(100),
+            Some(LinedefEffect::Stairs(StairType::Turbo16))
+        );
     }
 
     #[test]
     fn effect_multiple_types_map_to_door_open() {
-        // Types 2, 31, 46, 61, 86, 103, 109 all map to DoorOpen.
-        for &special in &[2, 31, 46, 61, 86, 103, 109] {
+        for &special in &[2, 46, 61, 86, 103] {
             assert_eq!(
                 linedef_effect(special),
-                Some(LinedefEffect::DoorOpen),
+                Some(LinedefEffect::Door(DoorKind::Open)),
                 "special {special} should map to DoorOpen"
             );
+        }
+    }
+
+    /// Every line that has a trigger does something, and the other way round
+    /// (`P_CrossSpecialLine`, `P_UseSpecialLine`, `P_ShootSpecialLine`).
+    #[test]
+    fn triggers_and_effects_cover_the_same_lines() {
+        for special in 0..=300 {
+            assert_eq!(
+                classify_trigger(special).is_some(),
+                linedef_effect(special).is_some(),
+                "line {special}"
+            );
+        }
+        // 48 scrolls, 78 and 85 are not in vanilla; 141 is the last line.
+        let missing: Vec<u16> = (1..=141)
+            .filter(|&special| classify_trigger(special).is_none())
+            .collect();
+        assert_eq!(missing, vec![48, 78, 85]);
+    }
+
+    /// Lines whose trigger or effect used to differ from vanilla.
+    #[test]
+    fn corrected_lines_match_vanilla() {
+        use LinedefEffect::{Door, Floor, Stairs};
+        use TriggerType::{GunRepeat, SwitchOnce, SwitchRepeat, WalkOnce, WalkRepeat};
+        for (special, trigger, effect) in [
+            (8, WalkOnce, Stairs(StairType::Build8)),
+            (46, GunRepeat, Door(DoorKind::Open)),
+            (50, SwitchOnce, Door(DoorKind::Close)),
+            (55, SwitchOnce, Floor(FloorType::RaiseFloorCrush)),
+            (111, SwitchOnce, Door(DoorKind::BlazeRaise)),
+            (112, SwitchOnce, Door(DoorKind::BlazeOpen)),
+            (113, SwitchOnce, Door(DoorKind::BlazeClose)),
+            (114, SwitchRepeat, Door(DoorKind::BlazeRaise)),
+            (115, SwitchRepeat, Door(DoorKind::BlazeOpen)),
+            (116, SwitchRepeat, Door(DoorKind::BlazeClose)),
+            (117, SwitchRepeat, LinedefEffect::ManualDoor(None)),
+            (118, SwitchOnce, LinedefEffect::ManualDoor(None)),
+            (119, WalkOnce, Floor(FloorType::RaiseFloorToNearest)),
+            (128, WalkRepeat, Floor(FloorType::RaiseFloorToNearest)),
+            (129, WalkRepeat, Floor(FloorType::RaiseFloorTurbo)),
+            (130, WalkOnce, Floor(FloorType::RaiseFloorTurbo)),
+            (131, SwitchOnce, Floor(FloorType::RaiseFloorTurbo)),
+            (132, SwitchRepeat, Floor(FloorType::RaiseFloorTurbo)),
+            (140, SwitchOnce, Floor(FloorType::RaiseFloor512)),
+        ] {
+            assert_eq!(classify_trigger(special), Some(trigger), "line {special}");
+            assert_eq!(linedef_effect(special), Some(effect), "line {special}");
+        }
+    }
+
+    /// Every line starts a mover of its own kind on the tagged sector.
+    #[test]
+    fn every_mover_line_dispatches() {
+        for special in 1..=141 {
+            let Some(effect) = linedef_effect(special) else {
+                continue;
+            };
+            let (mut gs, handle) = make_gs_with_player();
+            gs.player.keys = 0x3f;
+            let mut level = make_test_level_with_tag(7);
+            level.linedefs[0].special = special;
+            let trigger = classify_trigger(special).expect("trigger");
+            let started = dispatch_linedef(&mut gs, &mut level, 0, special, trigger, handle, 0);
+            let m = &gs.movers;
+            let counts = [
+                m.active_doors.len(),
+                m.active_floors.len(),
+                m.active_plats.len(),
+                m.active_ceilings.len(),
+            ];
+            let want = match effect {
+                LinedefEffect::Door(_)
+                | LinedefEffect::ManualDoor(_)
+                | LinedefEffect::LockedDoor(_) => [1, 0, 0, 0],
+                LinedefEffect::Floor(_) | LinedefEffect::Stairs(_) => [0, 1, 0, 0],
+                LinedefEffect::Plat(..) => [0, 0, 1, 0],
+                LinedefEffect::Ceiling(CeilingAction::Start(_)) => [0, 0, 0, 1],
+                // The ring is sector 0; its only line backs onto the pillar,
+                // so the donut has no model and nothing moves.
+                _ => [0, 0, 0, 0],
+            };
+            assert_eq!(counts, want, "line {special}");
+            if want != [0, 0, 0, 0] {
+                assert!(started, "line {special}");
+            }
         }
     }
 
@@ -1973,17 +1224,26 @@ mod tests {
 
     #[test]
     fn effect_type_53_is_perpetual_lift_start() {
-        assert_eq!(linedef_effect(53), Some(LinedefEffect::PerpetualLiftStart));
+        assert_eq!(
+            linedef_effect(53),
+            Some(LinedefEffect::Plat(PlatType::PerpetualRaise, 0))
+        );
     }
 
     #[test]
     fn effect_type_57_is_ceiling_crush_stop() {
-        assert_eq!(linedef_effect(57), Some(LinedefEffect::CeilingCrushStop));
+        assert_eq!(
+            linedef_effect(57),
+            Some(LinedefEffect::Ceiling(CeilingAction::Stop))
+        );
     }
 
     #[test]
     fn effect_type_23_is_floor_lower_to_lowest() {
-        assert_eq!(linedef_effect(23), Some(LinedefEffect::FloorLowerToLowest));
+        assert_eq!(
+            linedef_effect(23),
+            Some(LinedefEffect::Floor(FloorType::LowerFloorToLowest))
+        );
     }
 
     #[test]
@@ -1994,7 +1254,7 @@ mod tests {
         for &special in &[20, 22, 47, 68, 95] {
             assert_eq!(
                 linedef_effect(special),
-                Some(LinedefEffect::PlatRaiseToNearestAndChange),
+                Some(LinedefEffect::Plat(PlatType::RaiseToNearestAndChange, 0)),
                 "special {special} is a raiseToNearestAndChange plat",
             );
         }
@@ -2002,29 +1262,39 @@ mod tests {
         for &special in &[18, 69] {
             assert_eq!(
                 linedef_effect(special),
-                Some(LinedefEffect::FloorRaiseToNearest),
+                Some(LinedefEffect::Floor(FloorType::RaiseFloorToNearest)),
                 "special {special} is a whole-speed raiseFloorToNearest",
             );
         }
         // Vanilla EV_DoPlat(raiseAndChange, 24/32) — also half a unit per tic.
-        for &special in &[14, 15, 66] {
+        for &special in &[15, 66] {
             assert_eq!(
                 linedef_effect(special),
-                Some(LinedefEffect::PlatRaiseAndChange24),
+                Some(LinedefEffect::Plat(PlatType::RaiseAndChange, 24)),
                 "special {special} is a raiseAndChange-24 plat",
             );
         }
         assert_eq!(
+            linedef_effect(14),
+            Some(LinedefEffect::Plat(PlatType::RaiseAndChange, 32)),
+            "special 14 is a raiseAndChange-32 plat",
+        );
+        assert_eq!(
             linedef_effect(67),
-            Some(LinedefEffect::PlatRaiseAndChange32),
+            Some(LinedefEffect::Plat(PlatType::RaiseAndChange, 32)),
             "special 67 is a raiseAndChange-32 plat",
         );
-        // Whole-speed raiseFloor24AndChange floors stay on the floor effect.
-        for &special in &[58, 59, 92, 93] {
+        // Whole-speed raise-by-24 floors stay on the floor effect.
+        for (special, kind) in [
+            (58, FloorType::RaiseFloor24),
+            (59, FloorType::RaiseFloor24AndChange),
+            (92, FloorType::RaiseFloor24),
+            (93, FloorType::RaiseFloor24AndChange),
+        ] {
             assert_eq!(
                 linedef_effect(special),
-                Some(LinedefEffect::FloorRaiseBy24),
-                "special {special} is a whole-speed raiseFloor24AndChange",
+                Some(LinedefEffect::Floor(kind)),
+                "special {special}",
             );
         }
     }
@@ -2080,7 +1350,7 @@ mod tests {
                 "type {special} should start a door"
             );
             assert_eq!(gs.movers.active_doors.len(), 1, "type {special}");
-            assert_eq!(gs.movers.active_doors[0].wait_tics, 150, "type {special}");
+            assert_eq!(gs.movers.active_doors[0].top_wait, 150, "type {special}");
         }
     }
 
@@ -2104,17 +1374,18 @@ mod tests {
             !result,
             "back-side use should fail for non-manual front-only use lines"
         );
-        assert!(gs.movers.active_doors.is_empty());
+        assert_eq!(gs.movers.active_doors, Vec::new());
         assert_eq!(level.linedefs[0].special, 31);
     }
 
+    /// `P_UseSpecialLine` returns at once for the back of a line ("only front
+    /// sides"), manual doors included.
     #[test]
-    fn dispatch_back_side_allows_manual_door_line() {
+    fn dispatch_back_side_never_works_a_manual_door() {
         let (mut gs, handle) = make_gs_with_player();
         let mut level = make_test_level_with_tag(0);
-        level.linedefs[0].special = 1; // DR door open wait close.
-
-        let result = dispatch_linedef(
+        level.linedefs[0].special = 1;
+        assert!(!dispatch_linedef(
             &mut gs,
             &mut level,
             0,
@@ -2122,13 +1393,8 @@ mod tests {
             TriggerType::SwitchRepeat,
             handle,
             1,
-        );
-
-        assert!(
-            result,
-            "back-side use should still work for manual door lines Doom allows"
-        );
-        assert_eq!(gs.movers.active_doors.len(), 1);
+        ));
+        assert_eq!(gs.movers.active_doors, Vec::new());
     }
 
     #[test]
@@ -2186,7 +1452,7 @@ mod tests {
             0,
         );
         assert!(!result, "locked door without key should fail");
-        assert!(gs.movers.active_doors.is_empty());
+        assert_eq!(gs.movers.active_doors, Vec::new());
     }
 
     #[test]
@@ -2483,7 +1749,7 @@ mod tests {
             "queue must be drained after dispatch"
         );
         assert_eq!(
-            gs.movers.lifts.len(),
+            gs.movers.active_plats.len(),
             1,
             "the crossed type-88 line must activate a lift on the tagged sector"
         );
@@ -2740,13 +2006,21 @@ mod tests {
 
     #[test]
     fn effect_type_10_is_lift() {
-        assert_eq!(linedef_effect(10), Some(LinedefEffect::LiftLowerWaitRaise));
+        assert_eq!(
+            linedef_effect(10),
+            Some(LinedefEffect::Plat(PlatType::DownWaitUpStay, 0))
+        );
     }
 
     #[test]
     fn effect_type_6_is_fast_ceiling_crush() {
         // Vanilla line 6 is `fastCrushAndRaise`, like 77.
-        assert_eq!(linedef_effect(6), Some(LinedefEffect::CeilingFastCrush));
+        assert_eq!(
+            linedef_effect(6),
+            Some(LinedefEffect::Ceiling(CeilingAction::Start(
+                CeilingType::FastCrushAndRaise
+            )))
+        );
     }
 
     #[test]
@@ -2858,7 +2132,7 @@ mod tests {
             Fixed16_16::ZERO,
             "still at the bottom"
         );
-        assert_eq!(gs.movers.active_floors.len(), 1);
+        assert_eq!(gs.movers.active_plats.len(), 1);
     }
 
     #[test]

@@ -59,13 +59,13 @@ flowchart LR
 6. **Saves carry the level.** `WorldArchive` is a section after the game state
    holding what `P_ArchiveWorld` saves, plus the light thinkers, spawn points
    and cheats. `attach_level` restores it into a level fresh from the WAD and
-   relinks every actor in thinker order. As in `P_UnArchiveThinkers`, targets
+   relinks every actor in thinker order (ADR 0020 saves the order). As in `P_UnArchiveThinkers`, targets
    are cleared and monsters look for one again.
 
 ## Consequences
 
-- `SAVE_VERSION` stays 10: the section is optional and starts with `WRLD`.
-  Older saves load with the level in its starting state, since they never
+- `SAVE_VERSION` stays 11: the section is optional and starts with `WRLD`.
+  Version 11 saves without it load with the level in its starting state, since they never
   recorded it. The old F5 file, `doom_save.bin`, is no longer read.
 - Any new field in `Sector`, `Linedef` or `Sidedef` that play changes must be
   added to `WorldArchive`.
@@ -77,4 +77,3 @@ flowchart LR
   (`alphaKey`), F11 gamma and the netgame messages are missing too.
 - TNT and Plutonia use Doom II's help page, where Backspace returns to the
   main menu; `exe_final` has no way back from it.
-- The status bar face restarts its idle timer on load.
