@@ -3,3 +3,4 @@
 # Generated ground-truth traces.
 *.choco.csv
 *.doomrs.csv
+__pycache__/

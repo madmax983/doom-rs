@@ -300,3 +300,66 @@ pub fn four_rooms() -> Level {
         &[],
     )
 }
+
+/// A [`column_level`] whose neighbouring columns are joined: line `i` is the
+/// two-sided line between column `i` (its front) and column `i + 1`. The wall
+/// lines follow. Every join is in the blockmap.
+pub fn joined_columns(cols: &[Col]) -> Level {
+    let mut level = column_level(cols, &[]);
+    let walls = core::mem::take(&mut level.linedefs);
+    let joins = cols.len() - 1;
+    for i in 0..joins {
+        let v = level.vertexes.len() as u16;
+        let x = (COLUMN * (i as i32 + 1)) as i16;
+        level.vertexes.push(Vertex { x, y: 256 });
+        level.vertexes.push(Vertex { x, y: 0 });
+        let side = level.sidedefs.len() as u16;
+        for sector in [i, i + 1] {
+            level.sidedefs.push(Sidedef {
+                x_offset: 0,
+                y_offset: 0,
+                upper_texture: *b"-\0\0\0\0\0\0\0",
+                lower_texture: *b"-\0\0\0\0\0\0\0",
+                middle_texture: *b"-\0\0\0\0\0\0\0",
+                sector: sector as u16,
+            });
+        }
+        level.linedefs.push(Linedef {
+            from_vertex: v,
+            to_vertex: v + 1,
+            flags: doom_map::FLAG_TWO_SIDED,
+            special: 0,
+            tag: 0,
+            right_sidedef: side,
+            left_sidedef: side + 1,
+        });
+    }
+    level.blockmap = blockmap_for(&level.vertexes, &level.linedefs, 0, (2 * cols.len()) as u16);
+    level.linedefs.extend(walls);
+    for seg in &mut level.segs {
+        seg.linedef += joins as u16;
+    }
+    level
+}
+
+/// Turn line `line` round: its front becomes its back.
+pub fn flip(level: &mut Level, line: usize) {
+    let ld = &mut level.linedefs[line];
+    core::mem::swap(&mut ld.right_sidedef, &mut ld.left_sidedef);
+    core::mem::swap(&mut ld.from_vertex, &mut ld.to_vertex);
+}
+
+/// One tic of every sector mover, without the actors.
+pub fn mover_tic(gs: &mut GameState, level: &mut Level) {
+    crate::thinkers::tick_movers(gs, level);
+    gs.stats.level_time += 1;
+}
+
+/// The queued sector sounds, emptying the queue.
+pub fn take_sector_sounds(gs: &mut GameState) -> Vec<doom_types::sfx::SfxId> {
+    core::mem::take(&mut gs.sound.sound_queue)
+        .iter()
+        .filter(|r| matches!(r, crate::sound_prop::SoundRequest::SectorSfx(..)))
+        .map(crate::sound_prop::SoundRequest::sfx)
+        .collect()
+}

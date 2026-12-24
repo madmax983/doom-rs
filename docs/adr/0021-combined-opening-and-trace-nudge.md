@@ -78,8 +78,8 @@ differing log and actor rows.
 
 ## Known divergences
 
-- `p_use_lines` still traces in whole map units instead of using `path_walk`.
-- Sector movers still run after the actor pass (ADR 0018).
+None left from this ADR. `p_use_lines` traces through `path_walk` and sector
+movers run at their own place in the thinker list since ADR 0020.
 
 ## Consequences
 

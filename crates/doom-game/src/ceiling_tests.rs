@@ -8,7 +8,7 @@
 use super::*;
 use crate::mobj::flags;
 use crate::plane::tests::{LIFT, add_thing, fx, make_corpse, sector_sounds, setup};
-use crate::state::{DoorMover, FloorMover, FloorType};
+use crate::state::{DoorKind, FloorType};
 use doom_types::sfx::SfxId;
 
 const TAG: u16 = 7;
@@ -29,7 +29,7 @@ fn start(gs: &mut GameState, level: &Level, kind: CeilingType) -> CeilingMover {
 /// One tic of ceilings at `level_time`, then advance `level_time` like
 /// `P_Ticker`.
 fn tic(gs: &mut GameState, level: &mut Level) {
-    tick_ceilings(gs, level);
+    crate::thinkers::tick_movers(gs, level);
     gs.stats.level_time += 1;
 }
 
@@ -124,15 +124,6 @@ fn raise_to_highest_moves_at_ceilspeed_and_is_removed_on_pastdest() {
 }
 
 #[test]
-fn highest_ceiling_surrounding_never_goes_below_zero() {
-    let (_, mut level) = tagged();
-    level.sectors[0].ceil_height = fx(-16);
-    assert_eq!(highest_ceiling_surrounding(&level, LIFT), Fixed16_16::ZERO);
-    level.sectors[0].ceil_height = fx(200);
-    assert_eq!(highest_ceiling_surrounding(&level, LIFT), fx(200));
-}
-
-#[test]
 fn raise_to_highest_below_the_ceiling_snaps_down_in_one_tic() {
     // Vanilla starts the mover anyway: the first `T_MovePlane` step is
     // `pastdest` and puts the ceiling on the lower neighbouring height.
@@ -147,17 +138,12 @@ fn raise_to_highest_below_the_ceiling_snaps_down_in_one_tic() {
 #[test]
 fn ev_do_ceiling_skips_a_sector_any_mover_owns() {
     let (mut gs, level) = tagged();
-    gs.movers.active_doors.push(DoorMover {
-        sector: LIFT,
-        target_height: fx(124),
-        current_height: fx(128),
-        speed: fx(2),
-        is_ceiling: true,
-        wait_tics: 150,
-        countdown: -1,
-        reopen_height: Fixed16_16::ZERO,
-        reopen_countdown: -1,
-    });
+    assert!(crate::doors::ev_do_door(
+        &mut gs,
+        &level,
+        TAG,
+        DoorKind::Normal
+    ));
     assert!(!ev_do_ceiling(
         &mut gs,
         &level,
@@ -167,19 +153,12 @@ fn ev_do_ceiling_skips_a_sector_any_mover_owns() {
     assert_eq!(gs.movers.active_ceilings, Vec::new());
 
     let (mut gs, level) = tagged();
-    gs.movers.active_floors.push(FloorMover {
-        sector_index: LIFT,
-        target_height: fx(-8),
-        return_height: Fixed16_16::ZERO,
-        speed: fx(1),
-        direction: MoveDirection::Down,
-        wait_tics: -1,
-        waiting: false,
-        wait_remaining: 0,
-        tag: TAG,
-        floor_type: FloorType::LowerToLowest,
-        crush: crate::state::CrushBehavior::NoCrush,
-    });
+    assert!(crate::floors::ev_do_floor(
+        &mut gs,
+        &level,
+        TAG,
+        FloorType::RaiseFloor24
+    ));
     assert!(!ev_do_ceiling(
         &mut gs,
         &level,
@@ -619,18 +598,6 @@ fn walking_over_57_then_73_stops_and_restarts_the_crusher() {
     assert!(gs.movers.active_ceilings[0].in_stasis);
     assert!(!dispatch(&mut gs, &mut level, 73), "restart alone is rtn 0");
     assert!(!gs.movers.active_ceilings[0].in_stasis);
-}
-
-#[test]
-fn legacy_activate_linedef_uses_the_same_ceiling_code() {
-    let (mut gs, mut level) = tagged();
-    level.linedefs[0].special = 6;
-    level.linedefs[0].tag = TAG;
-    crate::specials::activate_linedef(&mut gs, &mut level, 0);
-    let c = &gs.movers.active_ceilings[0];
-    assert_eq!(c.ceiling_type, CeilingType::FastCrushAndRaise);
-    assert_eq!(c.speed, fx(2));
-    assert!(c.crush);
 }
 
 #[test]

@@ -80,11 +80,12 @@ Frames whose status bar is pixel-identical to Chocolate:
 |---|---|---|
 | DEMO1 (E1M5) | 0 of 5,025 | 5,025 |
 | DEMO2 (E1M3) | 0 of 3,835 | 3,835 |
-| DEMO3 (E1M7) | 0 of 2,133 | 2,086 |
+| DEMO3 (E1M7) | 0 of 2,133 | 2,133 |
 
-The last 47 frames of DEMO3 follow from one sound. The player uses an open
-door at tic 1664, which closes it without a sound in vanilla. doom-rs
-ignores the press and closes the door with `sfx_dorcls` at tic 1826.
+The last 47 frames of DEMO3 needed ADR 0020: the player uses an open door at
+tic 1664, which closes it without a sound. Before that ADR, doom-rs ignored
+the press and closed the door with `sfx_dorcls` at tic 1826, one `M_Random`
+draw too many.
 
 The 3D view results of ADR 0019 are unchanged, and the per-tic logs of
 DEMO1-3 stay byte-identical to Chocolate.

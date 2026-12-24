@@ -644,6 +644,38 @@ fn add_thing_intercept(
     });
 }
 
+/// `P_PathTraverse(.., PT_ADDLINES, ..)`: the lines that the segment
+/// `x1,y1 -> x2,y2` (raw fixed) crosses, nearest first.
+pub(crate) fn path_traverse_lines(
+    gs: &GameState,
+    level: &Level,
+    x1: i32,
+    y1: i32,
+    x2: i32,
+    y2: i32,
+) -> smallvec::SmallVec<[usize; 16]> {
+    let mut intercepts = smallvec::SmallVec::new();
+    p_path_traverse(
+        gs,
+        Some(level),
+        MobjHandle::NULL,
+        x1,
+        y1,
+        x2,
+        y2,
+        &mut intercepts,
+    );
+    // `P_TraverseIntercepts (trav, FRACUNIT)`.
+    intercepts
+        .into_iter()
+        .filter(|ic| ic.frac <= FRAC_ONE_I32)
+        .filter_map(|ic| match ic.kind {
+            HitscanInterceptKind::Line(line) => Some(line),
+            HitscanInterceptKind::Actor(_) => None,
+        })
+        .collect()
+}
+
 /// Port of `P_PathTraverse` (`p_maputl.c:862`).  Collects ordered line/actor
 /// intercepts along `x1,y1 -> x2,y2` (raw fixed) and returns the effective
 /// `trace` divline (including the "don't side exactly on a line" nudge) so the
