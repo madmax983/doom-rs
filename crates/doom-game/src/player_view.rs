@@ -132,18 +132,18 @@ pub fn reset_view(gs: &mut GameState, z: Fixed16_16) {
 /// Vanilla `P_CalcHeight`: recompute `player->bob` and the eye height
 /// `viewz` for this tic.
 ///
-/// `onground` is the start-of-tic `mo->z <= mo->floorz` test from
-/// `P_MovePlayer`; `ceilingz` is the ceiling over the player (`None` without
-/// a level). A living player's `viewheight` recovers from a squat; a dead
+/// Reads [`PlayerState::onground`](crate::player::PlayerState::onground),
+/// which is stale while a teleport freezes the player; `ceilingz` is the
+/// ceiling over the player (`None` without a level). A living player's `viewheight` recovers from a squat; a dead
 /// player's is left to [`sink_dead_viewheight`].
-pub fn calc_height(gs: &mut GameState, onground: bool, ceilingz: Option<Fixed16_16>) {
+pub fn calc_height(gs: &mut GameState, ceilingz: Option<Fixed16_16>) {
     let Some(mo) = gs.mobjslab.get(gs.player.handle) else {
         return;
     };
     let (z, momx, momy) = (mo.z, mo.momx, mo.momy);
     gs.player.bob = bob_amplitude(momx, momy);
 
-    if !onground {
+    if !gs.player.onground {
         // Vanilla computes a clamped `z + VIEWHEIGHT` here and then
         // overwrites it: an airborne view is just `z + viewheight`.
         gs.player.viewz = z + gs.player.viewheight;

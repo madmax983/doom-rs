@@ -40,6 +40,7 @@ pub mod mover_sound;
 /// Mover structures and functions for things like doors, ceilings, and floors.
 pub mod movers;
 pub mod music;
+mod path;
 pub mod phase;
 pub mod pickups;
 pub mod plane;
@@ -107,7 +108,7 @@ pub use linedef_dispatch::{
 pub use menu::{GameMenu, MenuAction, MenuItem, MenuPage, MenuResult, TitlePhase, TitleScreen};
 pub use mobj::{Mobj, MobjHandle, MobjSlab, StateNum, flags};
 pub use mobjinfo::{MOBJINFO, MobjInfo};
-pub use movement::{MAX_STEP_HEIGHT, p_slide_move, p_try_move};
+pub use movement::{MAX_STEP_HEIGHT, p_try_move};
 pub use movers::{
     CeilingMover, CeilingType, ConveyorBelt, CrushBehavior, DoorDirection, DoorKind, DoorMover,
     FloorMover, FloorType, LightEffectType, LightSpecial, LightThinkerKind, MoveDirection,

@@ -1,30 +1,21 @@
-//! `P_TryMove` — blockmap-based collision detection for actor movement.
-//!
-//! Port of Doom's `p_map.c: P_TryMove` with a basic `p_slide_move` helper.
+//! `P_CheckPosition`, `P_TryMove` and `P_SlideMove` (`p_map.c`): collision
+//! detection for actor movement.
 //!
 //! # Algorithm
-//! 1. Compute the actor's proposed bounding box at `(new_x, new_y)`.
-//! 2. Iterate over every blockmap cell the bounding box overlaps.
-//! 3. For each linedef in those cells:
-//!    a. Quick AABB rejection (actor bbox vs linedef bbox).
-//!    b. Line-straddling test (is bbox on both sides of the infinite line?).
-//!    c. One-sided → always blocked.
-//!    d. Two-sided → check opening height ≥ actor height and step ≤ 24 units.
-//! 4. Return `true` if no blocking linedef was found.
+//! 1. `check_position` probes the box at the target: solid things first,
+//!    then every line under the box in blockmap order. Each two-sided line
+//!    narrows one running opening (`tmfloorz`, `tmceilingz`, `tmdropoffz`)
+//!    that starts from the sector under the centre.
+//! 2. `P_TryMove` compares the actor with that combined opening: it must
+//!    fit, clear the ceiling, step up at most 24 units and, for a walking
+//!    monster, not hang over a drop of more than 24.
+//! 3. On success the caller commits the position and the crossed special
+//!    lines fire.
 
 use crate::mobj::{MobjHandle, MobjSlab, flags};
 use crate::prelude::*;
 use doom_map::Level;
 use doom_types::Fixed16_16;
-
-#[derive(Clone, Copy, Debug)]
-struct BlockingLine {
-    linedef_idx: usize,
-    x1: Fixed16_16,
-    y1: Fixed16_16,
-    x2: Fixed16_16,
-    y2: Fixed16_16,
-}
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -42,16 +33,11 @@ const BLOCK_SIZE: i32 = 128;
 // P_TryMove
 // ---------------------------------------------------------------------------
 
-/// Attempt to move actor `handle` to `(new_x, new_y)`.
+/// Would vanilla `P_TryMove` let actor `handle` move to `(new_x, new_y)`?
 ///
-/// Returns `true` if the move is legal (no blocking linedefs, steps within
-/// height limit).  The caller is responsible for applying the position update
-/// when `true` is returned.
-///
-/// # Notes
-/// - `MF_NOCLIP` bypasses all geometry checks.
-/// - Actor-vs-actor clipping is not implemented yet (Batch 3).
-/// - `mo.z` is used as the actor's current floor height for step calculations.
+/// The caller applies the position when this returns `true`; see
+/// [`p_try_move_commit`] for the committing version. `MF_NOCLIP` bypasses
+/// every check.
 #[must_use]
 pub fn p_try_move(
     slab: &MobjSlab,
@@ -60,86 +46,10 @@ pub fn p_try_move(
     new_y: Fixed16_16,
     level: &Level,
 ) -> bool {
-    try_move_with_blocker(slab, handle, new_x, new_y, level).0
-}
-
-/// Attempt to move actor `handle` to `(new_x, new_y)` and report the exact
-/// blocking linedef index when movement fails on geometry.
-#[must_use]
-pub fn p_try_move_blocker(
-    slab: &MobjSlab,
-    handle: MobjHandle,
-    new_x: Fixed16_16,
-    new_y: Fixed16_16,
-    level: &Level,
-) -> (bool, Option<usize>) {
-    let (can_move, blocker) = try_move_with_blocker(slab, handle, new_x, new_y, level);
-    (can_move, blocker.map(|line| line.linedef_idx))
-}
-
-/// Attempt a movement with wall-sliding fallback.
-///
-/// Caller provides both the current origin `(old_x, old_y)` and desired target
-/// `(new_x, new_y)`. If `P_TryMove` fails, this projects the move vector onto
-/// the blocking linedef tangent, then falls back to axis-wise slide attempts.
-/// Returns the best legal target, or the original origin if fully blocked.
-#[must_use]
-pub fn p_slide_move(
-    slab: &MobjSlab,
-    handle: MobjHandle,
-    old_x: Fixed16_16,
-    old_y: Fixed16_16,
-    new_x: Fixed16_16,
-    new_y: Fixed16_16,
-    level: &Level,
-) -> (Fixed16_16, Fixed16_16) {
-    if slab.get(handle).is_none() {
-        return (old_x, old_y);
-    }
-    if p_try_move(slab, handle, new_x, new_y, level) {
-        return (new_x, new_y);
-    }
-
-    let mut best: Option<(Fixed16_16, Fixed16_16, i128)> = None;
-    let mut consider = |cx: Fixed16_16, cy: Fixed16_16| {
-        if (cx == old_x && cy == old_y) || !p_try_move(slab, handle, cx, cy, level) {
-            return;
-        }
-        let dx = i128::from((cx - old_x).0);
-        let dy = i128::from((cy - old_y).0);
-        let dist_sq = dx * dx + dy * dy;
-        let replace = match best {
-            None => true,
-            Some((_, _, cur)) => dist_sq > cur,
-        };
-        if replace {
-            best = Some((cx, cy, dist_sq));
-        }
+    let Some(mo) = slab.get(handle) else {
+        return false;
     };
-
-    // 1) Project onto blocking line tangent for a Doom-like slide.
-    let (_, blocker) = try_move_with_blocker(slab, handle, new_x, new_y, level);
-    if let Some(bl) = blocker {
-        let tx = i128::from((bl.x2 - bl.x1).0);
-        let ty = i128::from((bl.y2 - bl.y1).0);
-        let vx = i128::from((new_x - old_x).0);
-        let vy = i128::from((new_y - old_y).0);
-        let mag2 = tx * tx + ty * ty;
-        if mag2 > 0 {
-            let dot = vx * tx + vy * ty;
-            let sx_raw = (tx * dot) / mag2;
-            let sy_raw = (ty * dot) / mag2;
-            let slide_x = old_x + Fixed16_16::from_raw(clamp_i128_to_i32(sx_raw));
-            let slide_y = old_y + Fixed16_16::from_raw(clamp_i128_to_i32(sy_raw));
-            consider(slide_x, slide_y);
-        }
-    }
-
-    // 2) Axis slide fallback (helps with axis-aligned corners).
-    consider(new_x, old_y);
-    consider(old_x, new_y);
-
-    best.map_or((old_x, old_y), |(x, y, _)| (x, y))
+    check_position(slab, handle, new_x, new_y, level).is_some_and(|tm| tm.admits(mo))
 }
 
 // ---------------------------------------------------------------------------
@@ -224,22 +134,26 @@ fn p_try_move_commit_inner(
     level: &Level,
     sink: Option<&mut Vec<MoveEvent>>,
 ) -> bool {
-    if !p_try_move(slab, handle, x, y, level) {
+    let Some(mo) = slab.get(handle) else {
         return false;
-    }
-    let old = slab.get(handle).map(|mo| (mo.x, mo.y));
+    };
+    let (old_x, old_y) = (mo.x, mo.y);
+    let Some(tm) = check_position(slab, handle, x, y, level).filter(|tm| tm.admits(mo)) else {
+        return false;
+    };
     // Vanilla `P_TryMove`: unlink from the blockmap, move, then relink
     // (`P_UnsetThingPosition` → set `x`/`y` → `P_SetThingPosition`).  Unlink
     // must precede the coordinate change (the head-unlink re-derives the cell).
     slab.unset_thing_position(handle);
     if let Some(mo) = slab.get_mut(handle) {
+        mo.floorz = tm.floorz;
+        mo.ceilingz = tm.ceilingz;
         mo.x = x;
         mo.y = y;
     }
     slab.set_thing_position(handle);
-    store_tm_heights(slab, handle, level);
-    if let (Some(sink), Some((old_x, old_y))) = (sink, old) {
-        record_player_crossings(slab, handle, old_x, old_y, x, y, level, sink);
+    if let Some(sink) = sink {
+        record_player_crossings(&tm.spechit, old_x, old_y, x, y, level, sink);
     }
     true
 }
@@ -270,7 +184,8 @@ fn line_geom(level: &Level, ld: &doom_map::Linedef) -> LineGeom {
 /// Collect the linedefs a slide trace crosses, with their intercept fractions,
 /// mirroring `PIT_AddLineIntercepts` + `P_TraverseIntercepts` (`p_maputl.c`).
 ///
-/// The trace runs from `(x1, y1)` by `(dx, dy)` (raw fixed-point). Only lines
+/// The trace runs from `(x1, y1)` by `(dx, dy)` (raw fixed-point) through
+/// [`path_walk`](crate::path::path_walk), which may nudge its start. Only lines
 /// with `0 <= frac <= FRACUNIT` are returned, sorted ascending by `frac`.
 fn collect_slide_intercepts(
     level: &Level,
@@ -283,83 +198,66 @@ fn collect_slide_intercepts(
     use crate::geom::{DivLine, p_intercept_vector, p_point_on_divline_side, p_point_on_line_side};
 
     out.clear();
-    let trace = DivLine {
-        x: x1,
-        y: y1,
-        dx,
-        dy,
-    };
-    let use_divline =
-        dx > FRACUNIT * 16 || dy > FRACUNIT * 16 || dx < -FRACUNIT * 16 || dy < -FRACUNIT * 16;
-
     let bm = &level.blockmap;
-    let x_origin = i32::from(bm.x_origin);
-    let y_origin = i32::from(bm.y_origin);
-    let x_count = i32::from(bm.x_count);
-    let y_count = i32::from(bm.y_count);
-    let to_block = |world_fixed: i32, origin: i32, count: i32| -> i32 {
-        let cell = ((world_fixed >> 16) - origin) / BLOCK_SIZE;
-        cell.max(0).min(count - 1)
+    let walk = crate::path::path_walk(bm, x1, y1, x1.wrapping_add(dx), y1.wrapping_add(dy));
+    let trace = DivLine {
+        x: walk.x,
+        y: walk.y,
+        dx: walk.dx,
+        dy: walk.dy,
     };
-
-    let lo_x = x1.min(x1 + dx);
-    let hi_x = x1.max(x1 + dx);
-    let lo_y = y1.min(y1 + dy);
-    let hi_y = y1.max(y1 + dy);
-    let col_lo = to_block(lo_x, x_origin, x_count);
-    let col_hi = to_block(hi_x, x_origin, x_count);
-    let row_lo = to_block(lo_y, y_origin, y_count);
-    let row_hi = to_block(hi_y, y_origin, y_count);
+    // Avoid precision problems with two routines, by trace length.
+    let use_divline = trace.dx > FRACUNIT * 16
+        || trace.dy > FRACUNIT * 16
+        || trace.dx < -FRACUNIT * 16
+        || trace.dy < -FRACUNIT * 16;
 
     let mut seen: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
-
-    for row in row_lo..=row_hi {
-        for col in col_lo..=col_hi {
-            for ld_idx in bm.block_linedefs(col as usize, row as usize) {
-                let ld_idx = ld_idx as usize;
-                if seen.contains(&ld_idx) {
-                    continue;
-                }
-                seen.push(ld_idx);
-                let Some(ld) = level.linedefs.get(ld_idx) else {
-                    continue;
-                };
-                let g = line_geom(level, ld);
-
-                let (s1, s2) = if use_divline {
-                    (
-                        p_point_on_divline_side(g.v1x, g.v1y, &trace),
-                        p_point_on_divline_side(g.v1x + g.dx, g.v1y + g.dy, &trace),
-                    )
-                } else {
-                    (
-                        p_point_on_line_side(trace.x, trace.y, g.v1x, g.v1y, g.dx, g.dy),
-                        p_point_on_line_side(
-                            trace.x + trace.dx,
-                            trace.y + trace.dy,
-                            g.v1x,
-                            g.v1y,
-                            g.dx,
-                            g.dy,
-                        ),
-                    )
-                };
-                if s1 == s2 {
-                    continue; // line isn't crossed by the trace
-                }
-
-                let dl = DivLine {
-                    x: g.v1x,
-                    y: g.v1y,
-                    dx: g.dx,
-                    dy: g.dy,
-                };
-                let frac = p_intercept_vector(&trace, &dl);
-                if !(0..=FRACUNIT).contains(&frac) {
-                    continue;
-                }
-                out.push((frac, ld_idx));
+    for (col, row) in walk.cells_in(bm) {
+        for ld_idx in bm.block_linedefs(col, row) {
+            let ld_idx = ld_idx as usize;
+            if seen.contains(&ld_idx) {
+                continue;
             }
+            seen.push(ld_idx);
+            let Some(ld) = level.linedefs.get(ld_idx) else {
+                continue;
+            };
+            let g = line_geom(level, ld);
+
+            let (s1, s2) = if use_divline {
+                (
+                    p_point_on_divline_side(g.v1x, g.v1y, &trace),
+                    p_point_on_divline_side(g.v1x + g.dx, g.v1y + g.dy, &trace),
+                )
+            } else {
+                (
+                    p_point_on_line_side(trace.x, trace.y, g.v1x, g.v1y, g.dx, g.dy),
+                    p_point_on_line_side(
+                        trace.x + trace.dx,
+                        trace.y + trace.dy,
+                        g.v1x,
+                        g.v1y,
+                        g.dx,
+                        g.dy,
+                    ),
+                )
+            };
+            if s1 == s2 {
+                continue; // line isn't crossed by the trace
+            }
+
+            let dl = DivLine {
+                x: g.v1x,
+                y: g.v1y,
+                dx: g.dx,
+                dy: g.dy,
+            };
+            let frac = p_intercept_vector(&trace, &dl);
+            if !(0..=FRACUNIT).contains(&frac) {
+                continue;
+            }
+            out.push((frac, ld_idx));
         }
     }
 
@@ -773,49 +671,108 @@ pub(crate) fn support_state_at(
     Some((floor_z, level.subsector_index_at(x.to_int(), y.to_int())))
 }
 
-/// Vanilla `tmfloorz` / `tmceilingz` as `P_CheckPosition(thing, x, y)`
-/// leaves them, for `handle`'s bounding box at `(x, y)`.
+/// What vanilla `P_CheckPosition(thing, x, y)` leaves in its globals.
+#[derive(Clone, Debug)]
+pub(crate) struct CheckedPosition {
+    /// `P_CheckPosition`'s return value: no solid thing and no wall in the
+    /// box. It says nothing about heights; see [`Self::admits`].
+    pub clear: bool,
+    /// `tmfloorz`: the highest floor among the centre's sector and the
+    /// openings of the lines under the box.
+    pub floorz: Fixed16_16,
+    /// `tmceilingz`: the lowest ceiling among the same.
+    pub ceilingz: Fixed16_16,
+    /// `tmdropoffz`: the lowest floor on either side of any of those lines.
+    pub dropoffz: Fixed16_16,
+    /// `ceilingline`: the line that last lowered [`Self::ceilingz`].
+    pub ceilingline: Option<usize>,
+    /// `spechit`: the special lines under the box, in contact order.
+    pub spechit: SpecHitList,
+}
+
+impl CheckedPosition {
+    /// The box fits the combined opening at some height (`floatok`): a
+    /// floater may climb or sink to get through.
+    #[must_use]
+    pub fn fits(&self, height: Fixed16_16) -> bool {
+        self.clear && self.ceilingz - self.floorz >= height
+    }
+
+    /// Vanilla `P_TryMove`'s verdict for `mo` on this position.
+    ///
+    /// The opening is the one combined over all lines, so a step on one line
+    /// and a low ceiling on another can block together where neither would
+    /// alone.
+    #[must_use]
+    pub fn admits(&self, mo: &crate::mobj::Mobj) -> bool {
+        if mo.flags & flags::MF_NOCLIP != 0 {
+            return true;
+        }
+        if !self.fits(mo.height) {
+            return false;
+        }
+        // The mobj must lower itself to fit, or the step up is too big.
+        if mo.flags & flags::MF_TELEPORT == 0
+            && (self.ceilingz - mo.z < mo.height || self.floorz - mo.z > MAX_STEP_HEIGHT)
+        {
+            return false;
+        }
+        // Don't stand over a dropoff.
+        mo.flags & (flags::MF_DROPOFF | flags::MF_FLOAT) != 0
+            || self.floorz - self.dropoffz <= MAX_STEP_HEIGHT
+    }
+}
+
+/// Vanilla `P_CheckPosition` for `handle`'s bounding box at `(x, y)`.
 ///
 /// Faithful to vanilla's order of work, which decides how much of the line
 /// pass contributes:
-/// 1. seed both from the sector under the centre;
+/// 1. seed the heights from the sector under the centre;
 /// 2. stop there for an `MF_NOCLIP` thing, or when a solid thing overlaps
-///    the box (the thing pass runs before the lines);
-/// 3. walk the blockmap cells column by column, each line once, and stop at
-///    the first line `PIT_CheckLine` rejects (one-sided, `ML_BLOCKING`, or
-///    `ML_BLOCKMONSTERS` for anything but the player); every two-sided line
-///    the box straddles before that lowers `tmceilingz` / raises `tmfloorz`
-///    to its opening (`P_LineOpening`).
+///    the box (the thing pass runs before the lines, so a special line
+///    behind a blocking monster never reaches `spechit`: DEMO3/E1M7 lt611);
+/// 3. walk the blockmap cells column by column, each line once
+///    (`validcount`), and stop at the first line `PIT_CheckLine` rejects:
+///    one-sided or, unless `handle` is a missile, `ML_BLOCKING`, or
+///    `ML_BLOCKMONSTERS` for anything but the player. Every two-sided line
+///    the box straddles before that narrows the opening (`P_LineOpening`)
+///    and, if special, joins `spechit` whatever its heights.
 ///
-/// `P_ThingHeightClip` stores whatever this leaves, even when the check
-/// failed, so an item touching a wall (or a player standing on it) keeps the
-/// centre sector's heights.
+/// Missiles and charging lost souls run their own damaging thing pass (see
+/// [`move_blocked_by_solid_thing`]). Returns `None` for a stale handle.
 #[must_use]
-pub(crate) fn tm_heights(
+pub(crate) fn check_position(
     slab: &MobjSlab,
     handle: MobjHandle,
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-) -> Option<(Fixed16_16, Fixed16_16)> {
+) -> Option<CheckedPosition> {
     let mo = slab.get(handle)?;
-    let (radius, mo_flags, is_player) = (
-        mo.radius,
-        mo.flags,
-        mo.kind == doom_types::mobj_kind::MobjKind::Player,
-    );
+    let (radius, mo_flags) = (mo.radius, mo.flags);
+    let is_player = mo.kind == doom_types::mobj_kind::MobjKind::Player;
     // `newsubsec = R_PointInSubsector (x,y)` on the full fixed-point position.
-    let center = level
+    let (floorz, ceilingz) = level
         .sector_index_at_fixed(x.raw(), y.raw())
-        .and_then(|si| level.sectors.get(si));
-    let (mut floorz, mut ceilingz) = center.map_or((mo.floorz, mo.ceilingz), |s| {
-        (s.floor_height, s.ceil_height)
-    });
+        .and_then(|si| level.sectors.get(si))
+        .map_or((mo.floorz, mo.ceilingz), |s| {
+            (s.floor_height, s.ceil_height)
+        });
+    let mut tm = CheckedPosition {
+        clear: true,
+        floorz,
+        ceilingz,
+        dropoffz: floorz,
+        ceilingline: None,
+        spechit: SpecHitList::new(),
+    };
 
-    if mo_flags & flags::MF_NOCLIP != 0
-        || move_blocked_by_solid_thing(slab, handle, radius, mo_flags, x, y)
-    {
-        return Some((floorz, ceilingz));
+    if mo_flags & flags::MF_NOCLIP != 0 {
+        return Some(tm);
+    }
+    if move_blocked_by_solid_thing(slab, handle, radius, mo_flags, x, y) {
+        tm.clear = false;
+        return Some(tm);
     }
 
     let is_missile = mo_flags & flags::MF_MISSILE != 0;
@@ -825,6 +782,8 @@ pub(crate) fn tm_heights(
         let cell = (world.to_int() - i32::from(origin)) / BLOCK_SIZE;
         cell.max(0).min(i32::from(count) - 1) as usize
     };
+    // Inline capacity covers the lines an actor-sized box touches, so this
+    // per-move scratch set does not allocate in practice.
     let mut seen: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
     for col in to_block(left, bm.x_origin, bm.x_count)..=to_block(right, bm.x_origin, bm.x_count) {
         for row in
@@ -853,35 +812,59 @@ pub(crate) fn tm_heights(
                     || left >= lx1.max(lx2)
                     || top <= ly1.min(ly2)
                     || bottom >= ly1.max(ly2)
+                    || !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2)
                 {
                     continue;
                 }
-                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
-                    continue;
-                }
-                if !ld.is_two_sided() {
-                    return Some((floorz, ceilingz));
-                }
-                if !is_missile
-                    && (ld.flags & doom_map::lumps::FLAG_BLOCKING != 0
-                        || (!is_player && ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0))
-                {
-                    return Some((floorz, ceilingz));
-                }
-                let (Some(front_sd), Some(back_sd)) = (
-                    level.sidedefs.get(ld.right_sidedef as usize),
-                    level.sidedefs.get(ld.left_sidedef as usize),
-                ) else {
-                    continue;
+                // Missiles fly through impassable and block-monster lines;
+                // only the opening stops them (DEMO3/E1M7 lt1411 line 338).
+                let walled = !ld.is_two_sided()
+                    || (!is_missile
+                        && (ld.flags & doom_map::lumps::FLAG_BLOCKING != 0
+                            || (!is_player
+                                && ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0)));
+                let sector = |side: u16| {
+                    level
+                        .sidedefs
+                        .get(usize::from(side))
+                        .and_then(|sd| level.sectors.get(usize::from(sd.sector)))
                 };
-                let front = &level.sectors[front_sd.sector as usize];
-                let back = &level.sectors[back_sd.sector as usize];
-                ceilingz = ceilingz.min(front.ceil_height.min(back.ceil_height));
-                floorz = floorz.max(front.floor_height.max(back.floor_height));
+                let (false, Some(front), Some(back)) =
+                    (walled, sector(ld.right_sidedef), sector(ld.left_sidedef))
+                else {
+                    tm.clear = false;
+                    return Some(tm);
+                };
+                let opentop = front.ceil_height.min(back.ceil_height);
+                if opentop < tm.ceilingz {
+                    tm.ceilingz = opentop;
+                    tm.ceilingline = Some(ld_idx);
+                }
+                tm.floorz = tm.floorz.max(front.floor_height.max(back.floor_height));
+                tm.dropoffz = tm.dropoffz.min(front.floor_height.min(back.floor_height));
+                if ld.special != 0 {
+                    tm.spechit.push(ld_idx);
+                }
             }
         }
     }
-    Some((floorz, ceilingz))
+    Some(tm)
+}
+
+/// Vanilla `tmfloorz` / `tmceilingz` for `handle`'s box at `(x, y)`.
+///
+/// `P_ThingHeightClip` stores whatever `P_CheckPosition` leaves, even when
+/// the check failed, so an item touching a wall (or a player standing on it)
+/// keeps the centre sector's heights.
+#[must_use]
+pub(crate) fn tm_heights(
+    slab: &MobjSlab,
+    handle: MobjHandle,
+    x: Fixed16_16,
+    y: Fixed16_16,
+    level: &Level,
+) -> Option<(Fixed16_16, Fixed16_16)> {
+    check_position(slab, handle, x, y, level).map(|tm| (tm.floorz, tm.ceilingz))
 }
 
 /// The tail of a successful vanilla `P_TryMove` / `P_TeleportMove`:
@@ -900,22 +883,16 @@ pub(crate) fn store_tm_heights(slab: &mut MobjSlab, handle: MobjHandle, level: &
     }
 }
 
-fn clamp_i128_to_i32(v: i128) -> i32 {
-    v.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32
-}
-
 /// Vanilla `P_CheckPosition`'s thing pass (`P_BlockThingsIterator` /
 /// `PIT_CheckThing`), reduced to the solid-clip subset relevant to a walking
 /// monster: does the destination bounding box overlap a **solid** thing?
 ///
 /// Vanilla checks things BEFORE lines and returns `false` from
 /// `P_CheckPosition` on the first solid overlap — so when a thing blocks, the
-/// line pass never runs and `numspechit` stays 0. Both `try_move_with_blocker`
-/// (does the move succeed?) and `move_spechit` (which lines did the
-/// blocked box cross?) must apply this same thing-first ordering, or a monster
-/// blocked by another monster would spuriously accumulate `spechit` from a
-/// special line beyond it and (via `P_Move`) clear its `movedir`, corrupting the
-/// `olddir`/`turnaround` seed of the ensuing `P_NewChaseDir`.
+/// line pass never runs and `numspechit` stays 0. Otherwise a monster blocked
+/// by another monster would accumulate `spechit` from a special line beyond it
+/// and (via `P_Move`) clear its `movedir`, corrupting the `olddir`/`turnaround`
+/// seed of the ensuing `P_NewChaseDir`.
 ///
 /// Missiles and charging lost souls (`MF_SKULLFLY`) take damage-dealing
 /// `PIT_CheckThing` branches handled elsewhere (`missile_check_things` and
@@ -995,305 +972,8 @@ pub fn p_check_position(
     x: Fixed16_16,
     y: Fixed16_16,
     level: &Level,
-    is_player: bool,
 ) -> bool {
-    let Some(mo) = slab.get(handle) else {
-        return false;
-    };
-    let (radius, mo_flags) = (mo.radius, mo.flags);
-    if mo_flags & flags::MF_NOCLIP != 0 {
-        return true;
-    }
-    if move_blocked_by_solid_thing(slab, handle, radius, mo_flags, x, y) {
-        return false;
-    }
-    let (left, right, bottom, top) = (x - radius, x + radius, y - radius, y + radius);
-    let bm = &level.blockmap;
-    let to_block = |world: Fixed16_16, origin: i16, count: u16| -> usize {
-        let cell = (world.to_int() - i32::from(origin)) / BLOCK_SIZE;
-        cell.max(0).min(i32::from(count) - 1) as usize
-    };
-    let is_missile = mo_flags & flags::MF_MISSILE != 0;
-    for row in to_block(bottom, bm.y_origin, bm.y_count)..=to_block(top, bm.y_origin, bm.y_count) {
-        for col in
-            to_block(left, bm.x_origin, bm.x_count)..=to_block(right, bm.x_origin, bm.x_count)
-        {
-            for ld_idx in bm.block_linedefs(col, row) {
-                let Some(ld) = level.linedefs.get(ld_idx as usize) else {
-                    continue;
-                };
-                let v1 = &level.vertexes[ld.from_vertex as usize];
-                let v2 = &level.vertexes[ld.to_vertex as usize];
-                let (lx1, ly1) = (
-                    Fixed16_16::from_int(i32::from(v1.x)),
-                    Fixed16_16::from_int(i32::from(v1.y)),
-                );
-                let (lx2, ly2) = (
-                    Fixed16_16::from_int(i32::from(v2.x)),
-                    Fixed16_16::from_int(i32::from(v2.y)),
-                );
-                if right <= lx1.min(lx2)
-                    || left >= lx1.max(lx2)
-                    || top <= ly1.min(ly2)
-                    || bottom >= ly1.max(ly2)
-                {
-                    continue;
-                }
-                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
-                    continue;
-                }
-                if !ld.is_two_sided() {
-                    return false;
-                }
-                if !is_missile {
-                    if ld.flags & doom_map::lumps::FLAG_BLOCKING != 0 {
-                        return false;
-                    }
-                    if !is_player && ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0 {
-                        return false;
-                    }
-                }
-            }
-        }
-    }
-    true
-}
-
-fn try_move_with_blocker(
-    slab: &MobjSlab,
-    handle: MobjHandle,
-    new_x: Fixed16_16,
-    new_y: Fixed16_16,
-    level: &Level,
-) -> (bool, Option<BlockingLine>) {
-    // Extract what we need, releasing the borrow before iterating blockmap.
-    let (old_x, old_y, radius, height, mo_flags, mo_z) = match slab.get(handle) {
-        Some(mo) => (mo.x, mo.y, mo.radius, mo.height, mo.flags, mo.z),
-        None => return (false, None),
-    };
-
-    if mo_flags & flags::MF_NOCLIP != 0 {
-        return (true, None);
-    }
-
-    // --- PIT_CheckThing (solid mobj-mobj clipping) ---
-    // Vanilla `P_CheckPosition` iterates nearby things (`P_BlockThingsIterator`,
-    // `PIT_CheckThing`) BEFORE lines: a move into any SOLID thing is blocked.
-    if move_blocked_by_solid_thing(slab, handle, radius, mo_flags, new_x, new_y) {
-        return (false, None);
-    }
-
-    let current_floor = level.floor_at(old_x.to_int(), old_y.to_int());
-    let step_base_z = current_floor.map_or(mo_z, |floor_z| mo_z.max(floor_z));
-
-    // Proposed bounding box.
-    let left = new_x - radius;
-    let right = new_x + radius;
-    let bottom = new_y - radius;
-    let top = new_y + radius;
-
-    let bm = &level.blockmap;
-    let x_origin = i32::from(bm.x_origin);
-    let y_origin = i32::from(bm.y_origin);
-    let x_count = i32::from(bm.x_count);
-    let y_count = i32::from(bm.y_count);
-
-    // Convert a world coordinate to a blockmap column/row index.
-    let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
-        let cell = (world.to_int() - origin) / BLOCK_SIZE;
-        cell.max(0).min(count - 1) as usize
-    };
-
-    let col_lo = to_block(left, x_origin, x_count);
-    let col_hi = to_block(right, x_origin, x_count);
-    let row_lo = to_block(bottom, y_origin, y_count);
-    let row_hi = to_block(top, y_origin, y_count);
-
-    // Iterate blockmap cells covered by the bounding box.
-    for row in row_lo..=row_hi {
-        for col in col_lo..=col_hi {
-            for ld_idx in bm.block_linedefs(col, row) {
-                let Some(ld) = level.linedefs.get(ld_idx as usize) else {
-                    continue;
-                };
-
-                let v1 = &level.vertexes[ld.from_vertex as usize];
-                let v2 = &level.vertexes[ld.to_vertex as usize];
-
-                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
-                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
-                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
-                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
-
-                // --- AABB rejection ---
-                let lx_min = lx1.min(lx2);
-                let lx_max = lx1.max(lx2);
-                let ly_min = ly1.min(ly2);
-                let ly_max = ly1.max(ly2);
-                if right <= lx_min || left >= lx_max || top <= ly_min || bottom >= ly_max {
-                    continue;
-                }
-
-                // --- Line-straddling test ---
-                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
-                    continue;
-                }
-
-                // --- One-sided: always blocked ---
-                if !ld.is_two_sided() {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                }
-
-                // --- Two-sided: ML_BLOCKING / ML_BLOCKMONSTERS ---
-                // Vanilla `PIT_CheckLine` gates both on `!(tmthing->flags &
-                // MF_MISSILE)`: missiles pass through impassable and
-                // block-monsters lines (they explode on geometry/openings, not
-                // on these flags). Applying ML_BLOCKING to a missile made an
-                // ImpFireball explode one tic early against an impassable
-                // two-sided line (DEMO3/E1M7 lt1411 line 338), reordering its
-                // P_ExplodeMissile RNG draw ahead of a trooper's A_PosAttack and
-                // corrupting that shot's angle spread.
-                let is_missile = mo_flags & flags::MF_MISSILE != 0;
-                if !is_missile {
-                    if ld.flags & doom_map::lumps::FLAG_BLOCKING != 0 {
-                        return (
-                            false,
-                            Some(BlockingLine {
-                                linedef_idx: ld_idx as usize,
-                                x1: lx1,
-                                y1: ly1,
-                                x2: lx2,
-                                y2: ly2,
-                            }),
-                        );
-                    }
-                    // `!tmthing->player`: a barrel or a dead monster's
-                    // corpse sliding on thrust is blocked too.
-                    let is_monster = slab
-                        .get(handle)
-                        .is_some_and(|mo| mo.kind != doom_types::mobj_kind::MobjKind::Player);
-                    if ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0 && is_monster {
-                        return (
-                            false,
-                            Some(BlockingLine {
-                                linedef_idx: ld_idx as usize,
-                                x1: lx1,
-                                y1: ly1,
-                                x2: lx2,
-                                y2: ly2,
-                            }),
-                        );
-                    }
-                }
-
-                // --- Two-sided: check opening ---
-                let Some(right_sd) = level.sidedefs.get(ld.right_sidedef as usize) else {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                };
-                let Some(left_sd) = level.sidedefs.get(ld.left_sidedef as usize) else {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                };
-                let front = &level.sectors[right_sd.sector as usize];
-                let back = &level.sectors[left_sd.sector as usize];
-
-                let open_floor = front.floor_height.max(back.floor_height);
-                let open_ceil = front.ceil_height.min(back.ceil_height);
-                let dropoff_floor = front.floor_height.min(back.floor_height);
-
-                // Gap too small for actor to fit.
-                if open_ceil - open_floor < height {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                }
-
-                // Head hits the ceiling: the actor must lower itself to fit.
-                // Vanilla `P_TryMove`: `if (tmceilingz - thing->z < thing->height)
-                // return false;`. Without this a player descending stairs toward a
-                // low-ceiling doorway (DEMO3/E1M7 leveltime 534: ceiling 72, z 19,
-                // 72 - 19 = 53 < 56) walks through instead of being blocked until it
-                // has dropped low enough. The slide path already gates on this
-                // (`slide_traverse`); the straight move must too.
-                if open_ceil - mo_z < height {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                }
-
-                // Step too high to climb.
-                if open_floor - step_base_z > MAX_STEP_HEIGHT {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                }
-
-                if mo_flags & (flags::MF_DROPOFF | flags::MF_FLOAT) == 0
-                    && open_floor - dropoff_floor > MAX_STEP_HEIGHT
-                {
-                    return (
-                        false,
-                        Some(BlockingLine {
-                            linedef_idx: ld_idx as usize,
-                            x1: lx1,
-                            y1: ly1,
-                            x2: lx2,
-                            y2: ly2,
-                        }),
-                    );
-                }
-            }
-        }
-    }
-
-    (true, None)
+    check_position(slab, handle, x, y, level).is_some_and(|tm| tm.clear)
 }
 
 /// Vanilla `ceilingline` after `P_CheckPosition`'s line pass for a missile
@@ -1315,79 +995,7 @@ pub fn missile_ceilingline(
     new_y: Fixed16_16,
     level: &Level,
 ) -> Option<usize> {
-    let radius = slab.get(handle)?.radius;
-    let mut tmceilingz = level
-        .sector_index_at_fixed(new_x.raw(), new_y.raw())
-        .and_then(|s| level.sectors.get(s))
-        .map_or(Fixed16_16(i32::MAX), |s| s.ceil_height);
-    let mut ceilingline = None;
-
-    let (left, right, bottom, top) = (
-        new_x - radius,
-        new_x + radius,
-        new_y - radius,
-        new_y + radius,
-    );
-    let bm = &level.blockmap;
-    let to_block = |world: Fixed16_16, origin: i16, count: u16| -> usize {
-        let cell = (world.to_int() - i32::from(origin)) / BLOCK_SIZE;
-        cell.max(0).min(i32::from(count) - 1) as usize
-    };
-    let mut seen: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
-    for col in to_block(left, bm.x_origin, bm.x_count)..=to_block(right, bm.x_origin, bm.x_count) {
-        for row in
-            to_block(bottom, bm.y_origin, bm.y_count)..=to_block(top, bm.y_origin, bm.y_count)
-        {
-            for ld_idx in bm.block_linedefs(col, row) {
-                let ld_idx = ld_idx as usize;
-                if seen.contains(&ld_idx) {
-                    continue;
-                }
-                seen.push(ld_idx);
-                let Some(ld) = level.linedefs.get(ld_idx) else {
-                    continue;
-                };
-                let v1 = &level.vertexes[ld.from_vertex as usize];
-                let v2 = &level.vertexes[ld.to_vertex as usize];
-                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
-                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
-                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
-                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
-                if right <= lx1.min(lx2)
-                    || left >= lx1.max(lx2)
-                    || top <= ly1.min(ly2)
-                    || bottom >= ly1.max(ly2)
-                {
-                    continue;
-                }
-                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
-                    continue;
-                }
-                if !ld.is_two_sided() {
-                    return ceilingline;
-                }
-                let (Some(front), Some(back)) = (
-                    level
-                        .sidedefs
-                        .get(ld.right_sidedef as usize)
-                        .and_then(|sd| level.sectors.get(sd.sector as usize)),
-                    level
-                        .sidedefs
-                        .get(ld.left_sidedef as usize)
-                        .and_then(|sd| level.sectors.get(sd.sector as usize)),
-                ) else {
-                    continue;
-                };
-                // P_LineOpening: opentop = lower of the two ceilings.
-                let opentop = front.ceil_height.min(back.ceil_height);
-                if opentop < tmceilingz {
-                    tmceilingz = opentop;
-                    ceilingline = Some(ld_idx);
-                }
-            }
-        }
-    }
-    ceilingline
+    check_position(slab, handle, new_x, new_y, level)?.ceilingline
 }
 
 /// Whether `line`'s back sector has a sky ceiling (`F_SKY1`), the test of
@@ -1411,34 +1019,13 @@ pub fn back_ceiling_is_sky(level: &Level, line: usize) -> bool {
 /// limit-removing here.
 pub type SpecHitList = smallvec::SmallVec<[usize; 8]>;
 
-/// Faithful port of the `spechit` accumulation performed by vanilla
-/// `P_CheckPosition`'s line pass (`PIT_CheckLine`, `p_map.c`).
+/// Vanilla `spechit[]` after `P_CheckPosition` probed `handle`'s box at
+/// `(new_x, new_y)`: the special lines it contacted before any blocker, in
+/// contact order.
 ///
-/// Returns the ordered list of special linedefs the actor's bounding box at
-/// `(new_x, new_y)` crosses, exactly as vanilla builds the global `spechit[]`
-/// array: it walks the blockmap cells the box overlaps in `bx`-outer / `by`-inner
-/// order (never expanded by `MAXRADIUS` — that expansion is only for the *thing*
-/// pass), processing each linedef at most once (vanilla `validcount`), and for
-/// each line that the box actually straddles it:
-///  - stops the whole scan on the first hard blocker — a one-sided line, or (for
-///    non-missiles) an `ML_BLOCKING` line, or an `ML_BLOCKMONSTERS` line when the
-///    mover is a monster — because vanilla `PIT_CheckLine` returns `false` there,
-///    freezing `spechit` at whatever it had accumulated so far;
-///  - otherwise (a two-sided passable line) appends it to the list when it has a
-///    special, regardless of the opening height (the fit/step/dropoff rejection
-///    is deferred to `P_TryMove` and never gates `spechit`).
-///
-/// This is what `P_Move` consults via `numspechit` to decide whether a blocked
-/// monster halts (`movedir = DI_NODIR`) and tries the crossed lines as doors,
-/// and what `P_TryMove` walks (via [`record_player_crossings`]) after a
-/// successful player/monster step to fire `P_CrossSpecialLine`. Unlike the
-/// movement bool (`try_move_with_blocker`), which early-returns at the first
-/// blocker, this must see every special line crossed *before* the blocker, so it
-/// is computed separately.
-///
-/// The vanilla `!tmthing->player` guard on `ML_BLOCKMONSTERS` is expressed here
-/// via `MF_COUNTKILL` (players and non-monster things carry no `MF_COUNTKILL`),
-/// so this same routine serves the player, monster and missile spechit passes.
+/// `P_Move` consults it (`numspechit`) to decide whether a blocked monster
+/// halts (`movedir = DI_NODIR`) and tries the contacted lines as doors, and
+/// `P_TryMove` walks it after a successful step to fire `P_CrossSpecialLine`.
 #[must_use]
 pub fn move_spechit(
     slab: &MobjSlab,
@@ -1447,120 +1034,7 @@ pub fn move_spechit(
     new_y: Fixed16_16,
     level: &Level,
 ) -> SpecHitList {
-    let (radius, mo_flags) = match slab.get(handle) {
-        Some(mo) => (mo.radius, mo.flags),
-        None => return SpecHitList::new(),
-    };
-
-    let mut spechit = SpecHitList::new();
-
-    if mo_flags & flags::MF_NOCLIP != 0 {
-        return spechit;
-    }
-
-    // Vanilla `P_CheckPosition` checks THINGS before LINES: if a solid thing
-    // blocks the destination box, `P_CheckPosition` returns false before the
-    // line pass runs, so `numspechit` stays 0. Replicate that ordering — without
-    // it a monster blocked by another monster spuriously collects a special line
-    // beyond the blocker, and `P_Move` clears its `movedir`, corrupting the
-    // `olddir`/`turnaround` seed handed to `P_NewChaseDir` (DEMO3/E1M7: an imp
-    // at lt611 picked its move-away direction instead of vanilla's, shifting its
-    // chase step and desyncing the demo).
-    if move_blocked_by_solid_thing(slab, handle, radius, mo_flags, new_x, new_y) {
-        return spechit;
-    }
-
-    let is_missile = mo_flags & flags::MF_MISSILE != 0;
-    // Vanilla `PIT_CheckLine`: `ML_BLOCKMONSTERS` blocks every mover that is
-    // not a player (`!tmthing->player`), counted monster or not.
-    let blocks_monsters = slab
-        .get(handle)
-        .is_some_and(|mo| mo.kind != doom_types::mobj_kind::MobjKind::Player);
-
-    let left = new_x - radius;
-    let right = new_x + radius;
-    let bottom = new_y - radius;
-    let top = new_y + radius;
-
-    let bm = &level.blockmap;
-    let x_origin = i32::from(bm.x_origin);
-    let y_origin = i32::from(bm.y_origin);
-    let x_count = i32::from(bm.x_count);
-    let y_count = i32::from(bm.y_count);
-
-    let to_block = |world: Fixed16_16, origin: i32, count: i32| -> usize {
-        let cell = (world.to_int() - origin) / BLOCK_SIZE;
-        cell.max(0).min(count - 1) as usize
-    };
-
-    let col_lo = to_block(left, x_origin, x_count);
-    let col_hi = to_block(right, x_origin, x_count);
-    let row_lo = to_block(bottom, y_origin, y_count);
-    let row_hi = to_block(top, y_origin, y_count);
-
-    // Vanilla `validcount`: each linedef is examined once across the whole scan.
-    // Inline capacity covers the handful of linedefs a monster-sized box
-    // touches, so this per-move scratch set never allocates in practice.
-    let mut seen: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
-
-    // Vanilla iterates `for (bx...) for (by...)` — column-major.
-    for col in col_lo..=col_hi {
-        for row in row_lo..=row_hi {
-            for ld_idx in bm.block_linedefs(col, row) {
-                let ld_idx = ld_idx as usize;
-                if seen.contains(&ld_idx) {
-                    continue;
-                }
-                seen.push(ld_idx);
-
-                let Some(ld) = level.linedefs.get(ld_idx) else {
-                    continue;
-                };
-
-                let v1 = &level.vertexes[ld.from_vertex as usize];
-                let v2 = &level.vertexes[ld.to_vertex as usize];
-                let lx1 = Fixed16_16::from_int(i32::from(v1.x));
-                let ly1 = Fixed16_16::from_int(i32::from(v1.y));
-                let lx2 = Fixed16_16::from_int(i32::from(v2.x));
-                let ly2 = Fixed16_16::from_int(i32::from(v2.y));
-
-                // Line bbox rejection (vanilla PIT_CheckLine first test).
-                let lx_min = lx1.min(lx2);
-                let lx_max = lx1.max(lx2);
-                let ly_min = ly1.min(ly2);
-                let ly_max = ly1.max(ly2);
-                if right <= lx_min || left >= lx_max || top <= ly_min || bottom >= ly_max {
-                    continue;
-                }
-
-                // P_BoxOnLineSide != -1 → the box does not straddle the line.
-                if !bbox_straddles_line(left, bottom, right, top, lx1, ly1, lx2, ly2) {
-                    continue;
-                }
-
-                // A line has been hit.
-                if !ld.is_two_sided() {
-                    return spechit; // one-sided → PIT_CheckLine returns false
-                }
-                if !is_missile {
-                    if ld.flags & doom_map::lumps::FLAG_BLOCKING != 0 {
-                        return spechit; // explicitly blocking everything
-                    }
-                    if blocks_monsters && ld.flags & doom_map::lumps::FLAG_BLOCKMONSTERS != 0 {
-                        return spechit; // block monsters only
-                    }
-                }
-
-                // Two-sided passable line: opening heights are irrelevant to
-                // spechit; only the special membership matters.
-                if ld.special != 0 {
-                    spechit.push(ld_idx);
-                }
-            }
-        }
-    }
-
-    spechit
+    check_position(slab, handle, new_x, new_y, level).map_or_else(SpecHitList::new, |tm| tm.spechit)
 }
 
 /// Vanilla `P_TryMove`'s post-move `spechit` walk (`p_map.c`), for the player.
@@ -1587,8 +1061,7 @@ pub fn move_spechit(
 /// on the raw 16.16 centre coordinates, matching vanilla `P_PointOnLineSide`
 /// (never the truncated-integer segment intersection the old detection used).
 fn record_player_crossings(
-    slab: &MobjSlab,
-    handle: MobjHandle,
+    spechit: &[usize],
     old_x: Fixed16_16,
     old_y: Fixed16_16,
     new_x: Fixed16_16,
@@ -1598,7 +1071,6 @@ fn record_player_crossings(
 ) {
     use crate::geom::p_point_on_line_side;
 
-    let spechit = move_spechit(slab, handle, new_x, new_y, level);
     for &ld_idx in spechit.iter().rev() {
         let Some(ld) = level.linedefs.get(ld_idx) else {
             continue;
@@ -1740,76 +1212,6 @@ mod tests {
                 special: 0,
                 tag: 0,
             }],
-            reject,
-            blockmap,
-        }
-    }
-
-    fn make_level_with_one_sided_walls(walls: &[(i16, i16, i16, i16)]) -> doom_map::Level {
-        use doom_map::{Blockmap, Linedef, Reject, SIDEDEF_NONE, Sector, Sidedef, Vertex};
-
-        let mut vertexes = Vec::with_capacity(walls.len() * 2);
-        let mut linedefs = Vec::with_capacity(walls.len());
-        for &(x1, y1, x2, y2) in walls {
-            let from_vertex = vertexes.len() as u16;
-            vertexes.push(Vertex { x: x1, y: y1 });
-            let to_vertex = vertexes.len() as u16;
-            vertexes.push(Vertex { x: x2, y: y2 });
-            linedefs.push(Linedef {
-                from_vertex,
-                to_vertex,
-                flags: 0,
-                special: 0,
-                tag: 0,
-                right_sidedef: 0,
-                left_sidedef: SIDEDEF_NONE,
-            });
-        }
-
-        let sidedefs = vec![Sidedef {
-            x_offset: 0,
-            y_offset: 0,
-            upper_texture: [0; 8],
-            lower_texture: [0; 8],
-            middle_texture: *b"WALL1\0\0\0",
-            sector: 0,
-        }];
-        let sectors = vec![Sector {
-            floor_height: doom_types::Fixed16_16::from_int(0),
-            ceil_height: doom_types::Fixed16_16::from_int(128),
-            floor_flat: *b"FLAT1\0\0\0",
-            ceil_flat: *b"FLAT2\0\0\0",
-            light_level: 192,
-            special: 0,
-            tag: 0,
-        }];
-
-        // 1x1 blockmap at origin with all wall linedefs in the single cell.
-        let mut bm_data = Vec::new();
-        bm_data.extend_from_slice(&0i16.to_le_bytes()); // x_origin
-        bm_data.extend_from_slice(&0i16.to_le_bytes()); // y_origin
-        bm_data.extend_from_slice(&1u16.to_le_bytes()); // x_count
-        bm_data.extend_from_slice(&1u16.to_le_bytes()); // y_count
-        let data_start = 4u16 + 1; // header words + 1 offset word
-        bm_data.extend_from_slice(&data_start.to_le_bytes());
-        bm_data.extend_from_slice(&0u16.to_le_bytes()); // sentinel
-        for ld_idx in 0..linedefs.len() {
-            bm_data.extend_from_slice(&(ld_idx as u16).to_le_bytes());
-        }
-        bm_data.extend_from_slice(&0xFFFFu16.to_le_bytes()); // terminator
-        let blockmap = Blockmap::parse_lump(&bm_data).expect("value must exist in test");
-        let reject = Reject::parse_lump(&[0u8], 1).expect("value must exist in test");
-
-        doom_map::Level {
-            name: "TEST".to_string(),
-            things: vec![],
-            linedefs,
-            sidedefs,
-            vertexes,
-            segs: vec![],
-            ssectors: vec![],
-            nodes: vec![],
-            sectors,
             reject,
             blockmap,
         }
@@ -1959,6 +1361,8 @@ mod tests {
         if let Some(mo) = slab.get_mut(handle) {
             mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE | flags::MF_COUNTKILL;
             mo.height = Fixed16_16::from_int(56);
+            mo.floorz = Fixed16_16::ZERO;
+            mo.ceilingz = Fixed16_16::from_int(128);
         }
         assert!(
             !p_try_move(&slab, handle, new_x, new_y, &level),
@@ -1971,6 +1375,8 @@ mod tests {
             mo.flags = flags::MF_MISSILE | flags::MF_NOGRAVITY | flags::MF_DROPOFF;
             mo.radius = Fixed16_16::from_int(6);
             mo.height = Fixed16_16::from_int(8);
+            mo.floorz = Fixed16_16::ZERO;
+            mo.ceilingz = Fixed16_16::from_int(128);
             mo.z = Fixed16_16::from_int(32);
         }
         assert!(
@@ -2142,6 +1548,10 @@ mod tests {
         mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE;
         mo.radius = Fixed16_16::from_int(16);
         mo.height = Fixed16_16::from_int(56);
+        // `P_SpawnMobj`'s heights: some fixture levels have no BSP to look
+        // the centre's sector up in.
+        mo.floorz = Fixed16_16::ZERO;
+        mo.ceilingz = Fixed16_16::from_int(128);
         let handle = slab.alloc(mo);
         (slab, handle)
     }
@@ -2320,86 +1730,6 @@ mod tests {
     }
 
     #[test]
-    fn slide_move_slides_along_vertical_wall() {
-        let level = make_level_with_one_sided_walls(&[(64, 0, 64, 128)]);
-        let (slab, handle) = make_player_slab();
-
-        let old_x = Fixed16_16::from_int(32);
-        let old_y = Fixed16_16::from_int(32);
-        let new_x = Fixed16_16::from_int(70);
-        let new_y = Fixed16_16::from_int(96);
-
-        assert!(
-            !p_try_move(&slab, handle, new_x, new_y, &level),
-            "direct move should be blocked by one-sided wall"
-        );
-
-        let (slide_x, slide_y) = p_slide_move(&slab, handle, old_x, old_y, new_x, new_y, &level);
-        assert_eq!(
-            slide_x, old_x,
-            "slide should preserve x against vertical wall"
-        );
-        assert_eq!(slide_y, new_y, "slide should keep forward y progress");
-        assert!(p_try_move(&slab, handle, slide_x, slide_y, &level));
-    }
-
-    #[test]
-    fn slide_move_returns_origin_when_corner_traps_actor() {
-        let level = make_level_with_one_sided_walls(&[(64, 0, 64, 128), (0, 64, 128, 64)]);
-        let (slab, handle) = make_player_slab();
-
-        let old_x = Fixed16_16::from_int(32);
-        let old_y = Fixed16_16::from_int(32);
-        let new_x = Fixed16_16::from_int(70);
-        let new_y = Fixed16_16::from_int(70);
-
-        assert!(!p_try_move(&slab, handle, new_x, new_y, &level));
-        let (slide_x, slide_y) = p_slide_move(&slab, handle, old_x, old_y, new_x, new_y, &level);
-        assert_eq!((slide_x, slide_y), (old_x, old_y));
-    }
-
-    #[test]
-    fn slide_move_with_stale_handle_returns_origin() {
-        let level = make_open_level();
-        let (mut slab, handle) = make_player_slab();
-        slab.free(handle);
-
-        let old_x = Fixed16_16::from_int(10);
-        let old_y = Fixed16_16::from_int(20);
-        let (slide_x, slide_y) = p_slide_move(
-            &slab,
-            handle,
-            old_x,
-            old_y,
-            Fixed16_16::from_int(40),
-            Fixed16_16::from_int(60),
-            &level,
-        );
-        assert_eq!((slide_x, slide_y), (old_x, old_y));
-    }
-
-    #[test]
-    fn step_height_uses_current_sector_floor_when_mobj_z_is_stale() {
-        let level = make_two_sided_step_level(16, 32);
-        let (mut slab, handle) = make_player_slab();
-        let mo = slab.get_mut(handle).expect("value must exist in test");
-        mo.x = Fixed16_16::from_int(48);
-        mo.y = Fixed16_16::from_int(64);
-        mo.z = Fixed16_16::ZERO;
-
-        assert!(
-            p_try_move(
-                &slab,
-                handle,
-                Fixed16_16::from_int(80),
-                Fixed16_16::from_int(64),
-                &level
-            ),
-            "current sector floor (16) should allow stepping up to 32 even if mo.z is stale at 0"
-        );
-    }
-
-    #[test]
     fn monsters_without_dropoff_flag_cannot_walk_off_high_ledges() {
         let level = make_partition_step_level(64, 0);
         let (slab, handle) = make_monster_slab(96, 0, 64);
@@ -2438,3 +1768,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "check_position_tests.rs"]
+mod check_position_tests;

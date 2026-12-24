@@ -532,14 +532,13 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
             false
         }
     });
-    // Vanilla's `onground` global is set by `P_MovePlayer` from the cached
-    // `floorz`; nothing moves the player between there and `P_CalcHeight`.
-    let onground = player_onground(gs, level.as_deref());
     if can_move {
-        p_move_player(gs, cmd, onground);
+        // `P_MovePlayer` sets `onground`; a frozen player keeps the old one.
+        gs.player.onground = player_onground(gs, level.as_deref());
+        p_move_player(gs, cmd);
     }
     let ceilingz = player_ceilingz(gs, level.as_deref());
-    crate::player_view::calc_height(gs, onground, ceilingz);
+    crate::player_view::calc_height(gs, ceilingz);
 
     if let Some(lv) = level.as_deref_mut() {
         crate::specials::p_player_in_special_sector(gs, lv);
@@ -715,8 +714,9 @@ impl GameState {
 /// the facing (and strafe) direction while on the ground, and start the run
 /// animation. Only momentum changes here; the player's mobj integrates it
 /// when the thinker loop reaches it (`p_xy_movement_player`).
-fn p_move_player(gs: &mut GameState, cmd: TicCmd, onground: bool) {
+fn p_move_player(gs: &mut GameState, cmd: TicCmd) {
     let handle = gs.player.handle;
+    let onground = gs.player.onground;
     let Some(mo) = gs.mobjslab.get_mut(handle) else {
         return;
     };
@@ -989,9 +989,9 @@ fn p_death_think(gs: &mut GameState, level: Option<&Level>) {
     // the floor, then `P_CalcHeight` places the eye.
     gs.player.viewheight = crate::player_view::sink_dead_viewheight(gs.player.viewheight);
     gs.player.deltaviewheight = Fixed16_16::ZERO;
-    let onground = player_onground(gs, level);
+    gs.player.onground = player_onground(gs, level);
     let ceilingz = player_ceilingz(gs, level);
-    crate::player_view::calc_height(gs, onground, ceilingz);
+    crate::player_view::calc_height(gs, ceilingz);
 
     let attacker = gs.player.attacker;
     if attacker != MobjHandle::NULL && attacker != handle {
