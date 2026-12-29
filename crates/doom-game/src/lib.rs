@@ -155,8 +155,8 @@ pub use stats::LevelStats;
 #[cfg(feature = "style_meter")]
 pub use style::{StyleMeter, StyleRank};
 pub use switch::{
-    KeyType, SWITCH_PAIRS, clear_linedef_special, find_switch_opposite, player_has_key,
-    toggle_switch_texture,
+    BUTTONTIME, Button, ButtonTexture, KeyType, SWITCH_PAIRS, change_switch_texture,
+    clear_linedef_special, player_has_key,
 };
 #[cfg(feature = "telemetry")]
 pub use telemetry::{SessionTelemetry, TelemetryEvent, TelemetryKind};

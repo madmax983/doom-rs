@@ -147,6 +147,16 @@ too steep for it. Run both engines as for the teleporter map. Every log and
 actor row matches; compare frames too (`CHOCO_SHOT_DIR`, `--capture-dir`), as
 the frozen view shows only there. See ADR 0021.
 
+### Gun line and switch map (`gun_map.py`)
+
+`python3 -I gun_map.py ../../test-wads/doom1.wad /tmp/guns` (needs `zdbsp`)
+writes `guns.wad` and `guns.lmp` the same way: the gun lines 24, 46 and 47 shot
+and punched by the player and by a zombieman, repeatable switches that overlap,
+a barrel just out of a fist's reach, and the exit switch. Run both engines as
+for the teleporter map. Switch textures and clicks are only in the frames and
+the `snd` lines (`CHOCO_FACE=1`), so compare frames too; every row and every
+frame matches. See ADR 0024.
+
 ## Diffing
 
 `diff_csv.py <choco.csv> <doomrs.csv>` — first significant divergence (ignores
@@ -265,6 +275,7 @@ All of it matches (ADR 0025) but one pixel of `secret.lmp`.
 - `teleport_map.py` — teleporter test map + demo builder (ADR 0016).
 - `mover_map.py` — door, floor and platform test map + demo builder (ADR 0020).
 - `edge_map.py` — movement edge-case test map + demo builder (ADR 0021).
+- `gun_map.py` — gun line and switch test map + demo builder (ADR 0024).
 - `intermission_map.py` — quick-exit test map + demo builder (ADR 0025).
 - `screens_diff.sh`, `cmp_screens.py` — the comparison of every screen.
 - `render_diff.sh`, `cmp_frames.py` — the renderer frame comparison.

@@ -35,8 +35,13 @@ pub enum SoundRequest {
     /// same sector cuts off the previous one (`stnmov` restarting every 8
     /// tics, `pstop` cutting the last `stnmov`).
     SectorSfx(SfxId, SectorId, Fixed16_16, Fixed16_16),
-    /// A switch was pressed.  Fields: (`is_exit_switch`, `map_x`, `map_y`).
-    SwitchPressed(bool, Fixed16_16, Fixed16_16),
+    /// The repeatable switch in this button slot flipped back.
+    ///
+    /// Vanilla passes `&buttonlist[i].soundorg`, the address of the pointer
+    /// instead of the pointer. The position it reads there is the next slot's
+    /// timer and texture, a fraction of a map unit, so the click comes from
+    /// the map's origin (0, 0) wherever the switch is.
+    ButtonRelease(usize),
     /// The player picked up an item.  Fields: (class, `map_x`, `map_y`).
     ItemPickup(PickupClass, Fixed16_16, Fixed16_16),
     /// An actor teleported; sound plays at the destination.
@@ -69,6 +74,8 @@ pub enum SoundOrigin {
     Mobj(MobjHandle),
     /// A sector's sound origin (`S_StartSound(&sec->soundorg, ...)`).
     Sector(SectorId),
+    /// A slot of the button list (`S_StartSound(&buttonlist[i].soundorg, ...)`).
+    Button(usize),
 }
 
 /// Which pickup jingle an [`SoundRequest::ItemPickup`] maps to.
@@ -98,8 +105,7 @@ impl SoundRequest {
             Self::Sfx(sfx, ..) | Self::SectorSfx(sfx, ..) | Self::GlobalSfx(sfx) => sfx,
             Self::PlayerUseFail => SfxId::NOWAY,
             Self::PlayerUseLockedDoor(_) => SfxId::OOF,
-            Self::SwitchPressed(true, ..) => SfxId::SWTCHX,
-            Self::SwitchPressed(false, ..) => SfxId::SWTCHN,
+            Self::ButtonRelease(_) => SfxId::SWTCHN,
             Self::ItemPickup(PickupClass::Item, ..) => SfxId::ITEMUP,
             Self::ItemPickup(PickupClass::Weapon, ..) => SfxId::WPNUP,
             Self::ItemPickup(PickupClass::Powerup, ..) => SfxId::GETPOW,
@@ -137,9 +143,9 @@ impl SoundRequest {
         match *self {
             Self::Sfx(_, _, x, y)
             | Self::SectorSfx(_, _, x, y)
-            | Self::SwitchPressed(_, x, y)
             | Self::ItemPickup(_, x, y)
             | Self::Teleport(x, y) => Some((x, y)),
+            Self::ButtonRelease(_) => Some((Fixed16_16::ZERO, Fixed16_16::ZERO)),
             Self::PlayerUseFail | Self::PlayerUseLockedDoor(_) | Self::GlobalSfx(_) => None,
         }
     }
@@ -167,7 +173,7 @@ impl SoundRequest {
             Self::PlayerUseFail
             | Self::PlayerUseLockedDoor(_)
             | Self::SectorSfx(..)
-            | Self::SwitchPressed(_, _, _)
+            | Self::ButtonRelease(_)
             | Self::ItemPickup(_, _, _)
             | Self::Teleport(_, _)
             | Self::GlobalSfx(_) => None,
@@ -192,6 +198,7 @@ impl SoundRequest {
         match *self {
             Self::Sfx(_, handle, _, _) => Some(SoundOrigin::Mobj(handle)),
             Self::SectorSfx(_, sector, _, _) => Some(SoundOrigin::Sector(sector)),
+            Self::ButtonRelease(slot) => Some(SoundOrigin::Button(slot)),
             _ => None,
         }
     }
@@ -223,9 +230,8 @@ fn is_audible(gs: &GameState, request: &SoundRequest) -> bool {
     let (x, y) = match *request {
         SoundRequest::Sfx(_, origin, x, y) if origin != gs.player.handle => (x, y),
         SoundRequest::SectorSfx(_, _, x, y) | SoundRequest::Teleport(x, y) => (x, y),
-        // From the player or with no origin. A switch click counts as the
-        // latter: vanilla passes `buttonlist[0].soundorg`, which is null
-        // unless another switch is still pressed in.
+        SoundRequest::ButtonRelease(_) => (Fixed16_16::ZERO, Fixed16_16::ZERO),
+        // From the player or with no origin.
         _ => return true,
     };
     // `gamemap == 8` is loud everywhere, MAP08 included.
@@ -358,11 +364,7 @@ mod tests {
             SoundRequest::SectorSfx(SfxId::PSTOP, SectorId(1), x, y).sfx(),
             SfxId::PSTOP
         );
-        assert_eq!(SoundRequest::SwitchPressed(true, x, y).sfx(), SfxId::SWTCHX);
-        assert_eq!(
-            SoundRequest::SwitchPressed(false, x, y).sfx(),
-            SfxId::SWTCHN
-        );
+        assert_eq!(SoundRequest::ButtonRelease(0).sfx(), SfxId::SWTCHN);
         assert_eq!(
             SoundRequest::ItemPickup(PickupClass::Item, x, y).sfx(),
             SfxId::ITEMUP

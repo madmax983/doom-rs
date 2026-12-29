@@ -665,10 +665,8 @@ pub(crate) fn path_traverse_lines(
         y2,
         &mut intercepts,
     );
-    // `P_TraverseIntercepts (trav, FRACUNIT)`.
     intercepts
         .into_iter()
-        .filter(|ic| ic.frac <= FRAC_ONE_I32)
         .filter_map(|ic| match ic.kind {
             HitscanInterceptKind::Line(line) => Some(line),
             HitscanInterceptKind::Actor(_) => None,
@@ -676,18 +674,13 @@ pub(crate) fn path_traverse_lines(
         .collect()
 }
 
-/// The order `P_TraverseIntercepts` takes intercepts in: nearest first, and
-/// none past the end of the trace, which the divline tests do let through.
-fn sort_in_range(intercepts: &mut smallvec::SmallVec<[HitscanIntercept; 24]>) {
-    intercepts.retain(|ic| ic.frac <= FIXED_ONE.raw());
-    intercepts.sort_by_key(|ic| ic.frac);
-}
-
 /// Port of `P_PathTraverse` (`p_maputl.c:862`).  Collects ordered line/actor
 /// intercepts along `x1,y1 -> x2,y2` (raw fixed) and returns the effective
 /// `trace` divline (including the "don't side exactly on a line" nudge) so the
 /// caller can position puffs/blood exactly as vanilla does.  Intercepts are
-/// sorted ascending by `frac`.
+/// sorted ascending by `frac`, without those past the end of the trace: the
+/// last blockmap cell also holds lines and actors out of reach, and
+/// `P_TraverseIntercepts (trav, FRACUNIT)` stops before them.
 fn p_path_traverse(
     gs: &GameState,
     level: Option<&Level>,
@@ -717,7 +710,7 @@ fn p_path_traverse(
             };
             add_thing_intercept(&trace, handle, mo, out);
         }
-        sort_in_range(out);
+        finish_intercepts(out);
         return trace;
     };
 
@@ -762,8 +755,14 @@ fn p_path_traverse(
         }
     }
 
-    sort_in_range(out);
+    finish_intercepts(out);
     trace
+}
+
+/// Drop the intercepts past the end of the trace and sort the rest.
+fn finish_intercepts(out: &mut smallvec::SmallVec<[HitscanIntercept; 24]>) {
+    out.retain(|ic| ic.frac <= FRAC_ONE_I32);
+    out.sort_by_key(|ic| ic.frac);
 }
 
 // ---------------------------------------------------------------------------
@@ -996,6 +995,9 @@ pub fn p_line_attack(
                 // Line intercepts only come from a level traversal.
                 let Some(lvl) = level else { continue };
                 let ld = &lvl.linedefs[ld_idx];
+                if ld.special != 0 {
+                    gs.pending_shot_lines.push((ld_idx, source));
+                }
 
                 let mut hit_line = !ld.is_two_sided();
                 if ld.is_two_sided() {

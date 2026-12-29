@@ -113,8 +113,8 @@ On the mover map, trunk before this change differed in 10,980 log rows.
   the first of the two finishes.
 - `raiseToTexture` still guesses the texture height: the level has no texture
   sizes.
-- Shots do not trigger the gun lines (24, 46, 47).
-- A repeatable switch does not flip back after `BUTTONTIME`.
+- Shots did not trigger the gun lines (24, 46, 47), and a repeatable switch
+  did not flip back after `BUTTONTIME`. Both fixed in ADR 0024.
 - Savegames held the movers but not the sectors they move. ADR 0023 adds
   the sectors, and clears the targets once the level is attached, as vanilla
   does.
