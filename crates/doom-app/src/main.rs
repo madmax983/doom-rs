@@ -4615,11 +4615,7 @@ fn translate_vanilla_args(argv: Vec<String>, is_commercial: bool) -> Vec<String>
 /// `-warp` token is actually present, to avoid reading the WAD needlessly.
 fn preprocess_argv(raw: Vec<String>) -> Result<Vec<String>> {
     let expanded = expand_response_files(raw)?;
-    let commercial = if expanded.iter().any(|t| t == "-warp") {
-        iwad_is_commercial(&expanded)
-    } else {
-        false
-    };
+    let commercial = expanded.iter().any(|t| t == "-warp") && iwad_is_commercial(&expanded);
     Ok(translate_vanilla_args(expanded, commercial))
 }
 
