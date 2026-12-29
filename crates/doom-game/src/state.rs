@@ -162,6 +162,11 @@ pub struct GameState {
     /// mutable level, so it waits for `dispatch_pending_monster_crossings`.
     /// Always empty between tics.
     pub pending_line_clears: Vec<usize>,
+    /// Special lines hit or passed by the current thinker's hitscans and
+    /// melee swings, as `(linedef_index, shooter)` in order. See
+    /// `linedef_dispatch::dispatch_pending_shot_lines`. Always empty between
+    /// tics.
+    pub pending_shot_lines: Vec<(usize, MobjHandle)>,
     /// Actors spawned this tic by code that had no level to hand (a monster
     /// killed through `P_DamageMobj` drops its item this way), with whether
     /// the spawn asked for vanilla `ONFLOORZ`.
@@ -238,6 +243,7 @@ impl GameState {
             telemetry: crate::telemetry::SessionTelemetry::new(),
             pending_monster_crossings: Vec::new(),
             pending_line_clears: Vec::new(),
+            pending_shot_lines: Vec::new(),
             pending_spawns: Vec::new(),
         }
     }

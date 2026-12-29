@@ -1,11 +1,18 @@
 //! Switch texture handling and key checking for linedef activation.
 //!
 //! Manages:
-//! - Switch texture toggling when a switch-type linedef is activated.
+//! - Flipping the switch texture of a used or shot line
+//!   (`P_ChangeSwitchTexture`), and flipping a repeatable one back
+//!   (`P_StartButton`, `P_UpdateSpecials`).
 //! - Clearing linedef specials after one-shot triggers fire.
 //! - Key possession checks for locked doors.
 
-use crate::state::GameState;
+use doom_map::{Level, Sidedef};
+use doom_types::sfx::SfxId;
+
+use crate::prelude::*;
+use crate::sound_prop::{SectorId, SoundRequest, queue_sound};
+use crate::state::{Edition, GameState};
 
 // ---------------------------------------------------------------------------
 // Key types
@@ -67,98 +74,214 @@ pub const fn player_has_key(gs: &GameState, key: KeyType) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Switch texture toggling
+// Switch textures and buttons
 // ---------------------------------------------------------------------------
 
-/// Switch texture pairs: `(off_name, on_name)` where off = `SW1xxx`,
-/// on = `SW2xxx`.
+/// Vanilla `alphSwitchList`: `(SW1xxx, SW2xxx, episode)`.
 ///
-/// When a switch linedef is activated, the wall texture is swapped from one
-/// variant to the other.
-///
-/// These are the 29 standard Doom switch texture pairs.
-pub const SWITCH_PAIRS: [([u8; 8], [u8; 8]); 29] = [
-    (*b"SW1BRCOM", *b"SW2BRCOM"),
-    (*b"SW1BRN1\0", *b"SW2BRN1\0"),
-    (*b"SW1BRN2\0", *b"SW2BRN2\0"),
-    (*b"SW1BRNGN", *b"SW2BRNGN"),
-    (*b"SW1BROWN", *b"SW2BROWN"),
-    (*b"SW1COMM\0", *b"SW2COMM\0"),
-    (*b"SW1COMP\0", *b"SW2COMP\0"),
-    (*b"SW1DIRT\0", *b"SW2DIRT\0"),
-    (*b"SW1EXIT\0", *b"SW2EXIT\0"),
-    (*b"SW1GRAY\0", *b"SW2GRAY\0"),
-    (*b"SW1GRAY1", *b"SW2GRAY1"),
-    (*b"SW1METAL", *b"SW2METAL"),
-    (*b"SW1PIPE\0", *b"SW2PIPE\0"),
-    (*b"SW1SLAD\0", *b"SW2SLAD\0"),
-    (*b"SW1STARG", *b"SW2STARG"),
-    (*b"SW1STON1", *b"SW2STON1"),
-    (*b"SW1STON2", *b"SW2STON2"),
-    (*b"SW1STONE", *b"SW2STONE"),
-    (*b"SW1STRTN", *b"SW2STRTN"),
-    (*b"SW1BLUE\0", *b"SW2BLUE\0"),
-    (*b"SW1CMT\0\0", *b"SW2CMT\0\0"),
-    (*b"SW1GARG\0", *b"SW2GARG\0"),
-    (*b"SW1GSTON", *b"SW2GSTON"),
-    (*b"SW1HOT\0\0", *b"SW2HOT\0\0"),
-    (*b"SW1LION\0", *b"SW2LION\0"),
-    (*b"SW1SATYR", *b"SW2SATYR"),
-    (*b"SW1SKIN\0", *b"SW2SKIN\0"),
-    (*b"SW1VINE\0", *b"SW2VINE\0"),
-    (*b"SW1WOOD\0", *b"SW2WOOD\0"),
+/// `episode` is the release that brought the pair: 1 shareware, 2 registered,
+/// 3 Doom II. `P_InitSwitchList` leaves out the pairs of later releases.
+pub const SWITCH_PAIRS: [([u8; 8], [u8; 8], u8); 40] = [
+    // Shareware.
+    (*b"SW1BRCOM", *b"SW2BRCOM", 1),
+    (*b"SW1BRN1\0", *b"SW2BRN1\0", 1),
+    (*b"SW1BRN2\0", *b"SW2BRN2\0", 1),
+    (*b"SW1BRNGN", *b"SW2BRNGN", 1),
+    (*b"SW1BROWN", *b"SW2BROWN", 1),
+    (*b"SW1COMM\0", *b"SW2COMM\0", 1),
+    (*b"SW1COMP\0", *b"SW2COMP\0", 1),
+    (*b"SW1DIRT\0", *b"SW2DIRT\0", 1),
+    (*b"SW1EXIT\0", *b"SW2EXIT\0", 1),
+    (*b"SW1GRAY\0", *b"SW2GRAY\0", 1),
+    (*b"SW1GRAY1", *b"SW2GRAY1", 1),
+    (*b"SW1METAL", *b"SW2METAL", 1),
+    (*b"SW1PIPE\0", *b"SW2PIPE\0", 1),
+    (*b"SW1SLAD\0", *b"SW2SLAD\0", 1),
+    (*b"SW1STARG", *b"SW2STARG", 1),
+    (*b"SW1STON1", *b"SW2STON1", 1),
+    (*b"SW1STON2", *b"SW2STON2", 1),
+    (*b"SW1STONE", *b"SW2STONE", 1),
+    (*b"SW1STRTN", *b"SW2STRTN", 1),
+    // Registered and The Ultimate Doom.
+    (*b"SW1BLUE\0", *b"SW2BLUE\0", 2),
+    (*b"SW1CMT\0\0", *b"SW2CMT\0\0", 2),
+    (*b"SW1GARG\0", *b"SW2GARG\0", 2),
+    (*b"SW1GSTON", *b"SW2GSTON", 2),
+    (*b"SW1HOT\0\0", *b"SW2HOT\0\0", 2),
+    (*b"SW1LION\0", *b"SW2LION\0", 2),
+    (*b"SW1SATYR", *b"SW2SATYR", 2),
+    (*b"SW1SKIN\0", *b"SW2SKIN\0", 2),
+    (*b"SW1VINE\0", *b"SW2VINE\0", 2),
+    (*b"SW1WOOD\0", *b"SW2WOOD\0", 2),
+    // Doom II.
+    (*b"SW1PANEL", *b"SW2PANEL", 3),
+    (*b"SW1ROCK\0", *b"SW2ROCK\0", 3),
+    (*b"SW1MET2\0", *b"SW2MET2\0", 3),
+    (*b"SW1WDMET", *b"SW2WDMET", 3),
+    (*b"SW1BRIK\0", *b"SW2BRIK\0", 3),
+    (*b"SW1MOD1\0", *b"SW2MOD1\0", 3),
+    (*b"SW1ZIM\0\0", *b"SW2ZIM\0\0", 3),
+    (*b"SW1STON6", *b"SW2STON6", 3),
+    (*b"SW1TEK\0\0", *b"SW2TEK\0\0", 3),
+    (*b"SW1MARB\0", *b"SW2MARB\0", 3),
+    (*b"SW1SKULL", *b"SW2SKULL", 3),
 ];
 
-/// Check if a texture name matches one side of a switch pair and toggle it.
-///
-/// Checks the provided `texture` against all known switch pairs. If found,
-/// returns `Some(opposite)` with the alternate texture name. Returns `None`
-/// if the texture is not a known switch texture.
-#[must_use]
-pub fn find_switch_opposite(texture: &[u8; 8]) -> Option<[u8; 8]> {
-    for (off, on) in &SWITCH_PAIRS {
-        if texture == off {
-            return Some(*on);
-        }
-        if texture == on {
-            return Some(*off);
-        }
-    }
-    None
+/// `BUTTONTIME`: a repeatable switch flips back after one second.
+pub const BUTTONTIME: i32 = 35;
+
+/// `bwhere_e`: which texture of the front side holds the switch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonTexture {
+    /// The upper texture.
+    Top,
+    /// The middle texture.
+    Middle,
+    /// The lower texture.
+    Bottom,
 }
 
-/// Toggle the switch texture on the front (right) sidedef of a linedef.
-///
-/// Checks the upper, middle, and lower textures of the right sidedef against
-/// known switch pairs. If a match is found, swaps to the alternate texture.
-///
-/// Returns `true` if a texture was toggled.
-pub fn toggle_switch_texture(level: &mut doom_map::Level, linedef_index: usize) -> bool {
-    let Some(ld) = level.linedefs.get(linedef_index) else {
-        return false;
-    };
-    let sd_idx = ld.right_sidedef as usize;
-    let Some(sd) = level.sidedefs.get(sd_idx) else {
-        return false;
-    };
+impl ButtonTexture {
+    const fn of(self, side: &mut Sidedef) -> &mut [u8; 8] {
+        match self {
+            Self::Top => &mut side.upper_texture,
+            Self::Middle => &mut side.middle_texture,
+            Self::Bottom => &mut side.lower_texture,
+        }
+    }
+}
 
-    // Check middle texture first (most common for switches).
-    if let Some(opposite) = find_switch_opposite(&sd.middle_texture) {
-        level.sidedefs[sd_idx].middle_texture = opposite;
-        return true;
-    }
-    // Check upper texture.
-    if let Some(opposite) = find_switch_opposite(&sd.upper_texture) {
-        level.sidedefs[sd_idx].upper_texture = opposite;
-        return true;
-    }
-    // Check lower texture.
-    if let Some(opposite) = find_switch_opposite(&sd.lower_texture) {
-        level.sidedefs[sd_idx].lower_texture = opposite;
-        return true;
-    }
+/// Vanilla `button_t`: a repeatable switch that is pressed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Button {
+    /// The line in `level.linedefs`.
+    pub line: usize,
+    /// Where the switch texture is.
+    pub place: ButtonTexture,
+    /// The texture to put back.
+    pub texture: [u8; 8],
+    /// Tics left.
+    pub timer: i32,
+}
 
-    false
+/// Whether two texture names are the same to `R_TextureNumForName`: case and
+/// anything after a NUL do not count.
+fn same_texture(a: [u8; 8], b: [u8; 8]) -> bool {
+    let name = |t: [u8; 8]| t.iter().position(|&c| c == 0).unwrap_or(t.len());
+    a[..name(a)].eq_ignore_ascii_case(&b[..name(b)])
+}
+
+/// The switch texture on `side`: where it is, its name, and its opposite.
+///
+/// Vanilla walks `switchlist` and tests all three textures against each
+/// entry, so with two switches on one side the earlier entry wins.
+fn find_switch(side: &Sidedef, edition: Edition) -> Option<(ButtonTexture, [u8; 8], [u8; 8])> {
+    let episode = match edition {
+        Edition::Shareware => 1,
+        Edition::Registered | Edition::Retail => 2,
+        Edition::Commercial => 3,
+    };
+    SWITCH_PAIRS
+        .iter()
+        .filter(|(_, _, since)| *since <= episode)
+        .flat_map(|&(off, on, _)| [(off, on), (on, off)])
+        .find_map(|(name, opposite)| {
+            [
+                (ButtonTexture::Top, side.upper_texture),
+                (ButtonTexture::Middle, side.middle_texture),
+                (ButtonTexture::Bottom, side.lower_texture),
+            ]
+            .into_iter()
+            .find(|(_, texture)| same_texture(*texture, name))
+            .map(|(place, _)| (place, name, opposite))
+        })
+}
+
+/// Vanilla `P_ChangeSwitchTexture(line, useAgain)`: flip the switch on the
+/// front side of `line` with a click, and with `use_again` start the button
+/// that flips it back after [`BUTTONTIME`].
+///
+/// Does nothing on a line without a switch texture. The caller clears the
+/// special of a line that works once. Vanilla clears it before it looks for
+/// line 11, so its exit switch sound (`swtchx`) never plays.
+pub fn change_switch_texture(gs: &mut GameState, level: &mut Level, line: usize, use_again: bool) {
+    let Some(side) = level
+        .linedefs
+        .get(line)
+        .and_then(|ld| level.sidedefs.get_mut(usize::from(ld.right_sidedef)))
+    else {
+        return;
+    };
+    let Some((place, texture, opposite)) = find_switch(side, gs.edition) else {
+        return;
+    };
+    *place.of(side) = opposite;
+    queue_sound(gs, click_sound(gs, level));
+    if use_again {
+        start_button(
+            &mut gs.movers.buttons,
+            Button {
+                line,
+                place,
+                texture,
+                timer: BUTTONTIME,
+            },
+        );
+    }
+}
+
+/// `S_StartSound(buttonlist->soundorg, sfx_swtchn)`: whichever switch is
+/// pressed, vanilla passes the sound origin of the *first* button slot. That
+/// is null, so heard at full volume, unless a switch there is still pressed in.
+fn click_sound(gs: &GameState, level: &Level) -> SoundRequest {
+    gs.movers
+        .buttons
+        .first()
+        .and_then(Option::as_ref)
+        .and_then(|button| level.linedefs.get(button.line))
+        .and_then(|ld| level.sidedefs.get(usize::from(ld.right_sidedef)))
+        .map_or(SoundRequest::GlobalSfx(SfxId::SWTCHN), |side| {
+            let sector = usize::from(side.sector);
+            let (x, y) = crate::specials::sector_sound_origin(level, sector);
+            SoundRequest::SectorSfx(SfxId::SWTCHN, SectorId::from_index(sector), x, y)
+        })
+}
+
+/// Vanilla `P_StartButton`: remember `button` in the first free slot, unless
+/// its line is already pressed in.
+///
+/// Vanilla stops with an error past `MAXBUTTONS` (16); here the list grows.
+fn start_button(buttons: &mut Vec<Option<Button>>, button: Button) {
+    if buttons.iter().flatten().any(|b| b.line == button.line) {
+        return;
+    }
+    match buttons.iter_mut().find(|slot| slot.is_none()) {
+        Some(slot) => *slot = Some(button),
+        None => buttons.push(Some(button)),
+    }
+}
+
+/// The "DO BUTTONS" part of vanilla `P_UpdateSpecials`: count the pressed
+/// buttons down and flip back those that run out. Runs after the thinkers.
+pub fn tick_buttons(gs: &mut GameState, level: &mut Level) {
+    for slot in 0..gs.movers.buttons.len() {
+        let Some(button) = &mut gs.movers.buttons[slot] else {
+            continue;
+        };
+        button.timer -= 1;
+        if button.timer > 0 {
+            continue;
+        }
+        if let Some(side) = level
+            .linedefs
+            .get(button.line)
+            .and_then(|ld| level.sidedefs.get_mut(usize::from(ld.right_sidedef)))
+        {
+            *button.place.of(side) = button.texture;
+        }
+        gs.movers.buttons[slot] = None;
+        queue_sound(gs, SoundRequest::ButtonRelease(slot));
+    }
 }
 
 /// Clear a linedef's special after a once-trigger activates.
@@ -269,49 +392,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Tests: find_switch_opposite
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn known_switch_toggles() {
-        let opposite = find_switch_opposite(b"SW1EXIT\0");
-        assert_eq!(opposite, Some(*b"SW2EXIT\0"));
-    }
-
-    #[test]
-    fn unknown_texture_returns_none() {
-        let opposite = find_switch_opposite(b"STARTAN3");
-        assert_eq!(opposite, None);
-    }
-
-    #[test]
-    fn toggle_is_bidirectional() {
-        // SW1 -> SW2
-        assert_eq!(find_switch_opposite(b"SW1COMP\0"), Some(*b"SW2COMP\0"));
-        // SW2 -> SW1
-        assert_eq!(find_switch_opposite(b"SW2COMP\0"), Some(*b"SW1COMP\0"));
-    }
-
-    #[test]
-    fn all_switch_pairs_bidirectional() {
-        for (off, on) in &SWITCH_PAIRS {
-            assert_eq!(
-                find_switch_opposite(off),
-                Some(*on),
-                "off->on failed for {:?}",
-                core::str::from_utf8(off)
-            );
-            assert_eq!(
-                find_switch_opposite(on),
-                Some(*off),
-                "on->off failed for {:?}",
-                core::str::from_utf8(on)
-            );
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Tests: toggle_switch_texture
+    // Tests: change_switch_texture, tick_buttons
     // -----------------------------------------------------------------------
 
     fn make_switch_level(middle_tex: [u8; 8]) -> doom_map::Level {
@@ -365,28 +446,165 @@ mod tests {
         }
     }
 
+    /// A game with the player at the map origin, next to the switch.
+    fn game(edition: Edition) -> GameState {
+        let mut gs = make_gs_with_player();
+        gs.edition = edition;
+        gs
+    }
+
+    fn middle(level: &Level) -> [u8; 8] {
+        level.sidedefs[0].middle_texture
+    }
+
+    fn sounds(gs: &mut GameState) -> Vec<SoundRequest> {
+        core::mem::take(&mut gs.sound.sound_queue)
+    }
+
+    const CLICK: SoundRequest = SoundRequest::GlobalSfx(SfxId::SWTCHN);
+
     #[test]
-    fn toggle_switch_texture_swaps_middle() {
-        let mut level = make_switch_level(*b"SW1EXIT\0");
-        let result = toggle_switch_texture(&mut level, 0);
-        assert!(result, "should find and toggle switch texture");
-        assert_eq!(level.sidedefs[0].middle_texture, *b"SW2EXIT\0");
+    fn every_pair_flips_both_ways() {
+        for (off, on, _) in &SWITCH_PAIRS {
+            let mut gs = game(Edition::Commercial);
+            let mut level = make_switch_level(*off);
+            change_switch_texture(&mut gs, &mut level, 0, false);
+            assert_eq!(middle(&level), *on);
+            change_switch_texture(&mut gs, &mut level, 0, false);
+            assert_eq!(middle(&level), *off);
+            assert_eq!(sounds(&mut gs), vec![CLICK, CLICK]);
+            assert_eq!(gs.movers.buttons, Vec::new());
+        }
     }
 
     #[test]
-    fn toggle_switch_texture_unknown_returns_false() {
+    fn a_plain_wall_does_not_click() {
+        let mut gs = game(Edition::Commercial);
         let mut level = make_switch_level(*b"STARTAN3");
-        let result = toggle_switch_texture(&mut level, 0);
-        assert!(!result, "unknown texture should not toggle");
+        change_switch_texture(&mut gs, &mut level, 0, true);
+        change_switch_texture(&mut gs, &mut level, 9, true); // no such line
+        assert_eq!(middle(&level), *b"STARTAN3");
+        assert_eq!(sounds(&mut gs), Vec::new());
+        assert_eq!(gs.movers.buttons, Vec::new());
+    }
+
+    /// `P_InitSwitchList` knows only the switches of the running release.
+    #[test]
+    fn later_releases_add_switches() {
+        let flips = |edition, texture| {
+            let mut level = make_switch_level(texture);
+            change_switch_texture(&mut game(edition), &mut level, 0, false);
+            middle(&level) != texture
+        };
+        for (edition, registered, doom2) in [
+            (Edition::Shareware, false, false),
+            (Edition::Registered, true, false),
+            (Edition::Retail, true, false),
+            (Edition::Commercial, true, true),
+        ] {
+            assert!(flips(edition, *b"SW1EXIT\0"));
+            assert_eq!(flips(edition, *b"SW1GARG\0"), registered, "{edition:?}");
+            assert_eq!(flips(edition, *b"SW1SKULL"), doom2, "{edition:?}");
+        }
+    }
+
+    /// Texture names compare as `R_TextureNumForName` compares them.
+    #[test]
+    fn case_and_bytes_after_the_name_do_not_count() {
+        let mut level = make_switch_level(*b"sw1exit\0");
+        change_switch_texture(&mut game(Edition::Shareware), &mut level, 0, false);
+        assert_eq!(middle(&level), *b"SW2EXIT\0");
+        let mut level = make_switch_level(*b"SW1PIPE\0");
+        level.sidedefs[0].upper_texture = *b"SW1CMT\0X";
+        change_switch_texture(&mut game(Edition::Commercial), &mut level, 0, false);
+        assert_eq!(middle(&level), *b"SW2PIPE\0");
+    }
+
+    /// With two switches on one side the earlier `switchlist` entry flips,
+    /// whichever texture it is on; for the same entry the upper one goes first.
+    #[test]
+    fn the_earlier_list_entry_wins() {
+        let mut gs = game(Edition::Shareware);
+        let mut level = make_switch_level(*b"SW1STRTN");
+        level.sidedefs[0].lower_texture = *b"SW1BRCOM";
+        change_switch_texture(&mut gs, &mut level, 0, false);
+        assert_eq!(middle(&level), *b"SW1STRTN");
+        assert_eq!(level.sidedefs[0].lower_texture, *b"SW2BRCOM");
+        let mut level = make_switch_level(*b"SW1EXIT\0");
+        level.sidedefs[0].upper_texture = *b"SW1EXIT\0";
+        change_switch_texture(&mut gs, &mut level, 0, false);
+        assert_eq!(level.sidedefs[0].upper_texture, *b"SW2EXIT\0");
+        assert_eq!(middle(&level), *b"SW1EXIT\0");
+    }
+
+    /// The button flips back on the 35th `P_UpdateSpecials`, and its click
+    /// comes from the map origin.
+    #[test]
+    fn a_button_pops_back_after_a_second() {
+        for place in [
+            ButtonTexture::Top,
+            ButtonTexture::Middle,
+            ButtonTexture::Bottom,
+        ] {
+            let mut gs = game(Edition::Shareware);
+            let mut level = make_switch_level(*b"STARTAN3");
+            *place.of(&mut level.sidedefs[0]) = *b"SW1EXIT\0";
+            change_switch_texture(&mut gs, &mut level, 0, true);
+            assert_eq!(sounds(&mut gs), vec![CLICK]);
+            for _ in 0..BUTTONTIME - 1 {
+                tick_buttons(&mut gs, &mut level);
+            }
+            assert_eq!(*place.of(&mut level.sidedefs[0]), *b"SW2EXIT\0");
+            assert_eq!(sounds(&mut gs), Vec::new());
+            tick_buttons(&mut gs, &mut level);
+            assert_eq!(*place.of(&mut level.sidedefs[0]), *b"SW1EXIT\0");
+            assert_eq!(sounds(&mut gs), vec![SoundRequest::ButtonRelease(0)]);
+            tick_buttons(&mut gs, &mut level);
+            assert_eq!(sounds(&mut gs), Vec::new());
+        }
+    }
+
+    /// Pressing a switch that is in flips it out at once. The first press's
+    /// timer keeps running and writes the same texture again.
+    #[test]
+    fn a_second_press_does_not_restart_the_button() {
+        let mut gs = game(Edition::Shareware);
+        let mut level = make_switch_level(*b"SW1EXIT\0");
+        change_switch_texture(&mut gs, &mut level, 0, true);
+        for _ in 0..10 {
+            tick_buttons(&mut gs, &mut level);
+        }
+        sounds(&mut gs);
+        change_switch_texture(&mut gs, &mut level, 0, true);
+        assert_eq!(middle(&level), *b"SW1EXIT\0");
+        // Slot 0 is taken, so this click comes from the switch's sector.
+        assert!(matches!(
+            sounds(&mut gs)[..],
+            [SoundRequest::SectorSfx(SfxId::SWTCHN, SectorId(0), ..)]
+        ));
+        assert_eq!(gs.movers.buttons.iter().flatten().count(), 1);
+        for _ in 0..25 {
+            tick_buttons(&mut gs, &mut level);
+        }
+        assert_eq!(middle(&level), *b"SW1EXIT\0");
+        assert_eq!(gs.movers.buttons, vec![None]);
     }
 
     #[test]
-    fn toggle_switch_texture_round_trip() {
-        let mut level = make_switch_level(*b"SW1EXIT\0");
-        toggle_switch_texture(&mut level, 0);
-        assert_eq!(level.sidedefs[0].middle_texture, *b"SW2EXIT\0");
-        toggle_switch_texture(&mut level, 0);
-        assert_eq!(level.sidedefs[0].middle_texture, *b"SW1EXIT\0");
+    fn a_free_slot_is_used_before_a_new_one() {
+        let button = |line| Button {
+            line,
+            place: ButtonTexture::Middle,
+            texture: *b"SW1EXIT\0",
+            timer: BUTTONTIME,
+        };
+        let mut buttons = vec![Some(button(1)), None, Some(button(2))];
+        start_button(&mut buttons, button(2)); // already pressed in
+        assert_eq!(buttons[1], None);
+        start_button(&mut buttons, button(3));
+        start_button(&mut buttons, button(4));
+        let lines: Vec<_> = buttons.iter().flatten().map(|b| b.line).collect();
+        assert_eq!(lines, [1, 3, 2, 4]);
     }
 
     // -----------------------------------------------------------------------
