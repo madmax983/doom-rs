@@ -475,6 +475,11 @@ pub struct SectorMovers {
     pub scrolling_walls: Vec<ScrollingWall>,
     /// Active conveyor belt sectors (ticked by `specials::tick_conveyors`).
     pub conveyors: Vec<ConveyorBelt>,
+    /// Vanilla `buttonlist`: the repeatable switches that are pressed in
+    /// (ticked by [`crate::switch::tick_buttons`]). A free slot is `None`.
+    /// Savegames leave them out, as vanilla does: a switch saved while
+    /// pressed in stays so after the load.
+    pub buttons: Vec<Option<crate::switch::Button>>,
 }
 
 impl SectorMovers {

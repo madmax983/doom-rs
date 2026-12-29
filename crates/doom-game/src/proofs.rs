@@ -2099,4 +2099,93 @@ proof fn lemma_melt_draws(index: int)
 {
 }
 
+// ---------------------------------------------------------------------------
+// switch.rs: P_ChangeSwitchTexture, P_StartButton and P_UpdateSpecials
+// ---------------------------------------------------------------------------
+
+/// `switchlist[i ^ 1]`: the other texture of a pair.
+pub open spec fn switch_opposite(i: int) -> int {
+    if i % 2 == 0 {
+        i + 1
+    } else {
+        i - 1
+    }
+}
+
+/// Flipping stays inside the pair and undoes itself, so an even number of
+/// pellets leaves a repeatable gun switch as it was.
+proof fn lemma_switch_flip_is_an_involution(i: int, pairs: int)
+    requires
+        0 <= i < 2 * pairs,
+    ensures
+        0 <= switch_opposite(i) < 2 * pairs,
+        switch_opposite(i) != i,
+        switch_opposite(i) / 2 == i / 2,
+        switch_opposite(switch_opposite(i)) == i,
+{
+}
+
+/// The timer of a button after `n` runs of `P_UpdateSpecials`; 0 is a free slot.
+pub open spec fn button_timer(start: int, n: nat) -> int
+    decreases n,
+{
+    if n == 0 {
+        start
+    } else {
+        let t = button_timer(start, (n - 1) as nat);
+        if t > 0 {
+            t - 1
+        } else {
+            0
+        }
+    }
+}
+
+/// A button (`BUTTONTIME` = 35) stays in for exactly 35 runs and its slot is
+/// free from then on.
+proof fn lemma_button_pops_after_buttontime(n: nat)
+    ensures
+        n < 35 ==> button_timer(35, n) == 35 - n,
+        n >= 35 ==> button_timer(35, n) == 0,
+    decreases n,
+{
+    if n > 0 {
+        lemma_button_pops_after_buttontime((n - 1) as nat);
+    }
+}
+
+/// No line is pressed in twice.
+pub open spec fn one_button_per_line(lines: Seq<int>) -> bool {
+    forall|i: int, j: int| 0 <= i < j < lines.len() ==> lines[i] != lines[j]
+}
+
+/// `P_StartButton`: a line that is already pressed in gets no second button.
+pub open spec fn start_button(lines: Seq<int>, line: int) -> Seq<int> {
+    if lines.contains(line) {
+        lines
+    } else {
+        lines.push(line)
+    }
+}
+
+/// Starting a button keeps one per line, so no switch is flipped back twice.
+proof fn lemma_one_button_per_line(lines: Seq<int>, line: int)
+    requires
+        one_button_per_line(lines),
+    ensures
+        one_button_per_line(start_button(lines, line)),
+        start_button(lines, line).contains(line),
+{
+    if !lines.contains(line) {
+        let after = lines.push(line);
+        assert(after[lines.len() as int] == line);
+        assert forall|i: int, j: int| 0 <= i < j < after.len() implies after[i] != after[j] by {
+            if j == lines.len() {
+                assert(lines[i] == after[i]);
+                assert(lines.contains(lines[i]));
+            }
+        }
+    }
+}
+
 } // verus!

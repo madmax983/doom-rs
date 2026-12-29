@@ -613,6 +613,39 @@ pub fn dispatch_pending_monster_crossings(gs: &mut GameState, level: &mut Level)
     }
 }
 
+/// Vanilla `P_ShootSpecialLine` for every line this thinker's shots hit or
+/// passed through, in order.
+///
+/// `PTR_ShootTraverse` calls it in the middle of the shot; the attack code
+/// only borrows the level, so the lines wait in
+/// [`GameState::pending_shot_lines`] until the shooter is done. Each entry
+/// reads the line's special again, so the second pellet that hits a G1 line
+/// does nothing.
+pub fn dispatch_pending_shot_lines(gs: &mut GameState, level: &mut Level) {
+    for (line, shooter) in core::mem::take(&mut gs.pending_shot_lines) {
+        shoot_special_line(gs, level, line, shooter);
+    }
+}
+
+/// Vanilla `P_ShootSpecialLine`: lines 24 and 47 work once and only for the
+/// player, line 46 opens its door for anyone, every time.
+///
+/// The switch texture flips whether or not a sector started to move.
+fn shoot_special_line(gs: &mut GameState, level: &mut Level, line: usize, shooter: MobjHandle) {
+    let Some(special) = level.linedefs.get(line).map(|ld| ld.special) else {
+        return;
+    };
+    let Some(trigger @ (TriggerType::GunOnce | TriggerType::GunRepeat)) = classify_trigger(special)
+    else {
+        return;
+    };
+    if shooter != gs.player.handle && trigger == TriggerType::GunOnce {
+        return;
+    }
+    dispatch_linedef(gs, level, line, special, trigger, shooter, 0);
+    crate::switch::change_switch_texture(gs, level, line, trigger == TriggerType::GunRepeat);
+}
+
 /// Dispatch the walkover line-crossings accumulated by the player's move this
 /// tic (vanilla `P_TryMove`'s `P_CrossSpecialLine` calls).
 ///
@@ -2174,3 +2207,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "gun_lines_tests.rs"]
+mod gun_lines_tests;

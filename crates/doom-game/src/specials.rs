@@ -748,32 +748,10 @@ pub fn p_use_lines(gs: &mut GameState, level: &mut Level, handle: MobjHandle) {
                 let activated =
                     dispatch_linedef(gs, level, ld_idx, special, trigger, handle, use_side);
                 // `EV_VerticalDoor` lines are not switches: no texture to
-                // change and no click. `P_ChangeSwitchTexture` clicks only
-                // when it finds a switch texture.
-                if activated
-                    && crate::doors::manual_door_kind(special).is_none()
-                    && crate::switch::toggle_switch_texture(level, ld_idx)
-                {
-                    // Switch click at the linedef midpoint; exit switches
-                    // (11/51/52/124) get the exit variant.
-                    let line = &level.linedefs[ld_idx];
-                    let (fx, fy) = (
-                        i32::from(level.vertexes[usize::from(line.from_vertex)].x),
-                        i32::from(level.vertexes[usize::from(line.from_vertex)].y),
-                    );
-                    let (tx, ty) = (
-                        i32::from(level.vertexes[usize::from(line.to_vertex)].x),
-                        i32::from(level.vertexes[usize::from(line.to_vertex)].y),
-                    );
-                    let is_exit = matches!(special, 11 | 51 | 52 | 124);
-                    crate::sound_prop::queue_sound(
-                        gs,
-                        crate::state::SoundRequest::SwitchPressed(
-                            is_exit,
-                            Fixed16_16::from_int(i32::midpoint(fx, tx)),
-                            Fixed16_16::from_int(i32::midpoint(fy, ty)),
-                        ),
-                    );
+                // change and no click.
+                if activated && crate::doors::manual_door_kind(special).is_none() {
+                    let use_again = trigger == TriggerType::SwitchRepeat;
+                    crate::switch::change_switch_texture(gs, level, ld_idx, use_again);
                 }
                 return;
             }
@@ -1303,15 +1281,12 @@ mod tests {
         (gs, level, handle)
     }
 
-    fn clicks(gs: &GameState) -> Vec<bool> {
+    fn clicks(gs: &GameState) -> usize {
         gs.sound
             .sound_queue
             .iter()
-            .filter_map(|s| match s {
-                crate::state::SoundRequest::SwitchPressed(exit, ..) => Some(*exit),
-                _ => None,
-            })
-            .collect()
+            .filter(|s| s.sfx() == SfxId::SWTCHN)
+            .count()
     }
 
     /// The USE key opens a DR door, and the next press shuts it. A manual door
@@ -1330,7 +1305,7 @@ mod tests {
             crate::thinkers::tick_movers(&mut gs, &mut level);
         }
         assert_eq!(level.sectors[1].ceil_height, Fixed16_16::ZERO);
-        assert_eq!(clicks(&gs), Vec::<bool>::new());
+        assert_eq!(clicks(&gs), 0);
         assert_eq!(&level.sidedefs[0].upper_texture, b"SW1BRN1\0");
     }
 
@@ -1353,15 +1328,18 @@ mod tests {
         level.sidedefs[0].middle_texture = *b"STARTAN3";
         p_use_lines(&mut gs, &mut level, me);
         assert!(gs.exit_request.is_some());
-        assert_eq!(clicks(&gs), Vec::<bool>::new());
+        assert_eq!(clicks(&gs), 0);
     }
 
+    /// `P_ChangeSwitchTexture` clears the special before it looks for line 11,
+    /// so exits click like any other switch.
     #[test]
-    fn exit_switches_click_with_the_exit_sound() {
+    fn exit_switches_click_with_the_ordinary_sound() {
         for (special, exit) in [(11, Some(false)), (51, Some(true))] {
             let (mut gs, mut level, me) = at_the_door(special);
             p_use_lines(&mut gs, &mut level, me);
-            assert_eq!(clicks(&gs), vec![true], "line {special}");
+            assert_eq!(clicks(&gs), 1, "line {special}");
+            assert_eq!(gs.movers.buttons, Vec::new(), "line {special}");
             let want = exit.map(|secret| {
                 if secret {
                     crate::state::ExitRequest::Secret
@@ -1382,12 +1360,29 @@ mod tests {
         level.sectors[1].tag = 5;
         crate::floors::ev_do_floor(&mut gs, &level, 5, crate::state::FloorType::LowerFloor);
         p_use_lines(&mut gs, &mut level, me);
-        assert_eq!(clicks(&gs), Vec::<bool>::new());
+        assert_eq!(clicks(&gs), 0);
         assert_eq!(level.linedefs[0].special, 29);
         gs.movers.active_floors.clear();
         p_use_lines(&mut gs, &mut level, me);
-        assert_eq!(clicks(&gs), vec![false]);
+        assert_eq!(clicks(&gs), 1);
         assert_eq!(level.linedefs[0].special, 0);
+    }
+
+    /// A repeatable switch presses in and is out again after 35 tics; a switch
+    /// that works once stays in.
+    #[test]
+    fn only_a_repeatable_switch_flips_back() {
+        for (special, after) in [(63, *b"SW1EXIT\0"), (29, *b"SW2EXIT\0")] {
+            let (mut gs, mut level, me) = at_the_door(special);
+            level.linedefs[0].tag = 5;
+            level.sectors[1].tag = 5;
+            p_use_lines(&mut gs, &mut level, me);
+            assert_eq!(&level.sidedefs[0].middle_texture, b"SW2EXIT\0");
+            for _ in 0..crate::switch::BUTTONTIME {
+                crate::switch::tick_buttons(&mut gs, &mut level);
+            }
+            assert_eq!(level.sidedefs[0].middle_texture, after, "line {special}");
+        }
     }
 
     /// `PTR_UseTraverse`: a special line ends the search even when using it

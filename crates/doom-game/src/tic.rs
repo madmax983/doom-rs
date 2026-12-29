@@ -365,6 +365,7 @@ fn run_mobj_thinker(gs: &mut GameState, mut level: Option<&mut Level>, handle: M
     }
     if let Some(lv) = level {
         crate::linedef_dispatch::dispatch_pending_monster_crossings(gs, lv);
+        crate::linedef_dispatch::dispatch_pending_shot_lines(gs, lv);
     }
 }
 
@@ -410,8 +411,9 @@ fn run_new_thinkers(gs: &mut GameState, mut level: Option<&mut Level>, initial_g
 /// 3. The thinkers created during play, actors and sector movers mixed in
 ///    creation order, including those created this tic
 /// 4. `tick_scrollers` — scrolling wall textures
-/// 5. `tick_conveyors` — conveyor belt forces
-/// 6. Increment `gs.stats.level_time`
+/// 5. `tick_buttons` — repeatable switches flip back
+/// 6. `tick_conveyors` — conveyor belt forces
+/// 7. Increment `gs.stats.level_time`
 ///
 /// This does NOT process player input — call `tick_player` before this.
 pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
@@ -446,6 +448,11 @@ pub fn tick_world(gs: &mut GameState, mut level: Option<&mut Level>) {
 
     // Scrolling walls (no level mutation needed).
     crate::specials::tick_scrollers(gs);
+
+    // "DO BUTTONS": repeatable switches flip back.
+    if let Some(lv) = level.as_deref_mut() {
+        crate::switch::tick_buttons(gs, lv);
+    }
 
     // Conveyor belts: push actors standing in conveyor sectors.
     crate::specials::tick_conveyors(gs, level.as_deref());
@@ -519,6 +526,9 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
         // `P_DeathThink` opens with `P_MovePsprites`: the weapon keeps
         // lowering and a flash in progress (with its `extralight`) runs out.
         crate::weapons::tick_psprites(gs, cmd, level.as_deref());
+        if let Some(lv) = level.as_deref_mut() {
+            crate::linedef_dispatch::dispatch_pending_shot_lines(gs, lv);
+        }
         p_death_think(gs, level.as_deref());
         return;
     }
@@ -567,6 +577,9 @@ pub fn tick_player(gs: &mut GameState, cmd: TicCmd, mut level: Option<&mut Level
 
     // Weapon change and psprites (`P_MovePsprites`), then the counters.
     crate::weapons::tick_psprites(gs, cmd, level.as_deref());
+    if let Some(lv) = level {
+        crate::linedef_dispatch::dispatch_pending_shot_lines(gs, lv);
+    }
     tick_player_counters(gs);
 }
 
