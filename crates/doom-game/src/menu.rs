@@ -18,6 +18,8 @@ pub use message::{MenuKey, MenuMessage, MessageRoutine, SHAREWARE_EPISODE_MESSAG
 #[cfg(test)]
 mod message_tests;
 #[cfg(test)]
+mod navigation_tests;
+#[cfg(test)]
 mod options_tests;
 #[cfg(test)]
 mod saves_tests;
@@ -126,6 +128,8 @@ pub struct MenuItem {
     pub action: MenuAction,
     /// Whether this item is selectable (greyed out if false).
     pub enabled: bool,
+    /// The letter or digit that jumps to this item (`alphaKey`).
+    pub shortcut: Option<char>,
 }
 
 // ---------------------------------------------------------------------------
@@ -196,31 +200,37 @@ static MAIN_ITEMS_DOOM1: &[MenuItem] = &[
         label: "New Game",
         action: MenuAction::GoTo(MenuPage::Episode),
         enabled: true,
+        shortcut: Some('n'),
     },
     MenuItem {
         label: "Options",
         action: MenuAction::GoTo(MenuPage::Options),
         enabled: true,
+        shortcut: Some('o'),
     },
     MenuItem {
         label: "Load Game",
         action: MenuAction::GoTo(MenuPage::Load),
         enabled: true,
+        shortcut: Some('l'),
     },
     MenuItem {
         label: "Save Game",
         action: MenuAction::GoTo(MenuPage::Save),
         enabled: true,
+        shortcut: Some('s'),
     },
     MenuItem {
         label: "Read This!",
         action: MenuAction::ReadThis,
         enabled: true,
+        shortcut: Some('r'),
     },
     MenuItem {
         label: "Quit Game",
         action: MenuAction::Quit,
         enabled: true,
+        shortcut: Some('q'),
     },
 ];
 
@@ -231,26 +241,31 @@ static MAIN_ITEMS_DOOM2: &[MenuItem] = &[
         label: "New Game",
         action: MenuAction::GoTo(MenuPage::Skill),
         enabled: true,
+        shortcut: Some('n'),
     },
     MenuItem {
         label: "Options",
         action: MenuAction::GoTo(MenuPage::Options),
         enabled: true,
+        shortcut: Some('o'),
     },
     MenuItem {
         label: "Load Game",
         action: MenuAction::GoTo(MenuPage::Load),
         enabled: true,
+        shortcut: Some('l'),
     },
     MenuItem {
         label: "Save Game",
         action: MenuAction::GoTo(MenuPage::Save),
         enabled: true,
+        shortcut: Some('s'),
     },
     MenuItem {
         label: "Quit Game",
         action: MenuAction::Quit,
         enabled: true,
+        shortcut: Some('q'),
     },
 ];
 
@@ -259,21 +274,25 @@ static EPISODE_ITEMS: &[MenuItem] = &[
         label: "Knee-Deep in the Dead",
         action: MenuAction::SelectEpisode(1),
         enabled: true,
+        shortcut: Some('k'),
     },
     MenuItem {
         label: "The Shores of Hell",
         action: MenuAction::SelectEpisode(2),
         enabled: true,
+        shortcut: Some('t'),
     },
     MenuItem {
         label: "Inferno",
         action: MenuAction::SelectEpisode(3),
         enabled: true,
+        shortcut: Some('i'),
     },
     MenuItem {
         label: "Thy Flesh Consumed",
         action: MenuAction::SelectEpisode(4),
         enabled: true,
+        shortcut: Some('t'),
     },
 ];
 
@@ -286,26 +305,31 @@ static SKILL_ITEMS: &[MenuItem] = &[
         label: "I'm too young to die",
         action: MenuAction::SelectSkill(0),
         enabled: true,
+        shortcut: Some('i'),
     },
     MenuItem {
         label: "Hey, not too rough",
         action: MenuAction::SelectSkill(1),
         enabled: true,
+        shortcut: Some('h'),
     },
     MenuItem {
         label: "Hurt me plenty",
         action: MenuAction::SelectSkill(2),
         enabled: true,
+        shortcut: Some('h'),
     },
     MenuItem {
         label: "Ultra-Violence",
         action: MenuAction::SelectSkill(3),
         enabled: true,
+        shortcut: Some('u'),
     },
     MenuItem {
         label: "Nightmare!",
         action: MenuAction::SelectSkill(4),
         enabled: true,
+        shortcut: Some('n'),
     },
 ];
 
@@ -314,31 +338,37 @@ static LOAD_ITEMS: &[MenuItem] = &[
         label: "slot 1",
         action: MenuAction::LoadSlot(0),
         enabled: true,
+        shortcut: Some('1'),
     },
     MenuItem {
         label: "slot 2",
         action: MenuAction::LoadSlot(1),
         enabled: true,
+        shortcut: Some('2'),
     },
     MenuItem {
         label: "slot 3",
         action: MenuAction::LoadSlot(2),
         enabled: true,
+        shortcut: Some('3'),
     },
     MenuItem {
         label: "slot 4",
         action: MenuAction::LoadSlot(3),
         enabled: true,
+        shortcut: Some('4'),
     },
     MenuItem {
         label: "slot 5",
         action: MenuAction::LoadSlot(4),
         enabled: true,
+        shortcut: Some('5'),
     },
     MenuItem {
         label: "slot 6",
         action: MenuAction::LoadSlot(5),
         enabled: true,
+        shortcut: Some('6'),
     },
 ];
 
@@ -347,31 +377,37 @@ static SAVE_ITEMS: &[MenuItem] = &[
         label: "slot 1",
         action: MenuAction::SaveSlot(0),
         enabled: true,
+        shortcut: Some('1'),
     },
     MenuItem {
         label: "slot 2",
         action: MenuAction::SaveSlot(1),
         enabled: true,
+        shortcut: Some('2'),
     },
     MenuItem {
         label: "slot 3",
         action: MenuAction::SaveSlot(2),
         enabled: true,
+        shortcut: Some('3'),
     },
     MenuItem {
         label: "slot 4",
         action: MenuAction::SaveSlot(3),
         enabled: true,
+        shortcut: Some('4'),
     },
     MenuItem {
         label: "slot 5",
         action: MenuAction::SaveSlot(4),
         enabled: true,
+        shortcut: Some('5'),
     },
     MenuItem {
         label: "slot 6",
         action: MenuAction::SaveSlot(5),
         enabled: true,
+        shortcut: Some('6'),
     },
 ];
 
@@ -380,6 +416,7 @@ const EMPTY_ROW: MenuItem = MenuItem {
     label: "",
     action: MenuAction::Noop,
     enabled: false,
+    shortcut: None,
 };
 
 static OPTIONS_ITEMS: &[MenuItem] = &[
@@ -387,33 +424,39 @@ static OPTIONS_ITEMS: &[MenuItem] = &[
         label: "End Game",
         action: MenuAction::EndGame,
         enabled: true,
+        shortcut: Some('e'),
     },
     MenuItem {
         label: "Messages",
         action: MenuAction::ToggleMessages,
         enabled: true,
+        shortcut: Some('m'),
     },
     MenuItem {
         label: "Graphic Detail",
         action: MenuAction::ToggleDetail,
         enabled: true,
+        shortcut: Some('g'),
     },
     MenuItem {
         label: "Screen Size",
         action: MenuAction::ScreenSize,
         enabled: true,
+        shortcut: Some('s'),
     },
     EMPTY_ROW,
     MenuItem {
         label: "Mouse Sensitivity",
         action: MenuAction::MouseSensitivity,
         enabled: true,
+        shortcut: Some('m'),
     },
     EMPTY_ROW,
     MenuItem {
         label: "Sound Volume",
         action: MenuAction::GoTo(MenuPage::Sound),
         enabled: true,
+        shortcut: Some('s'),
     },
 ];
 
@@ -422,12 +465,14 @@ static SOUND_ITEMS: &[MenuItem] = &[
         label: "Sfx Volume",
         action: MenuAction::SfxVolume,
         enabled: true,
+        shortcut: Some('s'),
     },
     EMPTY_ROW,
     MenuItem {
         label: "Music Volume",
         action: MenuAction::MusicVolume,
         enabled: true,
+        shortcut: Some('m'),
     },
     EMPTY_ROW,
 ];
@@ -437,6 +482,7 @@ static READ_THIS_NEXT_ITEMS: &[MenuItem] = &[MenuItem {
     label: "",
     action: MenuAction::GoTo(MenuPage::ReadThis2),
     enabled: true,
+    shortcut: None,
 }];
 
 /// The last help screen: Doom II's `ReadMenu1`, everyone's `ReadMenu2`.
@@ -444,6 +490,7 @@ static READ_THIS_LAST_ITEMS: &[MenuItem] = &[MenuItem {
     label: "",
     action: MenuAction::FinishReadThis,
     enabled: true,
+    shortcut: None,
 }];
 
 // ---------------------------------------------------------------------------
@@ -511,6 +558,17 @@ fn step(value: u8, delta: i32, min: u8, max: u8) -> u8 {
 // GameMenu
 // ---------------------------------------------------------------------------
 
+/// Number of [`MenuPage`] variants.
+const PAGE_COUNT: usize = MenuPage::ReadThis2 as usize + 1;
+
+/// `lastOn` at startup: the skill page starts on Hurt me plenty
+/// (`hurtme`), every other page on its first row.
+const INITIAL_LAST_ON: [usize; PAGE_COUNT] = {
+    let mut last_on = [0; PAGE_COUNT];
+    last_on[MenuPage::Skill as usize] = 2;
+    last_on
+};
+
 /// Skull cursor toggle period in tics.
 const SKULL_TOGGLE_TICS: u32 = 8;
 
@@ -525,6 +583,8 @@ pub struct GameMenu {
     page: MenuPage,
     /// Cursor position (index into current page's items).
     cursor: usize,
+    /// Where the cursor was last on each page (`lastOn`), by page.
+    last_on: [usize; PAGE_COUNT],
     /// Selected episode (for Skill page to reference).  1-3 for Doom 1, 1 for Doom 2.
     selected_episode: u8,
     /// Whether this is a Doom 2 game (skips episode selection).
@@ -548,6 +608,8 @@ pub struct GameMenu {
     /// The game is in a level, not an intermission or finale
     /// (`gamestate == GS_LEVEL`).
     in_level: bool,
+    /// Connected to a server (`netgame`).
+    netgame: bool,
     /// Names of the saves on disk (`savegamestrings`), `None` if empty.
     save_names: [Option<String>; SAVE_SLOTS],
     /// The save name being typed, if any (`saveStringEnter`).
@@ -566,6 +628,7 @@ impl GameMenu {
             active: false,
             page: MenuPage::Main,
             cursor: 0,
+            last_on: INITIAL_LAST_ON,
             selected_episode: 1,
             is_doom2: game_version == GameVersion::Doom2,
             episodes_listed: DEFAULT_EPISODES_LISTED,
@@ -577,6 +640,7 @@ impl GameMenu {
             message: None,
             usergame: false,
             in_level: false,
+            netgame: false,
             save_names: [const { None }; SAVE_SLOTS],
             save_entry: None,
             quick_slot: QuickSlot::Unset,
@@ -600,6 +664,12 @@ impl GameMenu {
     pub const fn set_game_status(&mut self, usergame: bool, in_level: bool) {
         self.usergame = usergame;
         self.in_level = in_level;
+    }
+
+    /// Tell the menu whether this is a network game (`netgame`), which
+    /// refuses New Game, Load Game, quickload and End Game.
+    pub const fn set_netgame(&mut self, netgame: bool) {
+        self.netgame = netgame;
     }
 
     /// The text of the message box on screen, if any.
@@ -664,8 +734,11 @@ impl GameMenu {
         let available = available.clamp(1, 4);
         self.episodes_listed = available.max(DEFAULT_EPISODES_LISTED);
         self.episodes_playable = available;
+        let last_row = usize::from(self.episodes_listed) - 1;
+        let remembered = &mut self.last_on[MenuPage::Episode as usize];
+        *remembered = (*remembered).min(last_row);
         if self.page == MenuPage::Episode {
-            self.cursor = self.cursor.min(usize::from(self.episodes_listed) - 1);
+            self.cursor = self.cursor.min(last_row);
         }
     }
 
@@ -775,12 +848,19 @@ impl GameMenu {
         }
     }
 
-    /// Activate the menu and navigate to the Main page, silently
-    /// (`M_StartControlPanel`).
+    /// Open the menu on the Main page, silently (`M_StartControlPanel`).
+    /// Does nothing if it is already open.
     pub const fn open(&mut self) {
+        if self.active {
+            return;
+        }
         self.active = true;
-        self.page = MenuPage::Main;
-        self.cursor = 0;
+        self.go_to(MenuPage::Main);
+    }
+
+    /// `currentMenu->lastOn = itemOn`.
+    const fn remember_cursor(&mut self) {
+        self.last_on[self.page as usize] = self.cursor;
     }
 
     /// Deactivate the menu silently, dropping any message box or half-typed
@@ -798,6 +878,7 @@ impl GameMenu {
             return;
         }
         if self.active {
+            self.remember_cursor();
             self.close();
             self.push_sound(CLOSE_SOUND);
         } else {
@@ -806,10 +887,10 @@ impl GameMenu {
         }
     }
 
-    /// `M_SetupNextMenu`.
+    /// `M_SetupNextMenu`: show `page` with the cursor where it last was.
     const fn go_to(&mut self, page: MenuPage) -> MenuResult {
         self.page = page;
-        self.cursor = 0;
+        self.cursor = self.last_on[page as usize];
         MenuResult::PageChange
     }
 
@@ -852,11 +933,20 @@ impl GameMenu {
             self.push_sound(REFUSED_SOUND);
             return None;
         }
+        if self.netgame {
+            return Some(self.refuse_netgame(crate::strings::NETEND));
+        }
         self.start_message(
             crate::tables::deh_string(message::END_GAME_MESSAGE),
             Some(MessageRoutine::EndGame),
         );
         Some(MenuResult::MessageShown)
+    }
+
+    /// Say why a network game cannot do what was asked.
+    fn refuse_netgame(&mut self, text: &str) -> MenuResult {
+        self.start_message(crate::tables::deh_string(text), None);
+        MenuResult::MessageShown
     }
 
     /// Whether the menu is currently active/visible.
@@ -942,6 +1032,26 @@ impl GameMenu {
         self.cursor = cursor;
     }
 
+    /// Jump to the next row with this shortcut, wrapping round to the
+    /// current one. Case does not matter.
+    ///
+    /// As in vanilla, this only moves the cursor, and sliders have shortcuts
+    /// too.
+    pub fn shortcut(&mut self, ch: char) {
+        if self.message.is_some() || self.save_entry.is_some() {
+            return;
+        }
+        let ch = ch.to_ascii_lowercase();
+        let len = self.items().len();
+        let found = (1..=len)
+            .map(|offset| (self.cursor + offset) % len)
+            .find(|&row| self.items()[row].shortcut == Some(ch));
+        if let Some(row) = found {
+            self.cursor = row;
+            self.push_sound(MOVE_SOUND);
+        }
+    }
+
     /// Activate the currently-highlighted item.
     ///
     /// Returns `Some(MenuResult)` if the caller needs to take action
@@ -964,6 +1074,7 @@ impl GameMenu {
         {
             return None;
         }
+        self.remember_cursor();
         // Vanilla runs the item, then plays its sound over any the item made.
         let result = self.activate(action);
         if !matches!(
@@ -981,6 +1092,11 @@ impl GameMenu {
     /// The highlighted item's vanilla `routine`.
     fn activate(&mut self, action: MenuAction) -> Option<MenuResult> {
         match action {
+            // `M_NewGame`: only New Game leads to these two.
+            MenuAction::GoTo(MenuPage::Episode | MenuPage::Skill) if self.netgame => {
+                Some(self.refuse_netgame(crate::strings::NEWGAME))
+            }
+            MenuAction::GoTo(MenuPage::Load) => Some(self.open_load_page()),
             MenuAction::GoTo(MenuPage::Save) => self.open_save_page(),
             MenuAction::GoTo(page) => Some(self.go_to(page)),
             MenuAction::ReadThis => {
@@ -1033,6 +1149,7 @@ impl GameMenu {
         if self.message.is_some() || self.save_entry.is_some() {
             return;
         }
+        self.remember_cursor();
         let previous = match self.page {
             MenuPage::Main => return,
             MenuPage::ReadThis2 if self.is_ultimate() => return,
@@ -1231,7 +1348,9 @@ mod tests {
         // Navigate away
         menu.select(); // "New Game" -> Episode
         assert_eq!(menu.page(), MenuPage::Episode);
-        // Re-open
+        menu.open();
+        assert_eq!(menu.page(), MenuPage::Episode, "already open");
+        menu.close();
         menu.open();
         assert_eq!(menu.page(), MenuPage::Main);
         assert_eq!(menu.cursor(), 0);
@@ -1500,8 +1619,6 @@ mod tests {
         menu.select(); // -> Episode
         menu.move_down(); // ep 2
         menu.select(); // -> Skill
-        menu.move_down();
-        menu.move_down(); // skill 2 (Hurt me plenty)
         let result = menu.select();
         assert_eq!(
             result,
@@ -1518,12 +1635,12 @@ mod tests {
         menu.open();
         menu.select(); // -> Episode
         menu.select(); // ep 1 -> Skill
-        let result = menu.select(); // skill 0
+        let result = menu.select(); // skill 2, the default
         assert_eq!(
             result,
             Some(MenuResult::StartGame {
                 episode: 1,
-                skill: 0,
+                skill: 2,
             })
         );
     }
@@ -1613,12 +1730,12 @@ mod tests {
         menu.open();
         assert_eq!(menu.selected_episode(), 1);
         menu.select(); // -> Skill
-        let result = menu.select(); // skill 0
+        let result = menu.select(); // skill 2, the default
         assert_eq!(
             result,
             Some(MenuResult::StartGame {
                 episode: 1,
-                skill: 0,
+                skill: 2,
             })
         );
     }
@@ -2027,7 +2144,7 @@ mod tests {
             result,
             Some(MenuResult::StartGame {
                 episode: 4,
-                skill: 0
+                skill: 2
             })
         );
         // Shrinking the list keeps the cursor on a listed item.
@@ -2056,6 +2173,7 @@ mod tests {
         menu.open();
         menu.select(); // -> Episode
         assert_eq!(menu.page(), MenuPage::Episode);
+        menu.move_up(); // back from the locked episode
         menu.select();
         assert_eq!(menu.page(), MenuPage::Skill);
         assert!(!menu.is_doom2());

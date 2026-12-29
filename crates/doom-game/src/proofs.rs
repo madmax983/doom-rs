@@ -1828,6 +1828,50 @@ proof fn lemma_picked_slot_is_stable(q: int, saves: Seq<int>)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Menu letter shortcuts (menu::GameMenu::shortcut, vanilla alphaKey)
+// ---------------------------------------------------------------------------
+
+/// The row `offset` steps below the cursor, wrapping.
+pub open spec fn row_below(cursor: int, offset: int, len: int) -> int {
+    if cursor + offset < len { cursor + offset } else { cursor + offset - len }
+}
+
+/// The row a key jumps to: the first match at `offset` or further below the
+/// cursor, ending with the cursor's own row, which is also the answer when
+/// nothing matches.
+pub open spec fn shortcut_row(keys: Seq<int>, cursor: int, key: int, offset: int) -> int
+    decreases keys.len() - offset,
+{
+    let row = row_below(cursor, offset, keys.len() as int);
+    if offset >= keys.len() || keys[row] == key {
+        row
+    } else {
+        shortcut_row(keys, cursor, key, offset + 1)
+    }
+}
+
+/// A shortcut never leaves the page, and never lands on another key's row
+/// except by staying put.
+proof fn lemma_shortcut_row(keys: Seq<int>, cursor: int, key: int, offset: int)
+    requires
+        0 <= cursor < keys.len(),
+        1 <= offset <= keys.len(),
+    ensures
+        0 <= shortcut_row(keys, cursor, key, offset) < keys.len(),
+        keys[shortcut_row(keys, cursor, key, offset)] == key || shortcut_row(
+            keys,
+            cursor,
+            key,
+            offset,
+        ) == cursor,
+    decreases keys.len() - offset,
+{
+    if offset < keys.len() && keys[row_below(cursor, offset, keys.len() as int)] != key {
+        lemma_shortcut_row(keys, cursor, key, offset + 1);
+    }
+}
+
 /// The first save after F6 picks the slot, whatever is saved later.
 proof fn lemma_first_save_after_f6_picks(q: int, saves: Seq<int>)
     requires

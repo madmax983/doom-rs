@@ -63,6 +63,8 @@ use doom_renderer::SwitchList;
 #[cfg(test)]
 mod menu_message_tests;
 #[cfg(test)]
+mod menu_navigation_tests;
+#[cfg(test)]
 mod menu_saves_tests;
 
 use audio_system::{AudioSystem, music_lump_for_map, sound_request_sfx};
@@ -478,6 +480,12 @@ const fn menu_message_key(input: &TicInput) -> Option<doom_game::menu::MenuKey> 
     None
 }
 
+/// Whether to start on the title screen (`D_DoomMain`): not with a map on
+/// the command line, nor in a netgame, whose menu refuses New Game.
+const fn starts_at_title(args: &Args) -> bool {
+    args.warp.is_none() && args.connect.is_none()
+}
+
 /// The first map of a new game (`G_InitNew`): MAP01 for Doom II, otherwise
 /// the chosen episode's first map.
 const fn new_game_map(doom2: bool, episode: u8) -> doom_game::MapId {
@@ -783,6 +791,10 @@ impl DoomGame {
             self.menu.move_up();
         } else if input.menu_down {
             self.menu.move_down();
+        }
+        // A letter and Enter can share a tic, so the letter goes first.
+        if let Some(ch) = input.console_char {
+            self.menu.shortcut(ch);
         }
         let result = if input.menu_left {
             self.menu.adjust(-1)
@@ -1671,7 +1683,7 @@ impl DoomApp for DoomGame {
     }
 
     fn captures_text(&self) -> bool {
-        self.menu.naming_slot().is_some()
+        self.menu.is_active()
     }
 
     fn tick(&mut self, mut input: TicInput) {
@@ -3367,7 +3379,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         validate_warp_for_mode(requested_warp, game_mode)?;
     }
     let warp_str = args.warp.as_deref().unwrap_or(&default_warp);
-    let show_title = args.warp.is_none();
+    let show_title = starts_at_title(&args);
 
     // Parse the requested level.
     let level = Level::from_wad_stack(&wad_stack, warp_str).with_context(|| {

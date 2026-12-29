@@ -266,8 +266,9 @@ pub trait DoomApp {
         false
     }
 
-    /// Whether the player is typing text (a save name), so host keys such as
-    /// Q for quit must reach the app as letters. Default: never.
+    /// Whether the app takes letter keys itself (menu shortcuts, a save
+    /// name), so host keys such as Q for quit must reach it as letters.
+    /// Default: never.
     fn captures_text(&self) -> bool {
         false
     }
@@ -502,6 +503,17 @@ impl DoomEventLoop {
         self.input.sync_modifiers(snapshot.shift, snapshot.control);
     }
 
+    /// Run the tics due after `elapsed`. Turn-based play waits for a turn
+    /// key, but an open menu runs in real time: none of its keys is one.
+    fn advance<A: DoomApp>(&mut self, app: &mut A, elapsed: Duration) {
+        if self.turn_based_mode && !app.captures_text() {
+            self.tick_turn_based(app);
+        } else {
+            self.tic_accumulator += elapsed;
+            self.drain_ready_tics(app);
+        }
+    }
+
     fn drain_ready_tics<A: DoomApp>(&mut self, app: &mut A) {
         while self.tic_accumulator >= TIC_DURATION {
             self.sync_sampled_modifiers();
@@ -720,12 +732,7 @@ impl DoomEventLoop {
 
             // ── Fixed-step tic simulation ────────────────────────────────────
             let t0 = Instant::now();
-            if self.turn_based_mode {
-                self.tick_turn_based(app);
-            } else {
-                self.tic_accumulator += elapsed;
-                self.drain_ready_tics(app);
-            }
+            self.advance(app, elapsed);
             self.last_tick_us = t0.elapsed().as_micros() as u64;
             if app.wants_quit() {
                 self.is_running = false;
@@ -1166,6 +1173,39 @@ mod tests {
     fn default_active_palette_is_zero() {
         let app = CountingApp { ticks: 0 };
         assert_eq!(app.active_palette(), 0);
+    }
+
+    struct MenuApp {
+        open: bool,
+        letters: Vec<char>,
+    }
+
+    impl DoomApp for MenuApp {
+        fn tick(&mut self, input: TicInput) {
+            self.letters.extend(input.console_char);
+        }
+        fn render(&mut self, _fb: &mut Framebuffer) {}
+        fn captures_text(&self) -> bool {
+            self.open
+        }
+    }
+
+    #[test]
+    fn turn_based_menu_gets_letters_in_real_time() {
+        let mut loop_ = make_test_event_loop();
+        let _guard = MODIFIER_COUNT_LOCK
+            .lock()
+            .expect("value must exist in test");
+        loop_.set_turn_based_mode(true);
+        for (open, expected) in [(false, vec![]), (true, vec!['q'])] {
+            let mut app = MenuApp {
+                open,
+                letters: vec![],
+            };
+            loop_.input.push_console_char('q');
+            loop_.advance(&mut app, TIC_DURATION);
+            assert_eq!(app.letters, expected);
+        }
     }
 
     #[test]
