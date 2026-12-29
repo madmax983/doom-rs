@@ -235,9 +235,8 @@ impl DoomApp for DemoPlaybackApp {
         self.inner.wants_quit()
     }
 
-    fn captures_text(&self) -> bool {
-        self.inner.captures_text()
-    }
+    // `captures_text` stays false: the menu gets no keys here, so Q must exit
+    // even though the title menu is open underneath.
 }
 
 // ---------------------------------------------------------------------------
@@ -476,6 +475,14 @@ mod tests {
             app.inner.gs.tic_num, tic_after_demo,
             "tic_num must not advance after demo is exhausted"
         );
+    }
+
+    #[test]
+    fn q_exits_playback_even_with_the_menu_open_underneath() {
+        let mut game = make_doom_game();
+        game.menu.open();
+        assert!(game.captures_text());
+        assert!(!DemoPlaybackApp::new(game, make_player(1)).captures_text());
     }
 
     #[test]
