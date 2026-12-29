@@ -147,6 +147,14 @@ impl GameMenu {
         MenuResult::SaveGame(slot)
     }
 
+    /// `M_LoadGame`: the Load page, or why there is none.
+    pub(super) fn open_load_page(&mut self) -> MenuResult {
+        if self.netgame {
+            return self.refuse_netgame(crate::strings::LOADNET);
+        }
+        self.go_to(MenuPage::Load)
+    }
+
     /// `M_SaveGame`: the Save page, or why there is none.
     pub(super) fn open_save_page(&mut self) -> Option<MenuResult> {
         if !self.usergame {
@@ -183,6 +191,9 @@ impl GameMenu {
 
     /// `M_QuickLoad`: ask to load the quicksave slot, or say there is none.
     pub(super) fn quick_load(&mut self) -> MenuResult {
+        if self.netgame {
+            return self.refuse_netgame(crate::strings::QLOADNET);
+        }
         let QuickSlot::Slot(slot) = self.quick_slot else {
             self.start_message(crate::tables::deh_string(crate::strings::QSAVESPOT), None);
             return MenuResult::MessageShown;
@@ -272,11 +283,14 @@ impl GameMenu {
             }
             MenuHotkey::Load => {
                 self.open();
-                Some(self.go_to(MenuPage::Load))
+                Some(self.open_load_page())
             }
             MenuHotkey::Volume => {
                 self.open();
-                Some(self.go_to(MenuPage::Sound))
+                let result = self.go_to(MenuPage::Sound);
+                // Unlike the other keys, F4 ignores `lastOn`.
+                self.cursor = 0;
+                Some(result)
             }
             MenuHotkey::Detail => Some(self.toggle_detail()),
             MenuHotkey::QuickSave => self.quick_save(),

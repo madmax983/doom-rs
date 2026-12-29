@@ -214,7 +214,8 @@ pub struct NetGameApp {
 impl NetGameApp {
     /// Create a new network game wrapper around an existing `DoomGame` and
     /// connected `NetClient`.
-    pub(crate) const fn new(inner: DoomGame, client: NetClient) -> Self {
+    pub(crate) const fn new(mut inner: DoomGame, client: NetClient) -> Self {
+        inner.menu.set_netgame(true);
         Self {
             inner,
             client,

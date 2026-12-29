@@ -99,9 +99,7 @@ fn end_game_returns_to_the_title_and_any_key_opens_the_menu() {
     assert!(game.menu.is_active(), "any key opens the title menu");
 
     // No game now: Save Game says so, and End Game is refused.
-    game.menu.move_down();
-    game.menu.move_down();
-    game.menu.move_down(); // Save Game
+    game.tick(key('s')); // Save Game
     game.tick(enter());
     assert_eq!(game.menu.message(), Some(SAVE_DEAD_MESSAGE));
     game.tick(key('z'));
@@ -114,9 +112,7 @@ fn nightmare_needs_a_yes() {
     let mut game = make_doom_game();
     pick_main_item(&mut game, 0); // New Game -> Episode
     game.tick(enter()); // Episode 1 -> Skill
-    for _ in 0..4 {
-        game.menu.move_down();
-    }
+    game.tick(key('n')); // Nightmare!
     game.tick(enter());
     assert_eq!(game.menu.message(), Some(NIGHTMARE_MESSAGE));
     game.tick(key('y'));
