@@ -216,6 +216,7 @@ fn the_menu_works_over_the_intermission() {
 fn menu_sounds_draw_from_the_faces_random_stream() {
     let mut game = make_doom_game();
     let mut fb = doom_renderer::Framebuffer::new();
+    game.tick(TicInput::default());
     game.render(&mut fb);
     let start = game.gs.m_random.index();
     // One byte for the opening sound, one for `ST_Ticker`.

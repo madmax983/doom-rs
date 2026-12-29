@@ -8,7 +8,7 @@
 use doom_map::Level;
 
 use crate::mobj::StateNum;
-use crate::player::{PlayerState, PspriteState, psprite_slots};
+use crate::player::{PlayerState, psprite_slots};
 use crate::state::GameState;
 use crate::states::ids;
 use doom_types::sfx::SfxId;
@@ -583,7 +583,11 @@ fn tick_psprite_slot(gs: &mut GameState, slot: usize, cmd: TicCmd, level: Option
 pub fn setup_psprites(player: &mut PlayerState) {
     player.refire = 0;
     player.extra_light = 0;
-    player.psprites = [PspriteState::default(); doom_types::limits::NUM_PSPRITES];
+    // `P_SetupPsprites` clears only the states: the weapon rises where the
+    // last level's bob left it.
+    for psprite in &mut player.psprites {
+        psprite.state = StateNum::NULL;
+    }
     player.pending_weapon = Some(player.weapon);
     bring_up_weapon(player);
     init_psprite_state(player, psprite_slots::FLASH, StateNum::NULL);

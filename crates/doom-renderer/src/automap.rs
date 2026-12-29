@@ -13,10 +13,6 @@ use crate::wad_font::WadFont;
 
 /// `HU_TITLEX`.
 const HU_TITLEX: i32 = 0;
-/// The screen width `HUlib_drawTextLine` stops at.
-const SCREENWIDTH: i32 = 320;
-/// Advance for a space or a character outside the font.
-const SPACE_ADVANCE: i32 = 4;
 
 /// `AM_Drawer` into `fb`: the map for the console player of `gs` on
 /// `level`, then the marks as `AMMNUM0`-`AMMNUM9` patches. Does nothing
@@ -42,28 +38,11 @@ pub fn draw_automap(
 
 /// `HU_Drawer`'s `w_title`: `title` in the HU font at the bottom left of
 /// the automap (`HU_TITLEX`, `HU_TITLEY` = 167 minus the font height), as
-/// `HUlib_drawTextLine` draws it: upper case, no gap between glyphs, 4
-/// pixels for a space or a character outside the font, and the line cut
-/// where the next glyph would pass the right edge.
+/// `HUlib_drawTextLine` draws it.
 pub fn draw_automap_title(fb: &mut Framebuffer, font: &WadFont, title: &str) {
     let height = font.glyph_patch(b'!').map_or(7, |g| i32::from(g.height));
     let y = 167 - height;
-    let mut x = HU_TITLEX;
-    for c in title.bytes().map(|c| c.to_ascii_uppercase()) {
-        if let Some(glyph) = font.glyph_patch(c).filter(|_| c != b' ') {
-            let w = i32::from(glyph.width);
-            if x + w > SCREENWIDTH {
-                break;
-            }
-            fb.draw_patch_vanilla(x, y, glyph);
-            x += w;
-        } else {
-            x += SPACE_ADVANCE;
-            if x >= SCREENWIDTH {
-                break;
-            }
-        }
-    }
+    font.draw_hud_line(fb, HU_TITLEX, y, title);
 }
 
 #[cfg(test)]

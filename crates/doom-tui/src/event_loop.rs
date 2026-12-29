@@ -252,10 +252,17 @@ pub trait DoomApp {
 
     /// Called once per render frame to write palette-indexed pixels into `fb`.
     ///
-    /// `fb` is reused across frames; clear or overwrite it as needed.
+    /// `fb` still holds the frame drawn last (black at first); a screen melt
+    /// starts from it.
     fn render(&mut self, fb: &mut Framebuffer);
 
-    /// Which of the 14 PLAYPAL entries to display (0 = normal, 1-8 = pain, etc.).
+    /// Whether a screen melt is under way, in which tics advance the melt and
+    /// not the game. Default: never.
+    fn melting(&self) -> bool {
+        false
+    }
+
+    /// Which palette of the [`PaletteLut`] to display (0 = normal).
     fn active_palette(&self) -> usize {
         0
     }

@@ -200,6 +200,8 @@ variable so the CSV oracle is unchanged without them:
 | Variable | Output |
 |----------|--------|
 | `CHOCO_SHOT_DIR=dir` | `dir/shot_NNNNN.raw` (320x200 palette indices) after `R_RenderPlayerView`, every `CHOCO_SHOT_EVERY` tics (default 35) |
+| `CHOCO_SCREENS=1` | with `CHOCO_SHOT_DIR`: the title, tally and finale too, and every step of a melt as `melt_NNNNN_SS.raw` (one tic per step) |
+| `CHOCO_PAL=1` | per level frame, one `pal` line with `st_palette` |
 | `CHOCO_VIS=1` | one `vis` line per drawn vissprite (lump, scale, x range, gz) on stderr |
 | `CHOCO_PSP=1` | weapon and flash psprite state, tics, `extralight`, sx, sy per tic |
 | `CHOCO_SEC=1` | a per-tic checksum of sector heights and lights (`CHOCO_SECDUMP=tic` dumps them) |
@@ -237,6 +239,23 @@ ADR 0022). The face reads `M_Random`, which every
 audible sound also draws from, so one sound too many or too few shifts it
 for the rest of the level: compare the `snd` lines of `CHOCO_FACE` first.
 
+### Screens between levels
+
+`screens_diff.sh` compares everything a demo shows, level frames as above and
+tallies, finales and melts whole, plus the palette of each frame
+(`--capture-dir` also writes `melt_*.raw` and `palettes.csv`):
+
+```
+python3 -I tools/oracle/intermission_map.py test-wads/doom1.wad /tmp/inter
+export ORACLE_BUILD_DIR=/tmp/oracle
+bash tools/oracle/screens_diff.sh /tmp/inter/tally.lmp  E1M1 /tmp/inter/inter.wad /tmp/s1
+bash tools/oracle/screens_diff.sh /tmp/inter/secret.lmp E1M1 /tmp/inter/inter.wad /tmp/s2
+bash tools/oracle/screens_diff.sh /tmp/inter/death.lmp  E1M9 /tmp/inter/inter.wad /tmp/s3
+bash tools/oracle/screens_diff.sh /tmp/inter/finale.lmp E1M8 /tmp/inter/inter.wad /tmp/s4
+```
+
+All of it matches (ADR 0025) but one pixel of `secret.lmp`.
+
 ## Files in this dir (committed)
 
 - `oracle-instrumentation.patch` — the standalone instrumentation diff.
@@ -246,6 +265,8 @@ for the rest of the level: compare the `snd` lines of `CHOCO_FACE` first.
 - `teleport_map.py` — teleporter test map + demo builder (ADR 0016).
 - `mover_map.py` — door, floor and platform test map + demo builder (ADR 0020).
 - `edge_map.py` — movement edge-case test map + demo builder (ADR 0021).
+- `intermission_map.py` — quick-exit test map + demo builder (ADR 0025).
+- `screens_diff.sh`, `cmp_screens.py` — the comparison of every screen.
 - `render_diff.sh`, `cmp_frames.py` — the renderer frame comparison.
 - `diff_csv.py`, `perfield.py` — analysis.
 - `README.md` — this file.

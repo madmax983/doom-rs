@@ -12,7 +12,6 @@ use doom_types::CompatibilityProfile;
 use doom_types::TicCmd;
 
 use crate::DoomGame;
-use crate::net_mode::ticinput_to_ticcmd;
 
 // ---------------------------------------------------------------------------
 // DemoRecordingWrapper
@@ -95,15 +94,22 @@ impl DoomApp for DemoRecordingWrapper {
             CompatibilityProfile::Extended | CompatibilityProfile::VanillaStrict => {
                 // Demo behavior is intentionally shared across profiles for now.
                 // The profile is still threaded here so the seam stays explicit.
-                let cmd = ticinput_to_ticcmd(input);
-                self.recorder.record_tic(&cmd);
                 self.inner.tick(input);
+                // Record what the game ran with: nothing during a melt, and
+                // not the keys the menu used.
+                if let Some(cmd) = &self.inner.last_cmd {
+                    self.recorder.record_tic(cmd);
+                }
             }
         }
     }
 
     fn render(&mut self, fb: &mut Framebuffer) {
         self.inner.render(fb);
+    }
+
+    fn melting(&self) -> bool {
+        self.inner.melting()
     }
 
     fn active_palette(&self) -> usize {
@@ -170,6 +176,10 @@ impl DemoPlaybackApp {
     pub(crate) const fn inner(&self) -> &DoomGame {
         &self.inner
     }
+    #[cfg(test)]
+    pub(crate) const fn inner_mut(&mut self) -> &mut DoomGame {
+        &mut self.inner
+    }
     /// Create a new playback app backed by `inner` and `player`.
     #[allow(dead_code)]
     pub(crate) const fn new(inner: DoomGame, player: DemoPlayer) -> Self {
@@ -195,12 +205,11 @@ impl DemoPlaybackApp {
         self.compat
     }
 
-    /// Feed a single [`TicCmd`] directly to the inner game state, bypassing the
-    /// higher-level `DoomGame::tick` path (which would consume a live `TicInput`
-    /// and process cheats/saves).
+    /// Run one game tic with a [`TicCmd`] of the demo, past the live keys
+    /// (menu, cheats, saves). Every tic takes one, also in the intermission
+    /// (`G_ReadDemoTiccmd`).
     fn tick_cmd(&mut self, cmd: TicCmd) {
-        self.inner.gs.tick(cmd, Some(&mut self.inner.level));
-        self.inner.ensure_player_psprites_initialized();
+        self.inner.game_tic(cmd, false);
     }
 
     /// Returns `true` if the demo has been completely replayed.
@@ -215,6 +224,9 @@ impl DoomApp for DemoPlaybackApp {
             CompatibilityProfile::Extended | CompatibilityProfile::VanillaStrict => {
                 // Demo behavior is intentionally shared across profiles for now.
                 // The profile is still threaded here so the seam stays explicit.
+                if self.inner.screens.tick_melt() {
+                    return;
+                }
                 if let Some(cmd) = self.player.next_tic() {
                     self.tick_cmd(cmd);
                 }
@@ -225,6 +237,10 @@ impl DoomApp for DemoPlaybackApp {
 
     fn render(&mut self, fb: &mut Framebuffer) {
         self.inner.render(fb);
+    }
+
+    fn melting(&self) -> bool {
+        self.inner.melting()
     }
 
     fn active_palette(&self) -> usize {
@@ -334,7 +350,6 @@ mod tests {
             None,
             None,
             false,
-            None,
             None,
             std::collections::HashMap::new(),
         )

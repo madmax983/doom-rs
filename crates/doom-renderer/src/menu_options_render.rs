@@ -191,6 +191,7 @@ mod tests {
         let mut fb = Framebuffer::new();
         let mut menu = menu_on(0);
         menu.set_options(OptionSettings {
+            gamma: 0,
             show_messages: false,
             low_detail: true,
             screenblocks: 5,

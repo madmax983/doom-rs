@@ -7,7 +7,7 @@
 //! next map for both Doom 1 (`ExMy`) and Doom 2 (`MAPxx`) progression.
 
 use crate::finale::{Finale, FinaleAudio, FinaleMission, commercial_finale_after};
-use crate::intermission::{self, IntermissionStats};
+use crate::intermission::{self, Intermission};
 use crate::prelude::*;
 use crate::state::{ExitRequest, GameState};
 
@@ -237,12 +237,14 @@ pub enum GamePhase {
     Playing,
     /// Intermission tally screen between levels.
     Intermission {
-        /// End-of-level statistics.
-        stats: IntermissionStats,
+        /// The tally state machine (`wi_stuff.c`).
+        tally: Box<Intermission>,
         /// The map the player will advance to next.
         next_map: MapId,
         /// A Doom II text screen comes before `next_map` (`G_WorldDone`).
         finale_after: bool,
+        /// The level was left by its secret exit (`secretexit`).
+        secret_exit: bool,
     },
     /// End-of-episode text, art screen or cast call (`f_finale.c`).
     Finale {
@@ -258,13 +260,12 @@ pub enum GamePhase {
 // GamePhaseController
 // ---------------------------------------------------------------------------
 
-/// Tic threshold before intermission auto-advances (about 10 seconds).
-const INTERMISSION_AUTO_ADVANCE_TICS: u32 = 350;
-
 /// Drives the top-level game phase state machine.
 ///
-/// Each game tic, the caller invokes `tick()` which inspects `GameState`
-/// for exit requests and manages phase transitions.
+/// The caller invokes `tick()` at the start of each game tic, as `G_Ticker`
+/// looks at `gameaction` first: an exit taken in one tic changes the screen
+/// in the next. A map to load ([`Self::should_load_map`]) is likewise for the
+/// start of the next tic; until then the old screen stays up.
 #[derive(Debug, Clone)]
 pub struct GamePhaseController {
     /// Current game phase.
@@ -273,15 +274,17 @@ pub struct GamePhaseController {
     current_map: MapId,
     /// Tic counter for the current phase (reset on phase transitions).
     phase_tic: u32,
-    /// Set by `request_skip()` — the player wants to skip the intermission.
-    skip_requested: bool,
-    /// A player button is down this tic (`cmd.buttons`), read by the finale.
-    finale_buttons: bool,
+    /// The player's buttons this tic (`cmd.buttons`), read by the
+    /// intermission and the finale.
+    buttons: u8,
     /// Which game's finale texts to show.
     mission: FinaleMission,
     /// When a new map needs to be loaded, this is set to `Some(map_id)`.
     /// The caller reads it via `should_load_map()` and clears it via `clear_load_request()`.
     pending_load: Option<MapId>,
+    /// An intermission has been left since the program started, so vanilla's
+    /// "you are here" static is on.
+    pointer_left_on: bool,
 }
 
 impl GamePhaseController {
@@ -292,10 +295,10 @@ impl GamePhaseController {
             phase: GamePhase::Playing,
             current_map: start_map,
             phase_tic: 0,
-            skip_requested: false,
-            finale_buttons: false,
+            buttons: 0,
             mission: FinaleMission::Doom,
             pending_load: None,
+            pointer_left_on: false,
         }
     }
 
@@ -306,11 +309,21 @@ impl GamePhaseController {
             phase: GamePhase::TitleScreen,
             current_map: MapId::new(1, 1),
             phase_tic: 0,
-            skip_requested: false,
-            finale_buttons: false,
+            buttons: 0,
             mission: FinaleMission::Doom,
             pending_load: None,
+            pointer_left_on: false,
         }
+    }
+
+    /// Go back to the title screen (`D_StartTitle`). What outlives a game, the
+    /// IWAD's mission among it, stays.
+    pub fn return_to_title(&mut self) {
+        *self = Self {
+            mission: self.mission,
+            pointer_left_on: self.pointer_left_on,
+            ..Self::new_at_title()
+        };
     }
 
     /// Set which game's finale texts to show for Doom II maps: Doom II, TNT
@@ -366,13 +379,12 @@ impl GamePhaseController {
 
     /// The main driver: advance the phase state machine by one tic.
     ///
-    /// In `Playing`: checks `game_state.exit_request` and transitions to
-    /// `Intermission` (or `Finale` after Doom 1's `ExM8`) when an exit is
-    /// triggered.
+    /// In `Playing`: checks `game_state.exit_request`. An exit starts the
+    /// `Intermission` (or `Finale` after Doom 1's `ExM8`), which then runs its
+    /// first tic at once.
     ///
-    /// In `Intermission`: increments `phase_tic`. After a threshold or
-    /// player skip, transitions to `Playing` (setting `pending_load`), or to
-    /// a Doom II text screen.
+    /// In `Intermission`: runs `WI_Ticker`, which ends by asking for the next
+    /// map or starting a Doom II text screen.
     ///
     /// In `Finale`: runs `F_Ticker`. A Doom II text screen moves on to the
     /// next map when a button is down.
@@ -380,20 +392,23 @@ impl GamePhaseController {
     /// In `TitleScreen`: waits for external input (via `advance_to_playing`).
     pub fn tick(&mut self, game_state: &mut GameState) {
         self.phase_tic += 1;
+        let buttons = core::mem::take(&mut self.buttons);
 
-        match &self.phase {
-            GamePhase::Playing => {
-                self.tick_playing(game_state);
+        if matches!(self.phase, GamePhase::Playing) {
+            self.tick_playing(game_state);
+        }
+        match &mut self.phase {
+            GamePhase::Intermission { tally, .. } => {
+                if tally.ticker(buttons, game_state) {
+                    self.leave_intermission(game_state);
+                }
             }
-            GamePhase::Intermission { .. } => {
-                self.tick_intermission();
+            GamePhase::Finale { finale, next_map } => {
+                if finale.ticker(buttons != 0) {
+                    self.pending_load = *next_map;
+                }
             }
-            GamePhase::Finale { .. } => {
-                self.tick_finale();
-            }
-            GamePhase::TitleScreen => {
-                // Title screen just waits; advance_to_playing() transitions out.
-            }
+            GamePhase::TitleScreen | GamePhase::Playing => {}
         }
     }
 
@@ -407,7 +422,6 @@ impl GamePhaseController {
             next_map,
         };
         self.phase_tic = 0;
-        self.skip_requested = false;
     }
 
     /// Handle the `Playing` phase: check for exit requests.
@@ -417,6 +431,7 @@ impl GamePhaseController {
         };
         let secret_exit = exit_req == ExitRequest::Secret;
         let map = self.current_map;
+        game_state.finish_level();
 
         // G_DoCompleted: Doom 1's ExM8 skips the tally (`ga_victory`).
         if !map.is_doom2() && map.map == 8 {
@@ -424,85 +439,65 @@ impl GamePhaseController {
             return;
         }
 
-        let stats = game_state.compute_intermission_stats();
+        if !map.is_doom2() && map.map == 9 {
+            game_state.player.did_secret = true;
+        }
         let finale_after = map.is_doom2() && commercial_finale_after(map.map, secret_exit);
-        match map.next_map(secret_exit) {
-            Some(next) => {
-                self.phase = GamePhase::Intermission {
-                    stats,
-                    next_map: next,
-                    finale_after,
-                };
-            }
+        let next_map = match map.next_map(secret_exit) {
+            Some(next) => next,
             // MAP30: the tally, then the closing text and the cast call.
-            None if finale_after => {
-                self.phase = GamePhase::Intermission {
-                    stats,
-                    next_map: map,
-                    finale_after,
-                };
-            }
+            None if finale_after => map,
             // No way on (an unknown map format): end like an episode.
             None => {
                 self.start_finale(None);
                 return;
             }
-        }
+        };
+        let mut tally = Intermission::new(
+            game_state.compute_intermission_stats(),
+            map,
+            next_map,
+            game_state.player.did_secret,
+            game_state,
+        );
+        tally.set_pointer(self.pointer_left_on);
+        self.phase = GamePhase::Intermission {
+            tally: Box::new(tally),
+            next_map,
+            finale_after,
+            secret_exit,
+        };
         self.phase_tic = 0;
-        self.skip_requested = false;
     }
 
-    /// Leave the intermission (`G_WorldDone`): load the next map, or show a
-    /// Doom II text screen first.
-    fn leave_intermission(&mut self) {
+    /// Leave the intermission (`G_WorldDone`): ask for the next map, or show
+    /// a Doom II text screen first.
+    fn leave_intermission(&mut self, game_state: &mut GameState) {
         let GamePhase::Intermission {
             next_map,
             finale_after,
+            secret_exit,
             ..
         } = self.phase
         else {
             return;
         };
+        self.pointer_left_on = true;
+        if secret_exit {
+            game_state.player.did_secret = true;
+        }
         if finale_after {
             let next = (next_map != self.current_map).then_some(next_map);
             self.start_finale(next);
             return;
         }
-        self.load_next(next_map);
+        self.pending_load = Some(next_map);
     }
 
-    /// Switch to `Playing` on `map` and ask the caller to load it.
-    fn load_next(&mut self, map: MapId) {
-        self.current_map = map;
-        self.pending_load = Some(map);
-        self.phase = GamePhase::Playing;
-        self.phase_tic = 0;
-        self.skip_requested = false;
-    }
-
-    /// Handle the `Intermission` phase: auto-advance or skip.
-    fn tick_intermission(&mut self) {
-        if self.skip_requested || self.phase_tic >= INTERMISSION_AUTO_ADVANCE_TICS {
-            self.leave_intermission();
-        }
-    }
-
-    /// Handle the `Finale` phase: `F_Ticker`, then `G_DoWorldDone`.
-    fn tick_finale(&mut self) {
-        let buttons = core::mem::take(&mut self.finale_buttons);
-        let (world_done, next_map) = match &mut self.phase {
-            GamePhase::Finale { finale, next_map } => (finale.ticker(buttons), *next_map),
-            _ => return,
-        };
-        if world_done && let Some(next) = next_map {
-            self.load_next(next);
-        }
-    }
-
-    /// Tell the finale whether a player button is down this tic. Call before
-    /// `tick`; the flag is cleared by the tick.
-    pub const fn set_finale_buttons(&mut self, down: bool) {
-        self.finale_buttons = down;
+    /// Give the intermission or finale the player's buttons for this tic.
+    /// Call before `tick`, which clears them.
+    pub const fn set_buttons(&mut self, buttons: u8) {
+        self.buttons = buttons;
     }
 
     /// Pass a key press to the finale (`F_Responder`). Returns `true` when the
@@ -522,26 +517,11 @@ impl GamePhaseController {
         }
     }
 
-    /// Transition from `Intermission` or `TitleScreen` to `Playing`.
-    ///
-    /// When called from `TitleScreen`, sets `pending_load` to `current_map`
-    /// so the caller knows to load that map. From `Intermission` this is
-    /// `G_WorldDone`, which may show a Doom II text screen first.
+    /// Leave the title screen for `current_map`. Does nothing elsewhere.
     pub fn advance_to_playing(&mut self) {
-        match &self.phase {
-            GamePhase::TitleScreen => {
-                self.load_next(self.current_map);
-            }
-            GamePhase::Intermission { .. } => self.leave_intermission(),
-            _ => {
-                // Already playing or in finale — no-op.
-            }
+        if matches!(self.phase, GamePhase::TitleScreen) {
+            self.start_new_game(self.current_map);
         }
-    }
-
-    /// Signal that the player pressed Use/Fire during the intermission.
-    pub const fn request_skip(&mut self) {
-        self.skip_requested = true;
     }
 
     /// Returns `Some(map_id)` when a new map needs to be loaded.
@@ -552,16 +532,23 @@ impl GamePhaseController {
         self.pending_load
     }
 
-    /// Clear the pending load request after the map has been loaded.
-    pub const fn clear_load_request(&mut self) {
-        self.pending_load = None;
+    /// The pending map has been loaded (or could not be): play it.
+    pub fn clear_load_request(&mut self) {
+        if let Some(map) = self.pending_load.take() {
+            self.current_map = map;
+            self.phase = GamePhase::Playing;
+            self.phase_tic = 0;
+        }
     }
 
     /// Start a new game on the given map.
     ///
     /// Resets the controller to `Playing` phase on the given map.
     pub fn start_new_game(&mut self, map: MapId) {
-        self.load_next(map);
+        self.current_map = map;
+        self.pending_load = Some(map);
+        self.phase = GamePhase::Playing;
+        self.phase_tic = 0;
     }
 }
 
@@ -572,10 +559,52 @@ impl GamePhaseController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::intermission::IntermissionStage;
     use crate::mobj::Mobj;
     use crate::player::PlayerState;
+    use doom_types::bt::BT_USE;
     use doom_types::mobj_kind::MobjKind;
     use doom_types::{Bam, Fixed16_16};
+
+    #[test]
+    fn the_title_keeps_the_mission_and_the_pointer() {
+        let mut controller = GamePhaseController::new(MapId::new(1, 3));
+        controller.set_mission(FinaleMission::Tnt);
+        controller.pointer_left_on = true;
+        controller.return_to_title();
+        assert!(matches!(controller.phase(), GamePhase::TitleScreen));
+        assert_eq!(controller.mission(), FinaleMission::Tnt);
+        assert!(controller.pointer_left_on);
+    }
+
+    #[test]
+    fn only_a_later_map_screen_starts_with_the_pointer_on() {
+        let mut controller = GamePhaseController::new(MapId::new(1, 1));
+        let mut gs = GameState::new("E1M1");
+        for first in [true, false] {
+            gs.exit_request = Some(ExitRequest::Normal);
+            let mut shown = None;
+            for i in 0..200 {
+                controller.set_buttons(if i % 2 == 1 { BT_USE } else { 0 });
+                controller.tick(&mut gs);
+                if let GamePhase::Intermission { tally, .. } = controller.phase()
+                    && tally.stage() == IntermissionStage::NextLocation
+                {
+                    shown = Some(tally.pointer_on());
+                    break;
+                }
+            }
+            assert_eq!(shown, Some(!first));
+            for i in 0..200 {
+                controller.set_buttons(if i % 2 == 1 { BT_USE } else { 0 });
+                controller.tick(&mut gs);
+                if controller.should_load_map().is_some() {
+                    controller.clear_load_request();
+                    break;
+                }
+            }
+        }
+    }
 
     // =======================================================================
     // MapId tests
@@ -930,6 +959,82 @@ mod tests {
         }
     }
 
+    /// Press use through the tally until it is over.
+    fn leave_tally(ctrl: &mut GamePhaseController, gs: &mut GameState) {
+        for tic in 0..100 {
+            if !matches!(ctrl.phase(), GamePhase::Intermission { .. })
+                || ctrl.should_load_map().is_some()
+            {
+                return;
+            }
+            ctrl.set_buttons(if tic % 2 == 0 { BT_USE } else { 0 });
+            ctrl.tick(gs);
+        }
+        panic!("still in the intermission");
+    }
+
+    #[test]
+    fn the_tally_waits_for_a_button_and_stays_up_until_the_load() {
+        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
+        let mut gs = make_test_game_state("E1M1");
+        gs.exit_request = Some(ExitRequest::Normal);
+        for _ in 0..5_000 {
+            ctrl.tick(&mut gs);
+        }
+        assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
+        assert_eq!(ctrl.should_load_map(), None);
+
+        leave_tally(&mut ctrl, &mut gs);
+        assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
+        assert_eq!(ctrl.should_load_map(), Some(MapId::new(1, 2)));
+        ctrl.clear_load_request();
+        assert!(ctrl.should_load_map().is_none());
+        assert!(matches!(ctrl.phase(), GamePhase::Playing));
+        assert_eq!(ctrl.current_map(), MapId::new(1, 2));
+    }
+
+    #[test]
+    fn leaving_a_level_takes_powers_keys_and_tints_away() {
+        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
+        let mut gs = make_test_game_state("E1M1");
+        let player = gs.player.handle;
+        gs.player.powers = [100; crate::player::NUM_POWERS];
+        gs.player.keys = 0x3f;
+        gs.player.damage_count = 40;
+        gs.player.bonus_count = 6;
+        gs.player.extra_light = 2;
+        if let Some(mo) = gs.mobjslab.get_mut(player) {
+            mo.flags |= crate::mobj::flags::MF_SHADOW;
+        }
+        gs.exit_request = Some(ExitRequest::Normal);
+        ctrl.tick(&mut gs);
+        let p = &gs.player;
+        assert_eq!((p.powers, p.keys), ([0; crate::player::NUM_POWERS], 0));
+        assert_eq!((p.damage_count, p.bonus_count, p.extra_light), (0, 0, 0));
+        let mo = gs.mobjslab.get(player).expect("player");
+        assert_eq!(mo.flags & crate::mobj::flags::MF_SHADOW, 0);
+    }
+
+    #[test]
+    fn a_finished_secret_level_is_remembered() {
+        // E1M9 marks itself; the exit into it only counts once left.
+        for (map, exit, during) in [
+            (MapId::new(1, 9), ExitRequest::Normal, true),
+            (MapId::new(1, 3), ExitRequest::Secret, false),
+        ] {
+            let mut ctrl = GamePhaseController::new(map);
+            let mut gs = make_test_game_state(&map.map_name());
+            gs.exit_request = Some(exit);
+            ctrl.tick(&mut gs);
+            match ctrl.phase() {
+                GamePhase::Intermission { tally, .. } => assert_eq!(tally.did_secret(), during),
+                other => panic!("expected Intermission, got {other:?}"),
+            }
+            leave_tally(&mut ctrl, &mut gs);
+            assert!(gs.player.did_secret);
+        }
+    }
+
     #[test]
     fn intermission_stats_are_captured() {
         let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
@@ -942,10 +1047,19 @@ mod tests {
         ctrl.tick(&mut gs);
 
         match ctrl.phase() {
-            GamePhase::Intermission { stats, .. } => {
-                assert_eq!(stats.kills, 10);
-                assert_eq!(stats.total_kills, 20);
-                assert_eq!(stats.time_tics, 350);
+            GamePhase::Intermission { tally, .. } => {
+                assert_eq!(tally.stage(), IntermissionStage::Tally);
+                assert_eq!(tally.left(), MapId::new(1, 1));
+                assert_eq!(tally.next(), MapId::new(1, 2));
+            }
+            _ => panic!("expected Intermission"),
+        }
+        ctrl.set_buttons(BT_USE);
+        ctrl.tick(&mut gs);
+        match ctrl.phase() {
+            GamePhase::Intermission { tally, .. } => {
+                assert_eq!(tally.percentages()[0], Some(50));
+                assert_eq!(tally.time(), Some(10));
             }
             _ => panic!("expected Intermission"),
         }
@@ -962,50 +1076,6 @@ mod tests {
 
         ctrl.tick(&mut gs); // phase_tic = 1
         assert!(ctrl.phase_tic() > tic_after_transition);
-    }
-
-    #[test]
-    fn skip_during_intermission_advances_to_playing() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
-        let mut gs = make_test_game_state("E1M1");
-        gs.exit_request = Some(ExitRequest::Normal);
-
-        ctrl.tick(&mut gs); // -> Intermission
-        assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
-
-        ctrl.request_skip();
-        ctrl.tick(&mut gs); // should advance to Playing
-
-        assert!(matches!(ctrl.phase(), GamePhase::Playing));
-        assert_eq!(ctrl.current_map(), MapId::new(1, 2));
-    }
-
-    #[test]
-    fn should_load_map_after_intermission_skip() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
-        let mut gs = make_test_game_state("E1M1");
-        gs.exit_request = Some(ExitRequest::Normal);
-
-        ctrl.tick(&mut gs); // -> Intermission
-        ctrl.request_skip();
-        ctrl.tick(&mut gs); // -> Playing
-
-        assert_eq!(ctrl.should_load_map(), Some(MapId::new(1, 2)));
-    }
-
-    #[test]
-    fn clear_load_request() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
-        let mut gs = make_test_game_state("E1M1");
-        gs.exit_request = Some(ExitRequest::Normal);
-
-        ctrl.tick(&mut gs);
-        ctrl.request_skip();
-        ctrl.tick(&mut gs);
-
-        assert!(ctrl.should_load_map().is_some());
-        ctrl.clear_load_request();
-        assert!(ctrl.should_load_map().is_none());
     }
 
     #[test]
@@ -1026,9 +1096,8 @@ mod tests {
         gs.exit_request = Some(ExitRequest::Normal);
 
         ctrl.tick(&mut gs); // -> Finale
-        ctrl.request_skip();
         for _ in 0..10_000 {
-            ctrl.set_finale_buttons(true);
+            ctrl.set_buttons(BT_USE);
             ctrl.tick(&mut gs);
         }
 
@@ -1080,25 +1149,6 @@ mod tests {
     }
 
     #[test]
-    fn intermission_auto_advances_after_threshold() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
-        let mut gs = make_test_game_state("E1M1");
-        gs.exit_request = Some(ExitRequest::Normal);
-
-        ctrl.tick(&mut gs); // -> Intermission, phase_tic = 0
-
-        // Tick until auto-advance threshold
-        for _ in 0..INTERMISSION_AUTO_ADVANCE_TICS {
-            ctrl.tick(&mut gs);
-        }
-
-        assert!(
-            matches!(ctrl.phase(), GamePhase::Playing),
-            "should auto-advance to Playing after threshold"
-        );
-    }
-
-    #[test]
     fn finale_starts_with_the_episode_text_and_music() {
         let mut ctrl = GamePhaseController::new(MapId::new(2, 8));
         let mut gs = make_test_game_state("E2M8");
@@ -1127,8 +1177,7 @@ mod tests {
         gs.exit_request = Some(exit);
         ctrl.tick(&mut gs); // -> Intermission
         assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
-        ctrl.request_skip();
-        ctrl.tick(&mut gs);
+        leave_tally(&mut ctrl, &mut gs);
         ctrl
     }
 
@@ -1146,17 +1195,19 @@ mod tests {
         assert_eq!(ctrl.should_load_map(), None);
         // Buttons are ignored for the first 50 tics.
         for _ in 0..=crate::finale::COMMERCIAL_SKIP_DELAY {
-            ctrl.set_finale_buttons(true);
+            ctrl.set_buttons(BT_USE);
             ctrl.tick(&mut gs);
         }
         assert!(ctrl.finale().is_some());
         // No button: no change.
         ctrl.tick(&mut gs);
         assert!(ctrl.finale().is_some());
-        ctrl.set_finale_buttons(true);
+        ctrl.set_buttons(BT_USE);
         ctrl.tick(&mut gs);
-        assert!(matches!(ctrl.phase(), GamePhase::Playing));
+        assert!(ctrl.finale().is_some(), "up until the map is loaded");
         assert_eq!(ctrl.should_load_map(), Some(MapId::doom2(7)));
+        ctrl.clear_load_request();
+        assert!(matches!(ctrl.phase(), GamePhase::Playing));
         assert_eq!(ctrl.current_map(), MapId::doom2(7));
     }
 
@@ -1177,8 +1228,7 @@ mod tests {
         ));
         // Normal exits from MAP15 and MAP31 skip the text.
         let ctrl = leave_doom2_map(15, ExitRequest::Normal);
-        assert!(matches!(ctrl.phase(), GamePhase::Playing));
-        assert_eq!(ctrl.current_map(), MapId::doom2(16));
+        assert_eq!(ctrl.should_load_map(), Some(MapId::doom2(16)));
     }
 
     #[test]
@@ -1188,7 +1238,7 @@ mod tests {
         let mut gs = make_test_game_state("MAP11");
         gs.exit_request = Some(ExitRequest::Normal);
         ctrl.tick(&mut gs);
-        ctrl.advance_to_playing();
+        leave_tally(&mut ctrl, &mut gs);
         let finale = ctrl.finale().expect("finale");
         assert_eq!(finale.mission(), FinaleMission::Plutonia);
         assert_eq!(finale.text(), crate::finale::text::P2TEXT);
@@ -1205,7 +1255,7 @@ mod tests {
         for _ in 0..=crate::finale::COMMERCIAL_SKIP_DELAY {
             ctrl.tick(&mut gs);
         }
-        ctrl.set_finale_buttons(true);
+        ctrl.set_buttons(BT_USE);
         ctrl.tick(&mut gs);
         let finale = ctrl.finale().expect("cast");
         assert_eq!(finale.stage(), crate::finale::FinaleStage::Cast);
@@ -1336,34 +1386,18 @@ mod tests {
         gs.exit_request = Some(ExitRequest::Normal);
         ctrl.tick(&mut gs);
         assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
-        ctrl.request_skip();
-        ctrl.tick(&mut gs);
+        leave_tally(&mut ctrl, &mut gs);
+        assert_eq!(ctrl.should_load_map(), Some(MapId::new(1, 2)));
+        ctrl.clear_load_request();
         assert!(matches!(ctrl.phase(), GamePhase::Playing));
         assert_eq!(ctrl.current_map(), MapId::new(1, 2));
-        ctrl.clear_load_request();
 
         // Exit E1M2
         gs.exit_request = Some(ExitRequest::Normal);
         ctrl.tick(&mut gs);
         assert!(matches!(ctrl.phase(), GamePhase::Intermission { .. }));
-        ctrl.request_skip();
-        ctrl.tick(&mut gs);
-        assert!(matches!(ctrl.phase(), GamePhase::Playing));
-        assert_eq!(ctrl.current_map(), MapId::new(1, 3));
-    }
-
-    #[test]
-    fn advance_to_playing_from_intermission() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
-        let mut gs = make_test_game_state("E1M1");
-        gs.exit_request = Some(ExitRequest::Normal);
-        ctrl.tick(&mut gs); // -> Intermission
-
-        ctrl.advance_to_playing();
-
-        assert!(matches!(ctrl.phase(), GamePhase::Playing));
-        assert_eq!(ctrl.current_map(), MapId::new(1, 2));
-        assert_eq!(ctrl.should_load_map(), Some(MapId::new(1, 2)));
+        leave_tally(&mut ctrl, &mut gs);
+        assert_eq!(ctrl.should_load_map(), Some(MapId::new(1, 3)));
     }
 
     #[test]
@@ -1408,19 +1442,6 @@ mod tests {
         assert_eq!(MapId::from_name("E1M1"), Some(MapId::new(1, 1)));
         assert_eq!(MapId::from_name("MAP01"), Some(MapId::doom2(1)));
         assert_eq!(MapId::from_name("map09"), Some(MapId::doom2(9)));
-    }
-
-    #[test]
-    fn tick_intermission_fallback() {
-        let mut ctrl = GamePhaseController::new(MapId::new(1, 1));
-
-        // Force state into Playing while skip is requested.
-        // This triggers the first branch of tick_intermission but fails the match, using the fallback.
-        ctrl.phase = GamePhase::Playing;
-        ctrl.skip_requested = true;
-        ctrl.tick_intermission();
-
-        assert_eq!(ctrl.current_map, MapId::new(1, 1)); // It should fallback to current_map
     }
 }
 

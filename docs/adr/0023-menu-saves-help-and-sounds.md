@@ -74,6 +74,7 @@ flowchart LR
 
 - The menu does not remember the cursor per page (`lastOn`), so the skill page
   starts on the first skill, not Hurt Me Plenty. Letter shortcuts
-  (`alphaKey`), F11 gamma and the netgame messages are missing too.
+  (`alphaKey`) and the netgame messages are missing too. (F11 gamma came with
+  ADR 0025.)
 - TNT and Plutonia use Doom II's help page, where Backspace returns to the
   main menu; `exe_final` has no way back from it.

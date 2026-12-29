@@ -160,7 +160,9 @@ fn messages_off_hides_hud_messages_but_shows_the_toggle_note() {
         game.hud_messages.active_messages()[0].text(),
         "Messages OFF"
     );
-    for _ in 0..110 {
+    // `HU_MSGTIMEOUT`: 4 seconds.
+    for _ in 0..4 * 35 {
+        assert!(game.hud_messages_visible());
         game.tick_hud_messages();
     }
     assert!(!game.hud_messages_visible());

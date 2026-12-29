@@ -55,6 +55,9 @@
 //!   `PIT_CheckThing` side effect (a pickup, a missile's or a lost soul's
 //!   hit) can run twice for one thing; whether the walk finds a blocking
 //!   solid thing depends only on which things it visits, not their order.
+//! - `screen_palette::step` keeps the damage and pickup tints inside their
+//!   own runs of `PLAYPAL`, and doom-renderer's `wipe` starts every melt
+//!   column 0 to 15 tics late, never reads past the screen and always ends.
 //! - `movement::p_slide_move_vanilla` after a teleport fired by one of its
 //!   tries: the zeroed momentum makes the rest of the slide (`P_HitSlideLine`
 //!   included) a zero move, so the actor stays on the destination.
@@ -2097,6 +2100,98 @@ proof fn lemma_melt_draws(index: int)
     ensures
         (index + 320) % 256 == (index + 64) % 256,
 {
+}
+
+/// `screen_palette::step`: `(count + 7) >> 3`, held below `palettes`.
+pub open spec fn palette_step(count: int, palettes: int) -> int {
+    let step = (count + 7) / 8;
+    if step < palettes { step } else { palettes - 1 }
+}
+
+/// A damage tint is one of the 8 red palettes (1 to 8) and a pickup tint one
+/// of the 4 gold ones (9 to 12). Neither runs into the next color's palettes,
+/// and any count but 0 shows.
+proof fn lemma_palette_step(count: int)
+    requires
+        0 < count,
+    ensures
+        2 <= 1 + palette_step(count, 8) <= 8,
+        10 <= 9 + palette_step(count, 4) <= 12,
+{
+}
+
+/// A fading tint only ever gets paler.
+proof fn lemma_palette_step_monotone(a: int, b: int, palettes: int)
+    requires
+        0 <= a <= b,
+        0 < palettes,
+    ensures
+        palette_step(a, palettes) <= palette_step(b, palettes),
+{
+}
+
+/// `wipe::next_offset`: a melt column's start, from its neighbor's and a
+/// random byte.
+pub open spec fn melt_offset(neighbor: int, random: int) -> int {
+    let r = neighbor + random % 3 - 1;
+    if r > 0 { 0 } else if r < -15 { -15 } else { r }
+}
+
+/// Every column starts 0 to 15 tics late and within a tic of its neighbor.
+proof fn lemma_melt_offset(neighbor: int, random: int)
+    requires
+        -15 <= neighbor <= 0,
+        0 <= random < 256,
+    ensures
+        -15 <= melt_offset(neighbor, random) <= 0,
+        -1 <= melt_offset(neighbor, random) - neighbor <= 1,
+{
+}
+
+/// `wipe::slide`: one tic of one column of a 200-row screen.
+pub open spec fn melt_slide(y: int) -> int {
+    if y < 0 {
+        y + 1
+    } else {
+        let to = y + if y < 16 { y + 1 } else { 8 };
+        if to < 200 { to } else { 200 }
+    }
+}
+
+pub open spec fn melt_after(y: int, tics: nat) -> int
+    decreases tics,
+{
+    if tics == 0 { y } else { melt_after(if y < 200 { melt_slide(y) } else { y }, (tics - 1) as nat) }
+}
+
+/// A column that has not arrived moves down every tic and stays on the
+/// screen, so `render` reads no row past the end.
+proof fn lemma_melt_slide(y: int)
+    requires
+        -15 <= y < 200,
+    ensures
+        y < melt_slide(y) <= 200,
+{
+}
+
+/// The melt ends: at most 215 tics after it started every column is down.
+/// (In fact 42 are enough; the tests count them.)
+proof fn lemma_melt_ends(y: int, tics: nat)
+    requires
+        -15 <= y <= 200,
+        tics >= 200 - y,
+    ensures
+        melt_after(y, tics) == 200,
+    decreases tics,
+{
+    if tics > 0 {
+        if y < 200 {
+            lemma_melt_slide(y);
+            lemma_melt_ends(melt_slide(y), (tics - 1) as nat);
+        } else {
+            lemma_melt_ends(y, (tics - 1) as nat);
+        }
+    }
 }
 
 } // verus!

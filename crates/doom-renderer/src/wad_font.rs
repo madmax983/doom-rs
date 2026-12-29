@@ -20,6 +20,9 @@ pub const SPACE_WIDTH: i32 = 4;
 /// Extra pixels between consecutive glyphs.
 pub const GLYPH_GAP: i32 = 1;
 
+/// Where a HUD line is cut.
+const SCREEN_WIDTH: i32 = doom_types::limits::FB_WIDTH as i32;
+
 /// Parsed WAD font: STCFN033–STCFN095 glyphs.
 pub struct WadFont {
     /// Glyphs for ASCII 33–95. Index 0 = '!', index 62 = '_'.
@@ -101,6 +104,28 @@ impl WadFont {
         let w = self.string_width(text);
         let x = (320 - w) / 2;
         self.draw_string(fb, x, y, text);
+    }
+
+    /// Draw one HUD line, the message or the automap's title, as
+    /// `HUlib_drawTextLine` does: upper case, no gap between glyphs, 4 pixels
+    /// for a space or a character outside the font, and the line cut where
+    /// the next glyph would pass the right edge.
+    pub fn draw_hud_line(&self, fb: &mut Framebuffer, mut x: i32, y: i32, text: &str) {
+        for c in text.bytes().map(|c| c.to_ascii_uppercase()) {
+            if let Some(glyph) = self.glyph_patch(c).filter(|_| c != b' ') {
+                let width = i32::from(glyph.width);
+                if x + width > SCREEN_WIDTH {
+                    return;
+                }
+                fb.draw_patch_vanilla(x, y, glyph);
+                x += width;
+            } else {
+                x += SPACE_WIDTH;
+                if x >= SCREEN_WIDTH {
+                    return;
+                }
+            }
+        }
     }
 
     /// `true` if at least one glyph was loaded successfully.

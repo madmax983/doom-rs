@@ -174,6 +174,8 @@ pub enum MenuResult {
     ScreenSizeChanged(u8),
     /// Mouse sensitivity slider moved; payload is the new value (0–9).
     MouseSensitivityChanged(u8),
+    /// F11 changed the gamma correction; payload is the new `usegamma` (0–4).
+    GammaChanged(u8),
 }
 
 /// What a key did to an open message box.
@@ -457,6 +459,9 @@ pub const MAX_SCREENBLOCKS: u8 = 11;
 /// Largest mouse sensitivity (`M_ChangeSensitivity`).
 pub const MAX_MOUSE_SENSITIVITY: u8 = 9;
 
+/// Highest gamma correction level (`usegamma`).
+pub const MAX_GAMMA: u8 = 4;
+
 /// The settings on vanilla's Options page, as `default.cfg` stores them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OptionSettings {
@@ -468,6 +473,8 @@ pub struct OptionSettings {
     pub screenblocks: u8,
     /// `mouse_sensitivity` (0–9).
     pub mouse_sensitivity: u8,
+    /// `usegamma` (0–4): the gamma correction F11 cycles through.
+    pub gamma: u8,
 }
 
 impl Default for OptionSettings {
@@ -479,6 +486,7 @@ impl Default for OptionSettings {
             low_detail: false,
             screenblocks: 9,
             mouse_sensitivity: 5,
+            gamma: 0,
         }
     }
 }
@@ -490,6 +498,7 @@ impl OptionSettings {
         Self {
             screenblocks: self.screenblocks.clamp(MIN_SCREENBLOCKS, MAX_SCREENBLOCKS),
             mouse_sensitivity: self.mouse_sensitivity.min(MAX_MOUSE_SENSITIVITY),
+            gamma: self.gamma.min(MAX_GAMMA),
             ..self
         }
     }

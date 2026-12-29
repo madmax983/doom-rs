@@ -1,8 +1,13 @@
-//! Intermission (level-exit) statistics and par time tables.
+//! Intermission (level-exit) statistics, par times and the single-player
+//! tally screen (`wi_stuff.c`).
 //!
 //! When a level exit is triggered, `GameState::compute_intermission_stats()`
 //! snapshots the player's kill/item/secret counts alongside the level totals
-//! to produce an `IntermissionStats` suitable for displaying a tally screen.
+//! to produce an `IntermissionStats`, which [`Intermission`] counts up.
+
+mod tally;
+
+pub use tally::{Intermission, IntermissionStage, MapAnim, map_anims};
 
 use crate::state::GameState;
 
@@ -50,6 +55,20 @@ impl GameState {
             total_secrets: self.stats.total_secrets,
             time_tics: self.stats.level_time,
             par_time_tics: par_time(&self.level_name),
+        }
+    }
+
+    /// `G_PlayerFinishLevel`: powers, keys, the gun flash and the screen
+    /// tints end with the level.
+    pub fn finish_level(&mut self) {
+        let player = &mut self.player;
+        player.powers = [0; crate::player::NUM_POWERS];
+        player.keys = 0;
+        player.extra_light = 0;
+        player.damage_count = 0;
+        player.bonus_count = 0;
+        if let Some(mo) = self.mobjslab.get_mut(player.handle) {
+            mo.flags &= !crate::mobj::flags::MF_SHADOW;
         }
     }
 }

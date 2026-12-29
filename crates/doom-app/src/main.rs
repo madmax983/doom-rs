@@ -30,27 +30,29 @@ mod cogmind;
 mod config;
 mod console;
 mod demo_mode;
+mod game_tic;
 mod iwad;
 mod net_mode;
 mod options_config;
 mod savegame;
+mod screens;
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use doom_demo::{DemoPlayer, DemoRecorder, LmpHeader};
 use doom_game::dehacked::DehPatch;
+use doom_game::screen_palette::ScreenPalette;
 use doom_game::{
-    AmKey, AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen,
-    init_conveyors, init_scrolling_walls, init_sector_lights, spawn_door_specials,
-    spawn_level_things,
+    AutomapState, GamePhase, GamePhaseController, GameState, Skill, TitleScreen, init_conveyors,
+    init_scrolling_walls, init_sector_lights, spawn_door_specials, spawn_level_things,
 };
 use doom_map::Level;
 use doom_renderer::view::{PlayerSprite, Scene, ThingSprite, ViewRenderer, Viewer};
 use doom_renderer::{
-    AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer,
-    IntermissionRenderer, PaletteFlash, PaletteLut, PatchCache, SpriteCache, TextureCache, WadFont,
-    draw_automap, draw_automap_title, draw_finale, draw_intermission, draw_intermission_wad,
-    draw_menu_message, draw_menu_wad, draw_status_bar_wad, draw_title_screen_wad,
+    AnimState, BitmapFont, ColormapCache, FinaleAssets, FlatCache, Framebuffer, PaletteLut,
+    PatchCache, SpriteCache, TextureCache, WadFont, draw_automap, draw_automap_title, draw_finale,
+    draw_intermission, draw_menu_message, draw_menu_wad, draw_status_bar_wad,
+    draw_title_screen_wad,
 };
 use doom_tui::{DoomApp, DoomEventLoop, RendererMode, TicInput};
 use doom_types::{Bam, CompatibilityProfile, Detail, ViewWindow};
@@ -64,6 +66,10 @@ use doom_renderer::SwitchList;
 mod menu_message_tests;
 #[cfg(test)]
 mod menu_saves_tests;
+#[cfg(test)]
+mod screen_effects_tests;
+
+use screens::{Screen, ScreenChanges};
 
 use audio_system::{AudioSystem, music_lump_for_map, sound_request_sfx};
 use doom_audio::{GenmidiBank, MidiPlayer, MusScore, SfxEmitter, SfxPriority, compute_spatial};
@@ -362,8 +368,7 @@ pub(crate) struct DoomGame {
     /// Vanilla cheat match state (`cheatseq_t` for every cheat), fed each
     /// typed key during play.
     cheats: doom_game::CheatState,
-    /// Timed HUD message queue: (pickup notifications, level names, etc.).
-    /// Displayed at the top of the screen and ticks down each frame.
+    /// The HUD message (pickups, cheats, menu notes) and its time left.
     hud_messages: doom_renderer::HudMessageQueue,
     console: console::Console,
     /// Directory holding the `doom_save_<slot>.bin` files; empty means the
@@ -389,13 +394,13 @@ pub(crate) struct DoomGame {
     compat: CompatibilityProfile,
     /// Animated texture state (flat + wall animation sequences, ticked per tic).
     anim_state: AnimState,
-    /// Palette flash controller (pain/pickup/rad-suit full-screen tints).
-    palette_flash: PaletteFlash,
+    /// The palette on screen: damage, pickup and radiation suit tints.
+    screen_palette: ScreenPalette,
+    /// Chex Quest shows damage in green.
+    chex: bool,
     /// Switch texture pair lookup (`SW1xxx` <-> `SW2xxx` bidirectional).
     #[cfg(test)]
     switch_list: SwitchList,
-    /// Player health from the previous tic — used to detect damage for pain flash.
-    prev_health: i32,
     /// In-game menu (Esc toggles it).
     menu: doom_game::menu::GameMenu,
     /// Bitmap font for menu/console text rendering.
@@ -418,9 +423,8 @@ pub(crate) struct DoomGame {
     wad_font: Option<WadFont>,
     /// WAD stack for patch lookups and stacked map loads.
     wad_stack: WadStack,
-    /// Whether the current level has been drawn. Vanilla melts to a level's
-    /// first frame, which moves the `M_Random` stream the face reads.
-    level_shown: bool,
+    /// Which screen was drawn last, and the melt to the one after it.
+    screens: ScreenChanges,
     /// The player's weapons when the whole status bar was last redrawn
     /// (`ST_doRefresh`), `None` while the bar is off screen.
     bar_weapons: Option<[bool; doom_types::limits::NUM_WEAPONS]>,
@@ -428,8 +432,6 @@ pub(crate) struct DoomGame {
     title_screen: Option<TitleScreen>,
     /// Optional plain-text debug event log (opened with --debug-log).
     debug_log: Option<std::fs::File>,
-    /// SFX ID for the player pain sound (DSPLPAIN), resolved at startup.
-    pain_sfx_id: Option<u16>,
     /// Name → SFX ID lookup built from the WAD at startup (same ordering as
     /// `SfxCache`).  Used to play monster wake/attack/death sounds by lump name.
     sfx_lookup: std::collections::HashMap<doom_wad::lump::LumpName, u16>,
@@ -437,10 +439,14 @@ pub(crate) struct DoomGame {
     skill: Skill,
     /// Top-level playing/intermission/finale controller.
     phase_controller: GamePhaseController,
-    /// Animated intermission tally renderer, active only during intermission.
-    intermission_renderer: Option<IntermissionRenderer>,
-    /// Previous tic's held attack/use mask for transition skip edge detection.
-    transition_buttons_down: u8,
+    /// The command the last [`DoomApp::tick`] ran the game with, `None` when
+    /// it ran no game tic. What a demo records.
+    last_cmd: Option<doom_types::TicCmd>,
+    /// Whether a button was already down last tic (`F_Responder` takes only
+    /// new presses).
+    button_down: bool,
+    /// Keys pressed during a melt, for the first tic after it.
+    kept_input: TicInput,
     /// Cogmind-mode rendering state (tile grid + visibility cache).
     cogmind_state: cogmind::CogmindState,
     /// The Ultimate Doom shows `CREDIT` after episode 1 instead of `HELP2`.
@@ -454,6 +460,9 @@ pub(crate) struct DoomGame {
     /// are off (vanilla `message_dontfuckwithme`).
     hud_message_forced: bool,
 }
+
+/// How long a HUD message stays: 4 seconds.
+const HU_MSGTIMEOUT: u32 = 4 * 35;
 
 /// The key a message box sees this tic: Escape, a typed character (`y`,
 /// `n`, space or anything else), or any other menu key as "other".
@@ -544,7 +553,6 @@ impl DoomGame {
         colormap_cache: Option<ColormapCache>,
         show_title: bool,
         debug_log: Option<std::fs::File>,
-        pain_sfx_id: Option<u16>,
         sfx_lookup: std::collections::HashMap<doom_wad::lump::LumpName, u16>,
     ) -> Self {
         Self::new_with_compat(
@@ -558,7 +566,6 @@ impl DoomGame {
             colormap_cache,
             show_title,
             debug_log,
-            pain_sfx_id,
             sfx_lookup,
             CompatibilityProfile::Extended,
         )
@@ -576,7 +583,6 @@ impl DoomGame {
         colormap_cache: Option<ColormapCache>,
         show_title: bool,
         debug_log: Option<std::fs::File>,
-        pain_sfx_id: Option<u16>,
         sfx_lookup: std::collections::HashMap<doom_wad::lump::LumpName, u16>,
         compat: CompatibilityProfile,
     ) -> Self {
@@ -590,9 +596,6 @@ impl DoomGame {
         // Freeze the setup/gameplay actor-generation boundary (vanilla thinker
         // order for the sector-light pass; see `GameState::tick_world`).
         gs.freeze_thinker_setup_boundary();
-
-        // Capture initial player health for pain-flash delta detection.
-        let initial_health = gs.player.health();
 
         let mut menu = doom_game::menu::GameMenu::new(doom_game::menu::GameVersion::Doom1); // false = Doom 1 mode
         let title_screen = if show_title {
@@ -612,7 +615,7 @@ impl DoomGame {
             gs,
             level,
             cheats: doom_game::CheatState::new(),
-            hud_messages: doom_renderer::HudMessageQueue::new(4),
+            hud_messages: doom_renderer::HudMessageQueue::new(1),
             console: console::Console::new(),
             save_dir: std::path::PathBuf::new(),
             automap: AutomapState::new(),
@@ -625,26 +628,26 @@ impl DoomGame {
             colormap_cache,
             compat,
             anim_state: AnimState::new(),
-            palette_flash: PaletteFlash::new(),
+            screen_palette: ScreenPalette::default(),
+            chex: false,
             #[cfg(test)]
             switch_list: SwitchList::new(),
-            prev_health: initial_health,
             menu,
             bitmap_font: BitmapFont::new(),
             patch_cache: PatchCache::new(),
             view_fb: Some(Framebuffer::new()),
             wad_font: None,
             wad_stack: WadStack::new(),
-            level_shown: false,
+            screens: ScreenChanges::default(),
             bar_weapons: None,
             title_screen,
             debug_log,
-            pain_sfx_id,
             sfx_lookup,
             skill: Skill::Medium,
             phase_controller,
-            intermission_renderer: None,
-            transition_buttons_down: 0,
+            last_cmd: None,
+            button_down: false,
+            kept_input: TicInput::default(),
             view_renderer: ViewRenderer::new(),
             view_things: Vec::new(),
             view_handles: Vec::new(),
@@ -894,49 +897,15 @@ impl DoomGame {
         self.level = level;
         self.skill = self.gs.skill;
         self.title_screen = None;
-        self.intermission_renderer = None;
         self.phase_controller
             .start_new_game(Self::map_id_from_level_name(&map_name));
         self.phase_controller.clear_load_request();
         self.automap.stop();
         self.live_sound_origins.clear();
-        self.level_shown = false;
-        self.prev_health = self.gs.player.health();
+        self.level_replaced();
         self.ensure_player_psprites_initialized();
         self.start_level_music();
         Ok(())
-    }
-
-    /// One finale tic: the menu takes input first (`M_Responder`), then the
-    /// cast call (`F_Responder`), then `F_Ticker` runs. The open menu pauses
-    /// the finale, as it pauses single-player games.
-    fn tick_finale(&mut self, input: &TicInput, transition_pressed: bool) {
-        self.menu.tick();
-        let used = self.menu_responder(input);
-        // A new or loaded game, or End Game, may have ended the finale.
-        if self.menu.is_active()
-            || !matches!(self.phase_controller.phase(), GamePhase::Finale { .. })
-        {
-            return;
-        }
-        let key_down = transition_pressed
-            || input.menu_select
-            || input.console_char.is_some()
-            || input.tab_pressed
-            || input.menu_up
-            || input.menu_down
-            || input.menu_left
-            || input.menu_right;
-        if key_down && !used {
-            self.phase_controller.finale_key_down();
-        }
-        self.phase_controller
-            .set_finale_buttons(input.buttons != 0 && !used);
-        self.phase_controller.tick(&mut self.gs);
-        self.play_finale_audio();
-        if let Some(map_id) = self.phase_controller.should_load_map() {
-            self.load_map_after_intermission(map_id, PlayerStateCarry::Carry);
-        }
     }
 
     /// Record which game the IWAD holds: the finale texts and pictures, and
@@ -944,6 +913,7 @@ impl DoomGame {
     /// three episodes but starts only the first; Ultimate lists four).
     fn set_game_identity(&mut self, mode: iwad::GameMode, mission: iwad::GameMission) {
         self.finale_ultimate = matches!(mode, iwad::GameMode::Retail);
+        self.chex = matches!(mission, iwad::GameMission::PackChex);
         self.phase_controller
             .set_mission(finale_mission_for(mission));
         let commercial = matches!(mode, iwad::GameMode::Commercial);
@@ -989,7 +959,6 @@ impl DoomGame {
                 // Map skill index to Skill enum (0=Baby..4=Nightmare).
                 let sk = Skill::from_num(skill).unwrap_or(Skill::Medium);
                 self.skill = sk;
-                self.intermission_renderer = None;
                 self.menu.close();
                 self.title_screen = None;
                 let map = new_game_map(self.menu.is_doom2(), episode);
@@ -1016,9 +985,10 @@ impl DoomGame {
                 init_sector_lights(&mut self.gs, &mut self.level);
                 spawn_door_specials(&mut self.gs, &mut self.level);
                 self.gs.freeze_thinker_setup_boundary();
-                self.prev_health = self.gs.player.health();
                 self.phase_controller
                     .start_new_game(Self::map_id_from_level_name(self.gs.level_name.as_str()));
+                self.phase_controller.clear_load_request();
+                self.level_replaced();
                 self.start_level_music();
             }
             doom_game::menu::MenuResult::Quit { sound } => {
@@ -1057,6 +1027,13 @@ impl DoomGame {
                     doom_game::strings::DETAILHI
                 };
                 self.show_forced_hud_message(doom_game::tables::deh_string(note));
+            }
+            doom_game::menu::MenuResult::GammaChanged(level) => {
+                // `M_Responder`: the message, then `I_SetPalette` with the
+                // normal palette, which drops a flash's tint.
+                let note = doom_game::strings::GAMMA_LEVELS[usize::from(level)];
+                self.gs.player.message = Some(doom_game::tables::deh_string(note).into());
+                self.screen_palette.gamma_changed();
             }
             // Kept in the menu's settings and saved to `default.cfg`.
             doom_game::menu::MenuResult::ScreenSizeChanged(_)
@@ -1102,8 +1079,7 @@ impl DoomGame {
 
     /// Show a menu note on the HUD even when messages are off.
     fn show_forced_hud_message(&mut self, text: &str) {
-        self.hud_messages.clear();
-        self.hud_messages.push(text.to_string(), 105);
+        self.hud_messages.push(text.to_string(), HU_MSGTIMEOUT);
         self.hud_message_forced = true;
     }
 
@@ -1130,7 +1106,7 @@ impl DoomGame {
     /// loaded a game came before `G_InitNew` restarted the stream, so the new
     /// level, not drawn yet, owes nothing for it.
     const fn draw_ui_sound_pitch(&mut self) {
-        if self.level_shown {
+        if self.screens.has_drawn() {
             let _pitch = self.gs.m_random.next_byte();
         }
     }
@@ -1151,9 +1127,8 @@ impl DoomGame {
     /// screen with the menu closed (any key opens it again).
     fn start_title(&mut self) {
         self.menu.close();
-        self.intermission_renderer = None;
         self.title_screen = Some(TitleScreen::new());
-        self.phase_controller = GamePhaseController::new_at_title();
+        self.phase_controller.return_to_title();
         self.start_title_music();
     }
 
@@ -1209,25 +1184,6 @@ impl DoomGame {
         (self.menu.sfx_volume(), self.menu.music_volume())
     }
 
-    fn update_intermission_renderer(&mut self) {
-        match self.phase_controller.phase() {
-            GamePhase::Intermission {
-                stats, next_map, ..
-            } => {
-                if self.intermission_renderer.is_none() {
-                    self.intermission_renderer = Some(IntermissionRenderer::new(
-                        stats,
-                        self.gs.level_name.as_str(),
-                    ));
-                    self.start_intermission_music(*next_map);
-                }
-            }
-            _ => {
-                self.intermission_renderer = None;
-            }
-        }
-    }
-
     fn load_map_after_intermission(
         &mut self,
         map_id: doom_game::MapId,
@@ -1251,11 +1207,18 @@ impl DoomGame {
             }
         };
 
-        let carried_player =
-            (carry_player_state == PlayerStateCarry::Carry).then(|| self.gs.player.clone());
+        // `G_DoLoadLevel`: a dead player starts over (`PST_REBORN`).
+        let carry = carry_player_state == PlayerStateCarry::Carry;
+        let carried_player = (carry && !self.gs.player.is_dead()).then(|| self.gs.player.clone());
         let mut gs = GameState::new(&map_name);
         gs.ultimate_boss_rules = self.gs.ultimate_boss_rules;
         gs.edition = self.gs.edition;
+        if carry {
+            // `M_ClearRandom` belongs to a new game (`G_InitNew`).
+            gs.rng = self.gs.rng.clone();
+            gs.m_random = self.gs.m_random;
+            self.hud_messages.clear();
+        }
         let player_handle = spawn_level_things(
             &mut gs,
             &level,
@@ -1266,10 +1229,9 @@ impl DoomGame {
         if let (Some(mut player), Some(handle)) = (carried_player, player_handle) {
             player.handle = handle;
             player.pending_weapon = None;
-            player.attack_down = false;
             player.attack_cooldown = 0;
             player.refire = 0;
-            player.use_down = false;
+            player.message = None;
             player.bonus_count = 0;
             player.damage_count = 0;
             player.kill_count = 0;
@@ -1282,14 +1244,10 @@ impl DoomGame {
             doom_game::player_view::reset_view(&mut gs, z);
         }
 
-        // The face keeps its timers from level to level (`ST_Start`), and
-        // `M_Random` only restarts with a new game (`G_InitNew`).
+        // The face keeps its timers from level to level (`ST_Start`).
         gs.face = self.gs.face.clone();
         gs.face.start(gs.player.weapons);
-        if carry_player_state == PlayerStateCarry::Carry {
-            gs.m_random = self.gs.m_random;
-        }
-        self.level_shown = false;
+        self.level_replaced();
 
         init_scrolling_walls(&mut gs, &level);
         init_conveyors(&mut gs, &level);
@@ -1301,9 +1259,7 @@ impl DoomGame {
         self.level = level;
         // `G_DoCompleted` stops the automap and `G_InitNew` clears it.
         self.automap.stop();
-        self.prev_health = self.gs.player.health();
         self.phase_controller.clear_load_request();
-        self.intermission_renderer = None;
         self.ensure_player_psprites_initialized();
         self.start_level_music();
     }
@@ -1336,13 +1292,6 @@ impl DoomGame {
                 })
             })
             .collect()
-    }
-
-    const fn transition_input_pressed(&mut self, input: &TicInput) -> bool {
-        let button_mask = input.buttons & (doom_types::bt::BT_ATTACK | doom_types::bt::BT_USE);
-        let button_pressed = button_mask != 0 && self.transition_buttons_down == 0;
-        self.transition_buttons_down = button_mask;
-        input.menu_select || input.escape_pressed || button_pressed
     }
 }
 
@@ -1423,15 +1372,16 @@ impl DoomGame {
         self.show_player_message();
         self.menu.close();
         self.title_screen = None;
-        self.intermission_renderer = None;
         self.phase_controller.start_new_game(id);
         self.load_map_after_intermission(id, PlayerStateCarry::Reset);
     }
 
-    /// Vanilla `HU_Ticker`: move `player->message` onto the HUD for
-    /// `HU_MSGTIMEOUT` (4 seconds) and clear it.
+    /// `HU_Ticker`: move `player->message` onto the HUD, over the message
+    /// there. A forced note stays up first (`message_nottobefuckedwith`).
     fn show_player_message(&mut self) {
-        const HU_MSGTIMEOUT: u32 = 4 * 35;
+        if self.hud_message_forced {
+            return;
+        }
         if let Some(msg) = self.gs.player.message.take() {
             self.hud_messages.push(msg.into_owned(), HU_MSGTIMEOUT);
         }
@@ -1665,283 +1615,32 @@ impl DoomGame {
     }
 }
 
-impl DoomApp for DoomGame {
-    fn wants_quit(&self) -> bool {
-        self.quit_requested
-    }
-
-    fn captures_text(&self) -> bool {
-        self.menu.naming_slot().is_some()
-    }
-
-    fn tick(&mut self, mut input: TicInput) {
-        let transition_pressed = self.transition_input_pressed(&input);
-        self.tick_quit_countdown();
-        self.update_menu_game_status();
-
-        // --- Title screen mode ---
-        // While the title screen is showing, route input to the menu and skip
-        // all game simulation.  StartGame dismisses the title screen.
-        if let Some(ref mut ts) = self.title_screen {
-            ts.tick();
-            self.menu.tick();
-            // Vanilla `G_Responder`: on the title screen any key opens the menu.
-            if !self.menu_responder(&input) && menu_message_key(&input).is_some() {
-                self.menu.open();
-            }
-            return;
+impl DoomGame {
+    /// Which screen is up (`gamestate`).
+    fn current_screen(&self) -> Screen {
+        if self.title_screen.is_some() {
+            return Screen::Title;
         }
-
         match self.phase_controller.phase() {
-            GamePhase::Intermission { .. } => {
-                self.menu.tick();
-                let used = self.menu_responder(&input) || self.menu.is_active();
-                // A new or loaded game, or End Game, ends the tally.
-                if !matches!(
-                    self.phase_controller.phase(),
-                    GamePhase::Intermission { .. }
-                ) {
-                    return;
-                }
-                if let Some(renderer) = self.intermission_renderer.as_mut() {
-                    if transition_pressed && !used {
-                        if renderer.is_done() {
-                            self.phase_controller.request_skip();
-                        } else {
-                            renderer.skip();
-                        }
-                    } else {
-                        renderer.tick();
-                    }
-                }
-
-                self.phase_controller.tick(&mut self.gs);
-                if let Some(map_id) = self.phase_controller.should_load_map() {
-                    self.load_map_after_intermission(map_id, PlayerStateCarry::Carry);
-                }
-                self.update_intermission_renderer();
-                return;
-            }
-            GamePhase::Finale { .. } => {
-                self.tick_finale(&input, transition_pressed);
-                return;
-            }
-            GamePhase::TitleScreen | GamePhase::Playing => {}
+            GamePhase::TitleScreen => Screen::Title,
+            GamePhase::Playing => Screen::Level,
+            GamePhase::Intermission { .. } => Screen::Intermission,
+            GamePhase::Finale { finale, .. } => Screen::Finale(finale.stage()),
         }
-
-        // Tick menu skull animation each tic regardless of menu state.
-        self.menu.tick();
-        // A key the menu used reaches nothing else; held movement keys do.
-        if self.menu_responder(&input) {
-            if self.title_screen.is_some() {
-                return;
-            }
-            input = TicInput {
-                forward_move: input.forward_move,
-                side_move: input.side_move,
-                angle_turn: input.angle_turn,
-                ..TicInput::default()
-            };
-        }
-
-        // Handle console / cheat input before forwarding movement to the
-        // game simulation.
-        if let Some(ch) = input.console_char {
-            if ch == '`' || ch == '~' {
-                // Toggle the console overlay on backtick/tilde.
-                self.console.toggle();
-            } else if self.console.visible {
-                // Console is open: feed characters to the input line.
-                if ch == '\n' {
-                    // Enter: submit the line, try to apply as a cheat.
-                    let line = self.console.submit();
-                    if !line.is_empty() {
-                        let display = self.console_cheat(&line).map_or_else(
-                            || format!("(ERR) UNKNOWN COMMAND {line}"),
-                            |msg| format!("(OK) {msg}"),
-                        );
-                        self.console.print(display);
-                    }
-                } else {
-                    self.console.type_char(ch);
-                }
-            }
-        }
-
-        // `AM_Responder`: Tab opens the automap or closes it.
-        if input.tab_pressed {
-            if self.automap.active {
-                self.automap.responder(AmKey::Toggle, self.player_map_pos());
-            } else if matches!(self.phase_controller.phase(), GamePhase::Playing)
-                && self.title_screen.is_none()
-            {
-                let pos = self.player_map_pos();
-                self.automap
-                    .start(self.gs.level_name.as_str(), &self.level, pos);
-            }
-        }
-
-        // `M_Responder`: `-` / `=` shrink / grow the view outside the automap
-        // (where they zoom instead), with the `sfx_stnmov` click.
-        if !self.automap.active {
-            let delta = match input.chatchar {
-                b'-' => -1,
-                b'=' => 1,
-                _ => 0,
-            };
-            if delta != 0 {
-                let _ = self.menu.size_display(delta);
-                self.draw_ui_sound_pitch();
-                self.play_ui_sound("DSSTNMOV");
-            }
-        }
-
-        // `ST_Responder` / `AM_Responder`: every key typed during play is
-        // offered to the vanilla cheats (one detector, one state).
-        if input.chatchar != 0
-            && !self.console.visible
-            && self.title_screen.is_none()
-            && matches!(self.phase_controller.phase(), GamePhase::Playing)
-        {
-            let mut cheats = std::mem::take(&mut self.cheats);
-            self.cheat_key(&mut cheats, input.chatchar);
-            self.cheats = cheats;
-        }
-
-        // `AM_Responder`'s map keys while the automap is up. Pan keys are
-        // used up outside follow mode, so the player does not walk.
-        if self.automap.active && !self.console.visible && !self.menu.is_active() {
-            let pan = [
-                (input.menu_right, AmKey::PanEast),
-                (input.menu_left, AmKey::PanWest),
-                (input.menu_up, AmKey::PanNorth),
-                (input.menu_down, AmKey::PanSouth),
-            ];
-            let keys = AmKey::from_char(input.chatchar).into_iter().chain(
-                pan.into_iter()
-                    .filter_map(|(down, key)| down.then_some(key)),
-            );
-            let pos = self.player_map_pos();
-            for key in keys {
-                let response = self.automap.responder(key, pos);
-                if let Some(message) = response.message {
-                    self.gs.player.message = Some(message);
-                }
-            }
-            if !self.automap.follow {
-                input.forward_move = 0;
-                input.angle_turn = 0;
-            }
-        }
-
-        // Tick down HUD messages (and drop them while messages are off).
-        self.tick_hud_messages();
-
-        let cmd = crate::net_mode::ticinput_to_ticcmd(input);
-
-        // Pause the game simulation while the menu is open during gameplay.
-        // Title screen and intermission handle their own timing; only Playing
-        // needs the pause.
-        let paused =
-            self.menu.is_active() && matches!(self.phase_controller.phase(), GamePhase::Playing);
-
-        // Snapshot kill/item counts before the tick to detect changes.
-        let pre_kills = self.gs.player.kill_count;
-        let pre_items = self.gs.player.item_count;
-
-        if paused {
-            // The menu stops `P_Ticker` but not `ST_Ticker`.
-            self.gs.st_ticker();
-        } else {
-            self.gs.tick(cmd, Some(&mut self.level));
-            self.ensure_player_psprites_initialized();
-            self.phase_controller.tick(&mut self.gs);
-        }
-        self.show_player_message();
-        self.update_intermission_renderer();
-        if let Some(map_id) = self.phase_controller.should_load_map() {
-            self.load_map_after_intermission(map_id, PlayerStateCarry::Carry);
-        }
-
-        // Drain the game's sound event queue.  Each event maps to a DS* lump
-        // name and a priority.  The SfxMixer's 8-channel priority system handles
-        // contention — weapon-priority sounds always win; monster sounds compete
-        // with each other, matching Doom's original S_StartSound behaviour.
-        {
-            let events = std::mem::take(&mut self.gs.sound.sound_queue);
-
-            #[cfg(feature = "sound_ripples")]
-            if self.title_screen.is_none() {
-                self.cogmind_state
-                    .effects
-                    .spawn_sound_ripples(&events, &self.gs);
-            }
-            self.handle_sound_events(events);
-            self.refresh_sound_spatial();
-        }
-
-        // Log kill and item events.
-        if self.debug_log.is_some() {
-            if self.gs.player.kill_count > pre_kills {
-                let msg = format!("kill count={}", self.gs.player.kill_count);
-                self.dlog(&msg);
-            }
-            if self.gs.player.item_count > pre_items {
-                let msg = format!("pickup items={}", self.gs.player.item_count);
-                self.dlog(&msg);
-            }
-        }
-
-        // Advance animated texture state (flat and wall animations).
-        self.anim_state.tick();
-
-        // Advance palette flash timer (pain/pickup/rad-suit tints).
-        self.palette_flash.tick();
-
-        // Detect player damage and trigger a pain flash + hurt sound.
-        {
-            let cur_health = self.gs.player.health();
-            if cur_health < self.prev_health {
-                let damage = self.prev_health - cur_health;
-                // Pain palette indices 1-8 (increasing red tint).
-                // Simple formula: one palette step per 8 HP lost, clamped.
-                let palette = ((damage / 8) as usize).clamp(1, 8);
-                self.palette_flash.trigger(palette, 12);
-                // Play DSPLPAIN on any damage taken.
-                if let (Some(audio), Some(sfx_id)) = (&self.audio, self.pain_sfx_id) {
-                    audio.play_sfx(
-                        sfx_id,
-                        SfxPriority::High,
-                        1.0,
-                        0.0,
-                        Some(doom_game::SoundOrigin::Mobj(self.gs.player.handle)),
-                    );
-                }
-                if self.debug_log.is_some() {
-                    let msg = format!("damage -{damage} health={cur_health}");
-                    self.dlog(&msg);
-                }
-            }
-            if self.debug_log.is_some() {
-                // Log player snapshot every 35 tics (once per second of gametime).
-                if self.gs.tic_num.is_multiple_of(35) {
-                    self.dlog_player_snapshot();
-                    self.dlog_live_enemies();
-                }
-                // Log any deaths that fired A_Scream this tic.
-                self.dlog_death_events();
-            }
-            self.prev_health = cur_health;
-        }
-
-        // `AM_Ticker`: follow the player, zoom and pan.
-        let pos = self.player_map_pos();
-        self.automap.ticker(pos);
     }
 
-    fn render(&mut self, fb: &mut Framebuffer) {
+    /// A level has replaced the game on screen: its first frame melts in, and
+    /// `ST_Start` begins with the normal palette.
+    const fn level_replaced(&mut self) {
+        self.screens.level_loaded();
+        self.screen_palette.reset();
+    }
+
+    /// Draw the whole current screen with the menu on top.
+    fn draw_screen(&mut self, fb: &mut Framebuffer) {
         // Title screen mode: draw the title/credits screen + menu overlay.
         if let Some(ref ts) = self.title_screen {
+            self.screen_palette.reset();
             draw_title_screen_wad(
                 fb,
                 ts,
@@ -1953,18 +1652,12 @@ impl DoomApp for DoomGame {
             return;
         }
 
+        if !matches!(self.phase_controller.phase(), GamePhase::Playing) {
+            self.screen_palette.reset();
+        }
         match self.phase_controller.phase() {
-            GamePhase::Intermission { .. } => {
-                if let Some(renderer) = self.intermission_renderer.as_ref() {
-                    if self.wad_stack.lump_data("WIOSTK").is_some() {
-                        draw_intermission_wad(fb, &mut self.patch_cache, &self.wad_stack, renderer);
-                    } else {
-                        fb.clear(0);
-                        draw_intermission(fb, renderer);
-                    }
-                } else {
-                    fb.clear(0);
-                }
+            GamePhase::Intermission { tally, .. } => {
+                draw_intermission(fb, &mut self.patch_cache, &self.wad_stack, tally);
                 self.draw_menu_overlay(fb);
                 return;
             }
@@ -1994,12 +1687,8 @@ impl DoomApp for DoomGame {
             GamePhase::Playing => {}
         }
 
-        if !self.level_shown {
-            // doom-app has no melt, but the face must stay on vanilla's bytes.
-            self.level_shown = true;
-            self.bar_weapons = None;
-            self.gs.m_random.skip_melt();
-        }
+        // `ST_Drawer` ends with `ST_doPaletteStuff`, full screen or not.
+        self.screen_palette.draw_level(&self.gs.player, self.chex);
 
         let handle = self.gs.player.handle;
         let (px, py, angle) = self
@@ -2114,9 +1803,16 @@ impl DoomApp for DoomGame {
             self.bar_weapons = None;
         }
 
-        // Draw cheat message overlay at the top of the screen (if active).
+        // `HU_Drawer`: the message in the top left corner.
         if !self.hud_messages.is_empty() && self.hud_messages_visible() {
-            draw_cheat_message_overlay(fb, &self.hud_messages);
+            match self.wad_font.as_ref().filter(|font| font.is_loaded()) {
+                Some(font) => {
+                    for message in self.hud_messages.active_messages() {
+                        font.draw_hud_line(fb, 0, 0, message.text());
+                    }
+                }
+                None => draw_cheat_message_overlay(fb, &self.hud_messages),
+            }
         }
 
         // Draw menu overlay on top of the game view (no-op when menu is not active).
@@ -2127,9 +1823,55 @@ impl DoomApp for DoomGame {
             draw_console_overlay(fb, &self.console);
         }
     }
+}
+
+impl DoomApp for DoomGame {
+    fn wants_quit(&self) -> bool {
+        self.quit_requested
+    }
+
+    fn captures_text(&self) -> bool {
+        self.menu.naming_slot().is_some()
+    }
+
+    fn melting(&self) -> bool {
+        self.screens.melting()
+    }
+
+    fn tick(&mut self, input: TicInput) {
+        self.host_tic(input);
+    }
+
+    /// `D_Display`: draw the screen, or the melt to it. `fb` must still hold
+    /// the frame drawn last, which is where a melt starts.
+    fn render(&mut self, fb: &mut Framebuffer) {
+        if self.screens.draw_melt(fb) {
+            self.draw_menu_overlay(fb);
+            return;
+        }
+        let screen = self.current_screen();
+        if screen == Screen::Level && self.gs.tic_num == 0 {
+            // Vanilla draws no level before its first tic, so a game started
+            // on a level melts in from black.
+            if !self.screens.enabled() {
+                self.draw_screen(fb);
+            }
+            return;
+        }
+        let changed = self.screens.changes_to(screen);
+        if changed && screen == Screen::Level {
+            self.bar_weapons = None;
+        }
+        let start = (changed && self.screens.enabled()).then(|| fb.clone());
+        self.draw_screen(fb);
+        self.screens.drew(screen, start, fb, &mut self.gs.m_random);
+        if self.screens.melting() {
+            self.draw_menu_overlay(fb);
+        }
+    }
 
     fn active_palette(&self) -> usize {
-        self.palette_flash.active_palette()
+        PaletteLut::display_index(self.menu.options().gamma, self.screen_palette.shown())
     }
 
     fn render_cogmind(&mut self, term_w: u16, term_h: u16) -> Option<doom_tui::CogmindFrame> {
@@ -2638,15 +2380,31 @@ fn capture_headless_frame(
     // Draw every tic, as a real run (and `-timedemo`) does: frame-to-frame
     // renderer state such as the fuzz position and the automap's mapped
     // lines then match vanilla at the captured tic.
+    let write = |name: String, bytes: &[u8]| -> Result<()> {
+        let Some(dir) = frame_dir else { return Ok(()) };
+        let path = dir.join(name);
+        std::fs::write(&path, bytes)
+            .with_context(|| format!("Failed to write frame: {}", path.display()))
+    };
+    let mut palettes = vec!["tic,palette".to_owned()];
     for tic in 1..=capture_frames {
         app.tick(TicInput::default());
         app.render(&mut framebuffer);
-        if let Some(dir) = frame_dir {
-            let path = dir.join(format!("shot_{tic:05}.raw"));
-            std::fs::write(&path, framebuffer.as_slice())
-                .with_context(|| format!("Failed to write frame: {}", path.display()))?;
+        palettes.push(format!("{tic},{}", app.active_palette()));
+        // A melt runs between two game tics and ends on this tic's frame.
+        let mut step = 1;
+        while app.melting() {
+            write(
+                format!("melt_{tic:05}_{step:02}.raw"),
+                framebuffer.as_slice(),
+            )?;
+            app.tick(TicInput::default());
+            app.render(&mut framebuffer);
+            step += 1;
         }
+        write(format!("shot_{tic:05}.raw"), framebuffer.as_slice())?;
     }
+    write("palettes.csv".to_owned(), palettes.join("\n").as_bytes())?;
     if capture_frames == 0 {
         app.render(&mut framebuffer);
     }
@@ -3355,7 +3113,7 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     let blit_palette = wad_stack
         .lump_data("PLAYPAL")
         .map_or_else(PaletteLut::grayscale, |data| {
-            PaletteLut::from_playpal(data).unwrap_or_else(|_| PaletteLut::grayscale())
+            PaletteLut::for_display(data).unwrap_or_else(|_| PaletteLut::grayscale())
         });
 
     // Determine which map to load — default to the first canonical map present.
@@ -3929,11 +3687,6 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
     // by lump name at play time without additional WAD scans.
     let sfx_lookup = audio_system::build_sfx_lookup(&wad_stack);
 
-    // Resolve player pain SFX (DSPLPAIN) once at startup so we can fire it cheaply.
-    let pain_sfx_id = sfx_lookup
-        .get(&doom_wad::lump::LumpName::from_str("DSPLPAIN"))
-        .copied();
-
     let mut app = DoomGame::new_with_compat(
         gs,
         level,
@@ -3945,7 +3698,6 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
         colormap_cache,
         show_title,
         debug_log,
-        pain_sfx_id,
         sfx_lookup,
         compat,
     );
@@ -4009,6 +3761,16 @@ fn run_doom(args: Args, overrides: CliOverrides) -> Result<()> {
 
         return Ok(());
     }
+
+    // Vanilla melts between screens. A benchmark, a netgame (whose tics cannot
+    // wait) and the turn-based and tile displays go straight to the new one.
+    let tiles = matches!(
+        RendererMode::from_str_loose(&args.renderer),
+        Some(RendererMode::Cogmind)
+    );
+    let still = args.capture.is_some() && args.capture_frames == 0;
+    app.screens
+        .set_enabled(!args.turn_based && !tiles && !still && args.connect.is_none());
 
     // Headless capture mode: tick N frames, render, save BMP, exit.
     if let Some(ref capture_path) = args.capture {
@@ -5151,7 +4913,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         )
     }
@@ -5184,7 +4945,6 @@ mod tests {
             Some(make_test_colormap_with_special_row_32(0xA5)),
             false,
             None,
-            None,
             std::collections::HashMap::new(),
             CompatibilityProfile::VanillaStrict,
         );
@@ -5207,7 +4967,6 @@ mod tests {
             None,
             Some(make_test_colormap_with_special_row_32(0xA5)),
             false,
-            None,
             None,
             std::collections::HashMap::new(),
             CompatibilityProfile::VanillaStrict,
@@ -5232,7 +4991,6 @@ mod tests {
             None,
             Some(make_test_colormap_with_special_row_32(0xA5)),
             false,
-            None,
             None,
             std::collections::HashMap::new(),
             CompatibilityProfile::Extended,
@@ -5261,6 +5019,24 @@ mod tests {
         bm_data[10..12].copy_from_slice(&0x0000u16.to_le_bytes());
         bm_data[12..14].copy_from_slice(&0xFFFFu16.to_le_bytes());
         Blockmap::parse_lump(&bm_data).expect("blockmap parse")
+    }
+
+    /// Press and release the use button until a new level starts.
+    pub fn play_through_intermission(game: &mut DoomGame) {
+        for i in 0..400 {
+            game.tick(TicInput {
+                buttons: if i % 2 == 1 {
+                    doom_types::bt::BT_USE
+                } else {
+                    0
+                },
+                ..TicInput::default()
+            });
+            if i > 2 && matches!(game.phase_controller.phase(), GamePhase::Playing) {
+                return;
+            }
+        }
+        panic!("the intermission never ended");
     }
 
     fn make_walk_exit_level_named(level_name: &str) -> Level {
@@ -5327,7 +5103,7 @@ mod tests {
         }
     }
 
-    fn make_walk_exit_level() -> Level {
+    pub fn make_walk_exit_level() -> Level {
         make_walk_exit_level_named("E1M1")
     }
 
@@ -5460,7 +5236,7 @@ mod tests {
         build_test_wad_from_lumps(lump_payloads)
     }
 
-    fn build_minimal_wad_stack_for_maps(map_names: &[&str]) -> WadStack {
+    pub fn build_minimal_wad_stack_for_maps(map_names: &[&str]) -> WadStack {
         let wad = build_minimal_wad_for_maps(map_names);
         let mut stack = WadStack::new();
         // Rebuild from bytes so the stack owns the same map data in IWAD position.
@@ -5708,7 +5484,7 @@ mod tests {
     }
 
     #[test]
-    fn doom1_finale_runs_and_the_menu_pauses_it() {
+    fn doom1_finale_runs_on_behind_the_menu() {
         let mut game = make_doom_game();
         game.set_game_identity(iwad::GameMode::Retail, iwad::GameMission::Doom);
         assert!(game.finale_ultimate);
@@ -5728,23 +5504,22 @@ mod tests {
                 .finale()
                 .map(doom_game::finale::Finale::count)
         };
-        assert_eq!(count(&game), Some(20));
+        assert_eq!(count(&game), Some(21));
 
-        // Escape opens the menu, which pauses the finale.
+        // Escape opens the menu; `G_Ticker` runs `F_Ticker` all the same.
         game.tick(TicInput {
             escape_pressed: true,
             ..TicInput::default()
         });
         assert!(game.menu.is_active());
         game.tick(TicInput::default());
-        assert_eq!(count(&game), Some(20));
-        // Escape again closes it and the finale runs on.
+        assert_eq!(count(&game), Some(23));
         game.tick(TicInput {
             escape_pressed: true,
             ..TicInput::default()
         });
         assert!(!game.menu.is_active());
-        assert_eq!(count(&game), Some(21));
+        assert_eq!(count(&game), Some(24));
 
         let mut fb = Framebuffer::new();
         fb.clear(7);
@@ -5843,8 +5618,16 @@ mod tests {
         game.set_game_identity(iwad::GameMode::Commercial, iwad::GameMission::Doom2);
         assert!(!game.finale_ultimate);
         game.gs.exit_request = Some(doom_game::ExitRequest::Normal);
-        game.phase_controller.tick(&mut game.gs);
-        game.phase_controller.advance_to_playing();
+        // The tally first, then the closing text.
+        for i in 0..400 {
+            game.tick(TicInput {
+                menu_select: i % 2 == 1,
+                ..TicInput::default()
+            });
+            if game.phase_controller.finale().is_some() {
+                break;
+            }
+        }
         let finale = game.phase_controller.finale().expect("MAP30 text");
         assert_eq!(finale.mission(), doom_game::finale::FinaleMission::Doom2);
 
@@ -6011,7 +5794,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         );
 
@@ -6157,7 +5939,6 @@ mod tests {
             None,
             false,
             Some(log_file),
-            None,
             std::collections::HashMap::new(),
         );
 
@@ -6224,7 +6005,6 @@ mod tests {
             None,
             false,
             Some(log_file),
-            None,
             std::collections::HashMap::new(),
         );
 
@@ -6530,7 +6310,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         );
 
@@ -6553,7 +6332,6 @@ mod tests {
             None,
             None,
             true,
-            None,
             None,
             std::collections::HashMap::new(),
         );
@@ -6591,7 +6369,6 @@ mod tests {
             None,
             None,
             false,
-            None,
             None,
             std::collections::HashMap::new(),
         );
@@ -6641,47 +6418,6 @@ mod tests {
     }
 
     #[test]
-    fn held_attack_on_exit_does_not_skip_intermission_summary() {
-        let mut game = DoomGame::new(
-            make_game_state(),
-            make_walk_exit_level(),
-            None,
-            std::collections::HashMap::new(),
-            None,
-            None,
-            None,
-            None,
-            false,
-            None,
-            None,
-            std::collections::HashMap::new(),
-        );
-        game.gs
-            .mobjslab
-            .get_mut(game.gs.player.handle)
-            .expect("player mobj should exist")
-            .momx = Fixed16_16::from_int(40);
-
-        game.tick(TicInput {
-            buttons: doom_types::bt::BT_ATTACK,
-            ..TicInput::default()
-        });
-        game.tick(TicInput {
-            buttons: doom_types::bt::BT_ATTACK,
-            ..TicInput::default()
-        });
-
-        let renderer = game
-            .intermission_renderer
-            .as_ref()
-            .expect("intermission renderer should exist after level exit");
-        assert!(
-            !renderer.is_done(),
-            "held attack from gameplay must not auto-skip the intermission summary on entry"
-        );
-    }
-
-    #[test]
     #[cfg(not(feature = "loom"))]
     fn level_exit_starts_intermission_music_then_next_level_music() {
         let audio = AudioSystem::try_open_null().expect("null audio must succeed");
@@ -6702,7 +6438,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         );
         game.attach_wad_for_transitions(
@@ -6717,6 +6452,8 @@ mod tests {
 
         wait_for_music_requests(game.audio.as_ref().expect("audio must be present"), 1);
 
+        // The exit takes effect at the start of the next tic (`gameaction`).
+        game.tick(TicInput::default());
         game.tick(TicInput::default());
         wait_for_music_requests(game.audio.as_ref().expect("audio must be present"), 2);
         assert_eq!(
@@ -6728,9 +6465,7 @@ mod tests {
             "entering intermission should start the intermission track"
         );
 
-        for _ in 0..350 {
-            game.tick(TicInput::default());
-        }
+        play_through_intermission(&mut game);
 
         wait_for_music_requests(game.audio.as_ref().expect("audio must be present"), 3);
         assert_eq!(
@@ -6757,7 +6492,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         );
         game.gs
@@ -6766,6 +6500,7 @@ mod tests {
             .expect("player mobj should exist")
             .momx = Fixed16_16::from_int(40);
 
+        game.tick(TicInput::default());
         game.tick(TicInput::default());
 
         let mut fb = Framebuffer::new();
@@ -6789,7 +6524,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         );
         game.attach_wad_for_transitions(
@@ -6802,14 +6536,11 @@ mod tests {
             .expect("player mobj should exist")
             .momx = Fixed16_16::from_int(40);
 
-        game.tick(TicInput::default());
-        for _ in 0..350 {
-            game.tick(TicInput::default());
-        }
+        play_through_intermission(&mut game);
 
         assert_eq!(
             game.gs.level_name, "E1M2",
-            "after finishing E1M1 and waiting through intermission, the next level should load"
+            "after finishing E1M1 and pressing on through the intermission, the next level should load"
         );
     }
 
@@ -6826,7 +6557,6 @@ mod tests {
             None,
             false,
             None,
-            None,
             std::collections::HashMap::new(),
         );
         game.attach_wad_for_transitions(
@@ -6839,19 +6569,16 @@ mod tests {
             .expect("player mobj should exist")
             .momx = Fixed16_16::from_int(40);
 
-        game.tick(TicInput::default());
-        for _ in 0..350 {
-            game.tick(TicInput::default());
-        }
+        play_through_intermission(&mut game);
 
         assert_eq!(
             game.gs.level_name, "MAP02",
-            "after finishing MAP01 and waiting through intermission, the next level should load"
+            "after finishing MAP01 and pressing on through the intermission, the next level should load"
         );
     }
 
     // ===================================================================
-    // Tests for AnimState, PaletteFlash, SwitchList, scrolling walls
+    // Tests for AnimState, SwitchList, scrolling walls
     // ===================================================================
 
     // -----------------------------------------------------------------------
@@ -6874,25 +6601,6 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Test 14: DoomGame creates with PaletteFlash initialized
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn doom_game_creates_with_palette_flash_initialized() {
-        let game = make_doom_game();
-        assert_eq!(
-            game.palette_flash.active_palette(),
-            0,
-            "PaletteFlash must start at palette 0 (no flash)"
-        );
-        assert_eq!(
-            game.palette_flash.remaining(),
-            0,
-            "PaletteFlash remaining must be 0 at creation"
-        );
-    }
-
-    // -----------------------------------------------------------------------
     // Test 15: active_palette returns 0 by default (no flash)
     // -----------------------------------------------------------------------
 
@@ -6903,35 +6611,6 @@ mod tests {
             game.active_palette(),
             0,
             "active_palette() must return 0 when no flash is active"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 16: PaletteFlash tick integration (trigger -> non-zero -> decays)
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn palette_flash_tick_integration() {
-        let mut game = make_doom_game();
-
-        // Manually trigger a pain flash (palette 4, 3 tics duration).
-        game.palette_flash.trigger(4, 3);
-        assert_eq!(
-            game.active_palette(),
-            4,
-            "active_palette must be 4 after trigger"
-        );
-
-        // Tick 3 times (palette_flash.tick is called inside game.tick).
-        for _ in 0..3 {
-            game.tick(TicInput::default());
-        }
-
-        // After 3 tics the flash should have expired back to 0.
-        assert_eq!(
-            game.active_palette(),
-            0,
-            "active_palette must return to 0 after flash duration expires"
         );
     }
 
@@ -6983,6 +6662,7 @@ mod tests {
     #[test]
     fn face_keeps_moving_while_the_menu_pauses_the_game() {
         let mut game = make_doom_game();
+        game.tick(TicInput::default());
         game.menu.open();
         let before = (game.gs.tic_num, game.gs.m_random.index());
         game.tick(TicInput::default());
@@ -6995,43 +6675,11 @@ mod tests {
     fn first_frame_of_a_level_skips_the_melt_bytes() {
         let mut game = make_doom_game();
         let mut fb = Framebuffer::new();
+        game.tick(TicInput::default());
         let start = game.gs.m_random.index();
         game.render(&mut fb);
         game.render(&mut fb);
         assert_eq!(game.gs.m_random.index(), start.wrapping_add(64));
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 19: Pain flash triggers on health decrease
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn pain_flash_triggers_on_health_decrease() {
-        let mut game = make_doom_game();
-        assert_eq!(game.active_palette(), 0, "no flash initially");
-
-        // Simulate damage by directly reducing the mobj's health and the
-        // player's health (mirroring what damage_mobj does in the game).
-        let handle = game.gs.player.handle;
-        if let Some(mo) = game.gs.mobjslab.get_mut(handle) {
-            mo.health = 70; // was 100, so 30 damage
-        }
-        game.gs.player.set_health_capped(70, 100);
-
-        // prev_health is 100 (captured at creation). After tick, the game
-        // should detect health dropped 100 -> 70 = 30 damage.
-        game.tick(TicInput::default());
-
-        // The flash should now be active. 30 / 8 = 3, clamped to [1,8] = 3.
-        assert_eq!(
-            game.palette_flash.active_palette(),
-            3,
-            "pain flash palette should be 3 for 30 damage (30/8 = 3)"
-        );
-        assert!(
-            game.palette_flash.remaining() > 0,
-            "pain flash should have remaining tics"
-        );
     }
 
     // -----------------------------------------------------------------------
@@ -7051,103 +6699,6 @@ mod tests {
         assert!(
             game.switch_list.get_opposite(b"SW1EXIT\0").is_some(),
             "SW1EXIT should have an opposite in the switch list"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 21: Pain flash does NOT trigger when health stays the same
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn no_pain_flash_when_health_unchanged() {
-        let mut game = make_doom_game();
-
-        // Tick without any damage.
-        game.tick(TicInput::default());
-
-        assert_eq!(
-            game.active_palette(),
-            0,
-            "active_palette must remain 0 when player takes no damage"
-        );
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 22: Pain flash palette scales with damage amount
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn pain_flash_palette_scales_with_damage() {
-        // Small damage (7 HP): palette = max(7/8, 1) = 1
-        {
-            let mut game = make_doom_game();
-            let handle = game.gs.player.handle;
-            if let Some(mo) = game.gs.mobjslab.get_mut(handle) {
-                mo.health = 93;
-            }
-            game.gs.player.set_health_capped(93, 100);
-            game.tick(TicInput::default());
-            assert_eq!(
-                game.palette_flash.active_palette(),
-                1,
-                "7 damage should give palette 1 (7/8=0, clamped to 1)"
-            );
-        }
-
-        // Large damage (80 HP): palette = min(80/8, 8) = 8
-        {
-            let mut game = make_doom_game();
-            let handle = game.gs.player.handle;
-            if let Some(mo) = game.gs.mobjslab.get_mut(handle) {
-                mo.health = 20;
-            }
-            game.gs.player.set_health_capped(20, 100);
-            game.tick(TicInput::default());
-            assert_eq!(
-                game.palette_flash.active_palette(),
-                8,
-                "80 damage should give palette 8 (80/8=10, clamped to 8)"
-            );
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // Test 23: prev_health tracks across multiple ticks
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn prev_health_tracks_across_ticks() {
-        let mut game = make_doom_game();
-        assert_eq!(game.prev_health, 100, "prev_health starts at 100");
-
-        // First tick with no damage: prev_health should update to current.
-        game.tick(TicInput::default());
-        assert_eq!(
-            game.prev_health, 100,
-            "prev_health still 100 after no-damage tick"
-        );
-
-        // Simulate damage between ticks.
-        let handle = game.gs.player.handle;
-        if let Some(mo) = game.gs.mobjslab.get_mut(handle) {
-            mo.health = 80;
-        }
-        game.gs.player.set_health_capped(80, 100);
-        game.tick(TicInput::default());
-        assert_eq!(
-            game.prev_health, 80,
-            "prev_health updated to 80 after damage"
-        );
-
-        // Second damage event.
-        if let Some(mo) = game.gs.mobjslab.get_mut(handle) {
-            mo.health = 50;
-        }
-        game.gs.player.set_health_capped(50, 100);
-        game.tick(TicInput::default());
-        assert_eq!(
-            game.prev_health, 50,
-            "prev_health updated to 50 after second damage"
         );
     }
 
