@@ -7437,7 +7437,9 @@ mod tests {
         game.title_screen = None; // Disable title screen so gameplay is active
         game.phase_controller = doom_game::GamePhaseController::new(doom_game::MapId::new(1, 1)); // Ensure phase is Playing
 
-        // We just use the player's handle instead since it already exists.
+        // The menu cannot pause a level's first tic, so play that one now.
+        game.tick(TicInput::default());
+        game.cogmind_state.effects.effects.clear();
 
         // Enqueue a weapon fire sound.
         let player = game.gs.player.handle;
