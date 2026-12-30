@@ -15,6 +15,7 @@
 //! 14 palettes × 256 colors × 3 bytes (R, G, B) = 10752 bytes
 //! ```
 
+use crate::gamma::{GAMMA_LEVELS, corrected};
 use crate::prelude::*;
 use doom_types::limits::{PLAYPAL_COLORS, PLAYPAL_COUNT};
 use thiserror::Error;
@@ -90,7 +91,8 @@ impl Rgb {
 pub struct PaletteLut {
     /// Flat storage: `data[palette * 256 + color]` → `Rgb`.
     data: Vec<Rgb>,
-    /// Number of palettes stored (always `PLAYPAL_COUNT = 14` for a real WAD).
+    /// Number of palettes stored: `PLAYPAL_COUNT` (14), times the gamma
+    /// levels for [`Self::for_display`].
     n_palettes: usize,
 }
 
@@ -111,6 +113,36 @@ impl PaletteLut {
             data: lut,
             n_palettes: PLAYPAL_COUNT,
         })
+    }
+
+    /// Build the colors vanilla puts on screen: every palette at each gamma
+    /// level, on the VGA's six bits a channel (`I_SetPalette`).
+    ///
+    /// Look a palette up under [`Self::display_index`].
+    ///
+    /// # Errors
+    /// Returns `PaletteError::WrongSize` if the lump isn't exactly 10752 bytes.
+    pub fn for_display(playpal: &[u8]) -> Result<Self, PaletteError> {
+        let raw = Self::from_playpal(playpal)?;
+        let data = (0..GAMMA_LEVELS)
+            .flat_map(|level| {
+                let channel = move |c| corrected(level, c) & !3;
+                raw.data
+                    .iter()
+                    .map(move |c| Rgb::new(channel(c.r), channel(c.g), channel(c.b)))
+            })
+            .collect();
+        Ok(Self {
+            data,
+            n_palettes: GAMMA_LEVELS * PLAYPAL_COUNT,
+        })
+    }
+
+    /// Where [`Self::for_display`] keeps `palette` at `usegamma` level
+    /// `gamma`. Level 0 is the `PLAYPAL` index itself.
+    #[must_use]
+    pub const fn display_index(gamma: u8, palette: u8) -> usize {
+        gamma as usize * PLAYPAL_COUNT + palette as usize
     }
 
     /// Build a default grayscale LUT for testing (all 14 palettes identical).
@@ -321,5 +353,24 @@ mod tests {
         let fb = Framebuffer::new(); // all index 0
         assert_eq!(lut.expand_argb(&fb, 0)[0], 0xFF_0A_14_1E);
         assert_eq!(lut.expand_argb(&fb, 1)[0], 0xFF_28_32_3C);
+    }
+
+    #[test]
+    fn display_colors_are_gamma_corrected_six_bit_values() {
+        let mut raw = vec![0u8; PLAYPAL_SIZE];
+        // Palette 2, color 7.
+        let at = (2 * PLAYPAL_COLORS + 7) * 3;
+        raw[at..at + 3].copy_from_slice(&[255, 64, 0]);
+        let lut = PaletteLut::for_display(&raw).expect("valid playpal");
+        assert_eq!(lut.n_palettes(), 70);
+        assert_eq!(PaletteLut::display_index(0, 2), 2);
+        for gamma in 0..5 {
+            let rgb = lut.get(PaletteLut::display_index(gamma, 2), 7);
+            let level = usize::from(gamma);
+            assert_eq!(rgb.r, 252);
+            assert_eq!(rgb.g, corrected(level, 64) & !3);
+            assert_eq!(rgb.b, corrected(level, 0) & !3);
+        }
+        assert!(PaletteLut::for_display(&raw[1..]).is_err());
     }
 }

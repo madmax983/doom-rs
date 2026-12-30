@@ -293,6 +293,10 @@ impl DoomApp for NetGameApp {
         self.inner.render(fb);
     }
 
+    fn melting(&self) -> bool {
+        self.inner.melting()
+    }
+
     fn active_palette(&self) -> usize {
         self.inner.active_palette()
     }

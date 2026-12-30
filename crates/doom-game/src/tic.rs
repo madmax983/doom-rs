@@ -1017,7 +1017,9 @@ fn p_death_think(gs: &mut GameState, level: Option<&Level>) {
             let target_ang = crate::geom::r_point_to_angle2(px, py, ax, ay);
             let delta = target_ang.wrapping_sub(cur_ang);
             let new_ang = if delta < ANG5 || delta > 0u32.wrapping_sub(ANG5) {
-                // Looking at killer (within ANG5): snap exactly onto it.
+                // Looking at killer (within ANG5): snap exactly onto it, and
+                // only now let the red fade.
+                gs.player.damage_count = gs.player.damage_count.saturating_sub(1);
                 target_ang
             } else if delta < ANG180 {
                 cur_ang.wrapping_add(ANG5)
@@ -1030,6 +1032,10 @@ fn p_death_think(gs: &mut GameState, level: Option<&Level>) {
         }
     } else {
         gs.player.damage_count = gs.player.damage_count.saturating_sub(1);
+    }
+
+    if gs.player.cmd.buttons & doom_types::bt::BT_USE != 0 {
+        gs.reborn = true;
     }
 }
 

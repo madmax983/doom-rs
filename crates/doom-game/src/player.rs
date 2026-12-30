@@ -209,6 +209,9 @@ pub struct PlayerState {
     pub item_count: u32,
     /// Number of secret sectors discovered by this player.
     pub secret_count: u32,
+    /// Vanilla `player_t::didsecret`: has finished a secret level, which the
+    /// intermission map then marks as done.
+    pub did_secret: bool,
 
     /// Vanilla `player_t::message`: the last pickup (or other) message, set
     /// by the game and taken by the HUD, which shows it and clears it. Text
@@ -270,6 +273,7 @@ impl PlayerState {
             kill_count: 0,
             item_count: 0,
             secret_count: 0,
+            did_secret: false,
             message: None,
         }
     }

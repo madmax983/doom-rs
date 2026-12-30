@@ -193,7 +193,25 @@ fn function_keys_map_to_the_vanilla_hotkeys() {
     assert_eq!(keys[6], Some(MenuHotkey::QuickSave));
     assert_eq!(keys[9], Some(MenuHotkey::QuickLoad));
     assert_eq!(keys[10], Some(MenuHotkey::Quit));
-    assert_eq!((keys[0], keys[11], keys[12]), (None, None, None));
+    assert_eq!(keys[11], Some(MenuHotkey::Gamma));
+    assert_eq!((keys[0], keys[12]), (None, None));
+}
+
+#[test]
+fn f11_cycles_the_gamma_level_without_a_sound() {
+    let mut menu = playing();
+    let _ = menu.take_sounds();
+    for level in [1, 2, 3, 4, 0, 1] {
+        assert_eq!(
+            menu.hotkey(MenuHotkey::Gamma),
+            Some(MenuResult::GammaChanged(level))
+        );
+        assert_eq!(menu.options().gamma, level);
+    }
+    assert!(!menu.is_active());
+    assert_eq!(menu.take_sounds(), [""; 0]);
+    menu.open();
+    assert_eq!(menu.hotkey(MenuHotkey::Gamma), None, "not from the menu");
 }
 
 #[test]

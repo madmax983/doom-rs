@@ -56,6 +56,7 @@ mod proofs;
 pub mod random;
 pub mod savegame;
 mod savegame_vanilla;
+pub mod screen_palette;
 pub mod sight;
 pub mod snapshot;
 pub mod sound;
@@ -100,7 +101,7 @@ pub use dehacked::{ApplyReport, DehError, DehOp, DehPatch};
 pub use doors::{ev_do_door, ev_vertical_door, spawn_door_specials};
 pub use face::{FACE_PATCHES, FaceState};
 pub use floors::{StairType, ev_build_stairs, ev_do_donut, ev_do_floor};
-pub use intermission::{IntermissionStats, par_time};
+pub use intermission::{Intermission, IntermissionStats, par_time};
 pub use linedef_dispatch::{
     LinedefEffect, TriggerType, check_cross_lines, classify_trigger, dispatch_linedef,
     linedef_effect,

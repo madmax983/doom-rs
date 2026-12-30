@@ -123,6 +123,7 @@ fn set_options_clamps() {
         low_detail: true,
         screenblocks: 30,
         mouse_sensitivity: 50,
+        gamma: 9,
     });
     let o = menu.options();
     assert_eq!((o.screenblocks, o.mouse_sensitivity), (11, 9));

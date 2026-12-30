@@ -53,6 +53,8 @@ pub const GAMMALVL2: &str = "Gamma correction level 2";
 pub const GAMMALVL3: &str = "Gamma correction level 3";
 /// `GAMMALVL4`.
 pub const GAMMALVL4: &str = "Gamma correction level 4";
+/// `gammamsg`: the message for each gamma level.
+pub const GAMMA_LEVELS: [&str; 5] = [GAMMALVL0, GAMMALVL1, GAMMALVL2, GAMMALVL3, GAMMALVL4];
 /// `EMPTYSTRING`.
 pub const EMPTYSTRING: &str = "empty slot";
 /// `GGSAVED`.

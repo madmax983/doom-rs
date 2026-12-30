@@ -95,6 +95,9 @@ pub struct GameState {
 
     /// Level exit requested this tic (cleared to `None` at start of each tick).
     pub exit_request: Option<ExitRequest>,
+    /// The dead player pressed use (`PST_REBORN`): the next tic starts the
+    /// level over.
+    pub reborn: bool,
 
     // --- Automap ---
     /// `ML_MAPPED` per linedef: `true` once the 3D view has drawn part of
@@ -229,6 +232,7 @@ impl GameState {
             movers: SectorMovers::default(),
             sound: SoundPropagation::default(),
             exit_request: None,
+            reborn: false,
             mapped_lines: Vec::new(),
             skill: Skill::Medium,
             thinker_setup_boundary: u32::MAX,

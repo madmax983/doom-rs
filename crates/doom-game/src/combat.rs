@@ -2345,6 +2345,39 @@ mod tests {
         );
     }
 
+    /// The divline tests see past the end of the trace: a punch must not
+    /// reach a trooper 100 units away in the same blockmap cell.
+    #[test]
+    fn a_punch_stops_at_its_range() {
+        let level = make_combat_test_level();
+        doom_types::Bam::init_trig_tables();
+        for (x, hit) in [(70, true), (110, false)] {
+            let mut gs = GameState::new("test");
+            let mut player_mo = Mobj::new(
+                MobjKind::Player,
+                Fixed16_16::from_int(10),
+                Fixed16_16::ZERO,
+                Bam::ZERO,
+            );
+            player_mo.health = 100;
+            player_mo.flags = flags::MF_SOLID | flags::MF_SHOOTABLE;
+            let player_h = gs.mobjslab.alloc(player_mo);
+            gs.player = PlayerState::pistol_start(player_h);
+            let trooper = spawn_trooper(&mut gs, x, 0);
+            let mut intercepts = smallvec::SmallVec::new();
+            let result = p_line_attack(
+                &mut gs,
+                player_h,
+                Bam::ZERO,
+                MELEERANGE,
+                5,
+                Some(&level),
+                &mut intercepts,
+            );
+            assert_eq!(result, hit.then_some(trooper), "trooper at {x}");
+        }
+    }
+
     #[test]
     fn line_attack_max_range_miss_with_level() {
         // Target beyond max range — should miss.

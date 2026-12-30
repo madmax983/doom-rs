@@ -1,8 +1,35 @@
 diff --git a/src/doom/d_main.c b/src/doom/d_main.c
-index 014e4872..53a83e20 100644
+index 014e4872..177ebd88 100644
 --- a/src/doom/d_main.c
 +++ b/src/doom/d_main.c
-@@ -229,6 +229,41 @@ boolean D_Display (void)
+@@ -159,6 +159,26 @@ void D_ProcessEvents (void)
+ // wipegamestate can be set to -1 to force a wipe on the next draw
+ gamestate_t     wipegamestate = GS_DEMOSCREEN;
+ 
++// doom-rs oracle: write the indexed screen to CHOCO_SHOT_DIR.
++static int oracle_melt_step;
++
++static void OracleDump(const char *name, int step)
++{
++    char file[64], path[512];
++    FILE *f;
++
++    if (!getenv("CHOCO_SHOT_DIR"))
++        return;
++    M_snprintf(file, sizeof(file), name, gametic, step);
++    M_snprintf(path, sizeof(path), "%s/%s", getenv("CHOCO_SHOT_DIR"), file);
++    f = fopen(path, "wb");
++    if (f)
++    {
++        fwrite(I_VideoBuffer, 1, SCREENWIDTH * SCREENHEIGHT, f);
++        fclose(f);
++    }
++}
++
+ boolean D_Display (void)
+ {
+     static  boolean		viewactivestate = false;
+@@ -229,6 +249,45 @@ boolean D_Display (void)
      if (gamestate == GS_LEVEL && !automapactive && gametic)
  	R_RenderPlayerView (&players[displayplayer]);
  
@@ -41,9 +68,36 @@ index 014e4872..53a83e20 100644
 +        }
 +    }
 +
++    // doom-rs oracle: the other screens too, for CHOCO_SCREENS.
++    if (gamestate != GS_LEVEL && gametic && getenv("CHOCO_SCREENS"))
++        OracleDump("shot_%05d.raw", 0);
++
      if (gamestate == GS_LEVEL && gametic)
  	HU_Drawer ();
      
+@@ -419,10 +478,14 @@ void D_RunFrame()
+         } while (tics <= 0);
+ 
+         wipestart = nowtime;
++        if (getenv("CHOCO_SCREENS"))
++            tics = 1;       // every step of the melt, whatever the clock says
+         wipe = !wipe_ScreenWipe(wipe_Melt
+                                , 0, 0, SCREENWIDTH, SCREENHEIGHT, tics);
+         I_UpdateNoBlit ();
+         M_Drawer ();                            // menu is drawn even on top of wipes
++        if (getenv("CHOCO_SCREENS"))
++            OracleDump("melt_%05d_%02d.raw", ++oracle_melt_step);
+         I_FinishUpdate ();                      // page flip or blit buffer
+         return;
+     }
+@@ -443,6 +506,7 @@ void D_RunFrame()
+             wipe_EndScreen(0, 0, SCREENWIDTH, SCREENHEIGHT);
+ 
+             wipestart = I_GetTime () - 1;
++            oracle_melt_step = 0;
+         } else {
+             // normal update
+             I_FinishUpdate ();              // page flip or blit buffer
 diff --git a/src/doom/r_segs.c b/src/doom/r_segs.c
 index 06881a52..a535fa98 100644
 --- a/src/doom/r_segs.c
@@ -92,7 +146,7 @@ index 76748892..7012414e 100644
      if (sfx_id >= sfx_sawup && sfx_id <= sfx_sawhit)
      {
 diff --git a/src/doom/st_stuff.c b/src/doom/st_stuff.c
-index da9b8bcf..53528cb3 100644
+index da9b8bcf..c32de039 100644
 --- a/src/doom/st_stuff.c
 +++ b/src/doom/st_stuff.c
 @@ -59,6 +59,10 @@
@@ -115,3 +169,12 @@ index da9b8bcf..53528cb3 100644
  
  }
  
+@@ -942,6 +948,8 @@ void ST_doPaletteStuff(void)
+ 	I_SetPalette (pal);
+     }
+ 
++    if (getenv("CHOCO_PAL"))
++        fprintf(stderr, "pal %d %d\n", gametic, st_palette);
+ }
+ 
+ void ST_drawWidgets(boolean refresh)

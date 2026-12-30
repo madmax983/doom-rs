@@ -50,8 +50,8 @@ flowchart LR
 3. **Every sound goes through `sound_prop::queue_sound`**, which draws the
    pitch byte when `S_AdjustSoundParams` would let the sound through. It is
    decided at call time, because the listener moves within a tic.
-4. **doom-app skips 320 bytes on a level's first frame.** It has no melt of
-   its own yet.
+4. **doom-app skips 320 bytes on a level's first frame.** It had no melt of
+   its own then; since ADR 0025 it draws them for the melt.
 5. **`attackdown` changes only in `A_WeaponReady`.** The rampage face counts
    it, and it used to follow the button. A rocket launcher whose trigger is
    released and pressed again during the recoil no longer fires.
@@ -92,8 +92,7 @@ DEMO1-3 stay byte-identical to Chocolate.
 
 ## Not emulated
 
-- The intermission also draws from `M_Random` and melts in and out. doom-rs
-  does neither, so the stream is off from the second level of a game on.
+- ~~The intermission's `M_Random` draws and melts.~~ Done in ADR 0025.
 - Audibility is judged at the default sound volume.
 - An attacker whose mobj is gone counts as no attacker. Vanilla reads the
   freed memory.

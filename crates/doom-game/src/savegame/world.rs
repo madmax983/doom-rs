@@ -2,7 +2,7 @@
 //! that play changes (`P_ArchiveWorld`: sector heights, flats, light,
 //! specials and tags; line flags, specials and tags; sidedef offsets and
 //! textures), the sector light thinkers (`P_ArchiveSpecials`), each actor's
-//! `spawnpoint`, and the player's cheats.
+//! `spawnpoint`, the player's cheats and `didsecret`.
 //!
 //! [`save_game`](super::save_game) cannot reach the level, so this is an
 //! optional section after the game state. A save without one still loads.
@@ -69,6 +69,7 @@ pub struct WorldArchive {
     spawns: Vec<SpawnPoint>,
     god_mode: bool,
     noclip: bool,
+    did_secret: bool,
 }
 
 impl WorldArchive {
@@ -122,6 +123,7 @@ impl WorldArchive {
                 .collect(),
             god_mode: gs.player.god_mode,
             noclip: gs.player.noclip,
+            did_secret: gs.player.did_secret,
         }
     }
 
@@ -178,6 +180,7 @@ impl WorldArchive {
         }
         gs.player.god_mode = self.god_mode;
         gs.player.noclip = self.noclip;
+        gs.player.did_secret = self.did_secret;
         Ok(())
     }
 
@@ -241,7 +244,7 @@ impl WorldArchive {
             w.write_u32(s.angle.0);
             w.write_u16(s.kind);
         }
-        w.write_bool(self.god_mode);
+        w.write_u8(u8::from(self.god_mode) | u8::from(self.did_secret) << 1);
         w.write_bool(self.noclip);
         w.into_bytes()
     }
@@ -308,14 +311,17 @@ impl WorldArchive {
                 kind: r.read_u16()?,
             })
         })?;
+        // Older saves hold 0 or 1 here, so they read as "no secret level yet".
+        let player_flags = r.read_u8()?;
         Ok(Some(Self {
             sectors,
             lines,
             sides,
             lights,
             spawns,
-            god_mode: r.read_bool()?,
+            god_mode: player_flags & 1 != 0,
             noclip: r.read_bool()?,
+            did_secret: player_flags & 2 != 0,
         }))
     }
 }

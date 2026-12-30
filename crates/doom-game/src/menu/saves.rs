@@ -5,7 +5,7 @@
 use crate::prelude::*;
 
 use super::sound::{OPEN_SOUND, REFUSED_SOUND};
-use super::{GameMenu, MenuPage, MenuResult, MessageRoutine, message};
+use super::{GameMenu, MAX_GAMMA, MenuPage, MenuResult, MessageRoutine, message};
 
 /// Slots on the Load and Save pages (`load_end`).
 pub const SAVE_SLOTS: usize = 6;
@@ -236,6 +236,8 @@ pub enum MenuHotkey {
     QuickLoad,
     /// F10 (`key_menu_quit`).
     Quit,
+    /// F11 (`key_menu_gamma`): the next gamma correction level.
+    Gamma,
 }
 
 impl MenuHotkey {
@@ -253,6 +255,7 @@ impl MenuHotkey {
             8 => Self::Messages,
             9 => Self::QuickLoad,
             10 => Self::Quit,
+            11 => Self::Gamma,
             _ => return None,
         })
     }
@@ -265,7 +268,9 @@ impl GameMenu {
         if self.active {
             return None;
         }
-        self.push_sound(OPEN_SOUND);
+        if key != MenuHotkey::Gamma {
+            self.push_sound(OPEN_SOUND);
+        }
         match key {
             MenuHotkey::Help => {
                 self.open();
@@ -293,6 +298,11 @@ impl GameMenu {
             MenuHotkey::Messages => Some(self.toggle_messages()),
             MenuHotkey::QuickLoad => Some(self.quick_load()),
             MenuHotkey::Quit => Some(self.ask_quit()),
+            MenuHotkey::Gamma => {
+                let level = &mut self.options.gamma;
+                *level = if *level >= MAX_GAMMA { 0 } else { *level + 1 };
+                Some(MenuResult::GammaChanged(*level))
+            }
         }
     }
 }
